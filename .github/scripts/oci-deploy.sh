@@ -24,7 +24,7 @@ TIMEOUT_SECONDS=1200
 POLL_SECONDS=10
 
 request="$(mktemp)"
-trap 'rm -f "$request"' EXIT
+trap 'rm -f "$request" "$request.err"' EXIT
 
 jq -n \
   --arg compartment "$OCI_COMPARTMENT_ID" \
@@ -50,9 +50,12 @@ execution=""
 while ((SECONDS < deadline)); do
   sleep "$POLL_SECONDS"
   # The execution is not readable until the agent picks the command up.
+  # A missing read permission looks the same (404), so show the error code:
+  # a deploy stuck here for minutes is a policy problem, not a slow agent.
   if ! execution="$(oci instance-agent command-execution get \
-    --command-id "$command_id" --instance-id "$OCI_INSTANCE_ID" 2>/dev/null)"; then
-    echo "Waiting for the agent to pick up the command..."
+    --command-id "$command_id" --instance-id "$OCI_INSTANCE_ID" 2>"$request.err")"; then
+    code="$(grep -o '"code": "[^"]*"' "$request.err" || echo "no error code")"
+    echo "Waiting for the agent to pick up the command (${code})..."
     continue
   fi
   state="$(jq -r '.data["lifecycle-state"]' <<<"$execution")"

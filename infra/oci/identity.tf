@@ -78,5 +78,11 @@ resource "oci_identity_policy" "deployer" {
 
   statements = [
     "Allow group ${oci_identity_group.deployers.name} to manage instance-agent-command-family in compartment id ${oci_identity_compartment.this.id}",
+    # Not in Oracle's Run Command docs, but without them the API returns 404
+    # NotAuthorizedOrNotFound: creating a command checks that the caller can
+    # see the target instance, and the execution (state and output) is its
+    # own resource family.
+    "Allow group ${oci_identity_group.deployers.name} to read instances in compartment id ${oci_identity_compartment.this.id}",
+    "Allow group ${oci_identity_group.deployers.name} to read instance-agent-command-execution-family in compartment id ${oci_identity_compartment.this.id}",
   ]
 }

@@ -263,8 +263,10 @@ in the workflow and on the server.
 The deploy job only runs when the repository variable `OCI_DEPLOY_ENABLED` is
 `true`. The `production` environment holds `OCI_CLI_USER`, `OCI_CLI_TENANCY`,
 `OCI_CLI_FINGERPRINT`, `OCI_CLI_KEY_CONTENT` (secrets) and `OCI_CLI_REGION`,
-`OCI_COMPARTMENT_ID`, `OCI_INSTANCE_ID`, `API_HEALTH_URL` (variables); the
-runbook, step 7, sets them all.
+`OCI_COMPARTMENT_ID`, `OCI_INSTANCE_ID` (variables); the runbook, step 7,
+sets them all. The workflow does not call the public URL, because Cloudflare
+answers 403 to GitHub runner IPs: `scripts/deploy.sh` checks the app on
+`127.0.0.1:8000` and waits for the `cloudflared` health check instead.
 
 ### Monitoring and logs
 

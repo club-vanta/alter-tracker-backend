@@ -107,11 +107,10 @@ gh secret set OCI_CLI_KEY_CONTENT --env production < ~/.oci/alter-tracker-deploy
 gh variable set OCI_CLI_REGION     --env production --body sa-valparaiso-1
 gh variable set OCI_COMPARTMENT_ID --env production --body "$(tofu output -raw compartment_id)"
 gh variable set OCI_INSTANCE_ID    --env production --body "$(tofu output -raw instance_id)"
-gh variable set API_HEALTH_URL     --env production --body "$(tofu output -raw test_url)"
 cd ../..
 ```
 
-`API_HEALTH_URL` apunta al hostname de prueba hasta el cutover (paso 10.6).
+No hay variable de health check: Cloudflare le responde 403 a las IPs de los runners de GitHub, asi que `deploy.sh` chequea la app en `127.0.0.1:8000` y espera el healthcheck de `cloudflared` desde el server.
 
 ### 8. Hace el primer deploy
 
@@ -229,11 +228,10 @@ Elegi un momento sin evento. Avisa al staff.
 
    Si el plan del root AWS quiere tocar algo mas que esos dos registros, frena y averigua por que antes de aplicar.
 
-6. **Verifica y apunta el health check del CD a produccion**:
+6. **Verifica el hostname de produccion**:
 
    ```bash
    curl -s https://api-alter-tracker.club-vanta.com/health
-   gh variable set API_HEALTH_URL --env production --body https://api-alter-tracker.club-vanta.com/health
    ```
 
    Proba el frontend como staff.
