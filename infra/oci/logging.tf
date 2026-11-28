@@ -39,8 +39,14 @@ resource "oci_logging_unified_agent_configuration" "server" {
       source_type = "LOG_TAIL"
       paths       = ["/var/lib/docker/containers/*/*-json.log"]
 
+      # Without an explicit time format the agent reads "time" as a float:
+      # "2026-11-28T..." becomes 2026 seconds, so every line lands in 1970
+      # and no search finds it.
       parser {
-        parser_type = "JSON"
+        parser_type    = "JSON"
+        field_time_key = "time"
+        time_type      = "STRING"
+        time_format    = "%Y-%m-%dT%H:%M:%S.%N%z"
       }
     }
 
