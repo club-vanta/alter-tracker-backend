@@ -65,9 +65,3 @@ jobs:
           OCI_INSTANCE_ID: ${{ vars.OCI_INSTANCE_ID }}
           DEPLOY_SHA: ${{ inputs.sha }}
         run: .github/scripts/oci-deploy.sh "$DEPLOY_SHA"
-
-      - name: Check the public health endpoint
-        env:
-          API_HEALTH_URL: ${{ vars.API_HEALTH_URL }}
-        run: |
-          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "$API_HEALTH_URL"

@@ -86,7 +86,7 @@ echo "Pulling ${IMAGE_TAG}..."
 
 fail_with_logs() {
   echo "Deploy FAILED: $1 Last logs:"
-  "${compose[@]}" logs --tail 40 migrate app
+  "${compose[@]}" logs --tail 40 migrate app cloudflared
   exit 1
 }
 
@@ -105,6 +105,19 @@ for _ in $(seq 1 90); do
 done
 
 [[ "$healthy" == true ]] || fail_with_logs "the app did not answer /health within 3 minutes."
+
+# The public URL is not checked from GitHub Actions: Cloudflare answers 403
+# to runner IPs (zone security level). The tunnel's own readiness check
+# covers the path from Cloudflare to this server.
+echo "Waiting for the Cloudflare Tunnel..."
+tunnel=""
+for _ in $(seq 1 30); do
+  tunnel="$(docker inspect --format '{{.State.Health.Status}}' alter-tracker-cloudflared-1 2>/dev/null || true)"
+  [[ "$tunnel" == healthy ]] && break
+  sleep 2
+done
+
+[[ "$tunnel" == healthy ]] || fail_with_logs "cloudflared is not connected to Cloudflare (health: ${tunnel:-unknown})."
 
 # -- Host files from this release --
 
