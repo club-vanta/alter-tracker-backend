@@ -554,9 +554,9 @@ infra/oci/scripts/admin-ssh.sh 'sudo docker exec -e PYTHONPATH=/app alter-tracke
 
 `tofu -chdir=infra/oci plan` y mostrar el plan antes de cualquier `apply`. Todo recurso nuevo tiene que ser Always Free. La instancia ignora cambios de imagen y de `cloud-init.sh` a proposito: reemplazarla es `tofu apply -replace=oci_core_instance.app` (los datos viven en el block volume, con `prevent_destroy`).
 
-### Hasta el cutover: la EC2
+### La EC2 vieja (solo rollback)
 
-Mientras `docs/runbooks/oci-migration.md` no llegue al paso 10, produccion sigue en la EC2 `i-054c0dd0cd6c37dc5` (`us-east-1`, perfil de AWS `base`). Se opera con `aws ssm send-command` (los comandos corren como root; esperar y leer con `get-command-invocation`). Contenedores `ec2-user-*-1`, archivos en `/home/ec2-user/`. Antes de tocar un archivo ahi: backup y diff contra `main`.
+Desde el cutover (2026-11-29) produccion corre en OCI. La EC2 `i-054c0dd0cd6c37dc5` (`us-east-1`, perfil de AWS `base`) tiene la app parada y la DB arriba, solo para un rollback (`docs/runbooks/oci-migration.md`, "Rollback"). No escribir en esa DB. Se opera con `aws ssm send-command` (los comandos corren como root; esperar y leer con `get-command-invocation`). Contenedores `ec2-user-*-1`, archivos en `/home/ec2-user/`. Antes de tocar un archivo ahi: backup y diff contra `main`.
 
 ---
 

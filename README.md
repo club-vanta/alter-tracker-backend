@@ -310,11 +310,12 @@ answers "Out of host capacity", use `infra/oci/scripts/apply-with-retry.sh`.
 
 ---
 
-## Infrastructure (AWS, until the cutover)
+## Infrastructure (AWS, retired)
 
-The EC2 setup below serves production until the cutover in
-`docs/runbooks/oci-migration.md`, and stays stopped (not destroyed) for a while
-after it.
+The EC2 setup below served production until the OCI cutover on 2026-11-29
+(`docs/runbooks/oci-migration.md`, step 10). Its app containers are stopped and
+the database stays up for a rollback; the instance is stopped later (step 11)
+but not destroyed for a while.
 
 The `infra/` directory contains OpenTofu/Terraform configuration:
 
@@ -585,7 +586,7 @@ infra/oci/scripts/admin-ssh.sh
 sudo docker exec -it alter-tracker-db-1 sh -c 'psql -U "$POSTGRES_USER" -d alter_event_tracker'
 ```
 
-On the AWS instance (until the cutover), via SSM:
+On the old AWS instance (rollback only), via SSM:
 
 ```bash
 # 1. Open SSM session on the EC2 instance

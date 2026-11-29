@@ -196,6 +196,8 @@ Elegi un momento sin evento. Avisa al staff.
 
 ### 10. Hace el traspaso
 
+HECHO el 2026-11-29, 00:10 a 00:13 UTC (3 minutos de downtime). Los defaults de `serve_from_aws` y `serve_production_hostname` ya quedaron con los valores de despues del cutover, asi que un `apply` comun no vuelve atras. El plan del root AWS ademas quiere crear `aws_cloudwatch_metric_alarm.cpu_high`, que no existe en AWS: se aplico con `-target` sobre los dos registros DNS.
+
 1. **Para las escrituras en AWS.** La DB queda arriba para el dump.
 
    ```bash
