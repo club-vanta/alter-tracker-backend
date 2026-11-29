@@ -67,7 +67,7 @@ log.info("Sync complete")  # incluye meetup_id automáticamente
 **Regla**: logear **después** de que la acción ocurre (post-commit), no antes.
 
 - Dev: pretty console con colores (`json_logs=False`)
-- Producción: JSON para CloudWatch (`json_logs=True`)
+- Producción: JSON para OCI Logging (`json_logs=True`)
 - Silenciados: `httpx`, `httpcore`, `sqlalchemy.engine`
 
 ---
@@ -501,7 +501,7 @@ El README tiene la guia para humanos y `docs/runbooks/oci-migration.md` la migra
 | Que | Valor |
 |-----|-------|
 | Instancia | A1 Always Free (1 OCPU, 6 GB, aarch64), Oracle Linux 9, `sa-valparaiso-1`, compartment `alter-tracker`. OCID: `tofu -chdir=infra/oci output -raw instance_id` |
-| IaC | `infra/oci/` (state en Object Storage via backend s3). `infra/` es AWS y se retira despues del cutover |
+| IaC | `infra/oci/` (state en Object Storage via backend s3). AWS se dio de baja el 2026-11-29: no queda infra ahi |
 | API publica | `https://api-alter-tracker.club-vanta.com` por Cloudflare Tunnel (`cloudflared` en el compose). Hostname de prueba: `api-alter-tracker-oci.club-vanta.com` |
 | Puertos abiertos | Ninguno. Deploy por Run Command, shell por OCI Bastion |
 | Archivos en el server | `/opt/alter-tracker/current` -> release del ultimo deploy (repo completo en ese commit). `/usr/local/bin/alter-deploy` |
@@ -509,7 +509,7 @@ El README tiene la guia para humanos y `docs/runbooks/oci-migration.md` la migra
 | Secrets | OCI Vault, secret `alter-tracker-backend-secrets`, los lee `deploy.sh` con instance principal. Nunca leerlos desde afuera |
 | Logs | OCI Logging, log group `alter-tracker-backend`, log `server`. En el server: `/var/log/alter-tracker/deploy.log` y `docker logs` |
 | Organizaciones | Club Vanta tiene slug `club-vanta`. La base es multi-organizacion: hay otras orgs que no se exponen en nada publico. |
-| Cuenta OCI | Free Tier. Nada fuera de Always Free: las quotas del compartment lo bloquean y el budget avisa |
+| Cuenta OCI | Pay As You Go (desde 2026-11-29). Nada fuera de Always Free: las quotas del compartment lo bloquean y el budget avisa |
 
 ### Credenciales
 
@@ -553,10 +553,6 @@ infra/oci/scripts/admin-ssh.sh 'sudo docker exec -e PYTHONPATH=/app alter-tracke
 ### Cambios de infra
 
 `tofu -chdir=infra/oci plan` y mostrar el plan antes de cualquier `apply`. Todo recurso nuevo tiene que ser Always Free. La instancia ignora cambios de imagen y de `cloud-init.sh` a proposito: reemplazarla es `tofu apply -replace=oci_core_instance.app` (los datos viven en el block volume, con `prevent_destroy`).
-
-### La EC2 vieja (solo rollback)
-
-Desde el cutover (2026-11-29) produccion corre en OCI. La EC2 `i-054c0dd0cd6c37dc5` (`us-east-1`, perfil de AWS `base`) tiene la app parada y la DB arriba, solo para un rollback (`docs/runbooks/oci-migration.md`, "Rollback"). No escribir en esa DB. Se opera con `aws ssm send-command` (los comandos corren como root; esperar y leer con `get-command-invocation`). Contenedores `ec2-user-*-1`, archivos en `/home/ec2-user/`. Antes de tocar un archivo ahi: backup y diff contra `main`.
 
 ---
 

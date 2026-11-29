@@ -3,7 +3,7 @@ Structured logging configuration with request tracing.
 
 Uses structlog to provide:
   - Request ID tracing across all logs in a request
-  - JSON output for production (CloudWatch-friendly)
+  - JSON output for production (OCI Logging-friendly)
   - Pretty console output for local development
   - Automatic context binding (request_id, user, etc.)
 
@@ -61,7 +61,7 @@ def setup_logging(*, json_logs: bool = False, log_level: str = "INFO") -> None:
     Configure structlog and stdlib logging.
 
     Args:
-        json_logs: If True, output JSON (for production/CloudWatch).
+        json_logs: If True, output JSON (for production).
                    If False, output pretty console logs (for local dev).
         log_level: Minimum log level (DEBUG, INFO, WARNING, ERROR).
     """
@@ -80,7 +80,7 @@ def setup_logging(*, json_logs: bool = False, log_level: str = "INFO") -> None:
     ]
 
     if json_logs:
-        # Production: JSON output for CloudWatch
+        # Production: JSON output, one object per line
         renderer: structlog.types.Processor = structlog.processors.JSONRenderer()
     else:
         # Development: Pretty console output with colors

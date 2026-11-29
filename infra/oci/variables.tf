@@ -54,12 +54,6 @@ variable "bastion_client_cidrs" {
   default     = ["0.0.0.0/0"]
 }
 
-variable "serve_production_hostname" {
-  description = "Route api-alter-tracker.<domain> to this instance. True since the cutover (2026-11-29); false only for a rollback, before restoring the AWS A/AAAA records."
-  type        = bool
-  default     = true
-}
-
 variable "cloudflare_api_token" {
   description = "Cloudflare API token with Zone DNS Edit and Account Cloudflare Tunnel Edit"
   type        = string

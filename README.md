@@ -120,7 +120,7 @@ oci vault secret update-base64 --secret-id "$SECRET_ID" \
     '$ARGS.named' | base64 -w0)"
 ```
 
-The migration from AWS copies the existing JSON instead (see
+The migration from AWS copied the existing JSON instead (see
 `docs/runbooks/oci-migration.md`, step 6). A second secret,
 `alter-tracker-backend-tunnel-token`, holds the Cloudflare Tunnel token and is
 managed by tofu.
@@ -213,8 +213,9 @@ Set `JSON_LOGS=true` for JSON output (production; shipped to OCI Logging):
 ## Infrastructure (OCI)
 
 Production runs on one Oracle Cloud Always Free A1 instance (1 OCPU, 6 GB,
-Oracle Linux 9, `sa-valparaiso-1`), defined in `infra/oci/`. The migration
-from AWS, the cutover and the rollback are in
+Oracle Linux 9, `sa-valparaiso-1`), defined in `infra/oci/`. It replaced the
+AWS EC2 setup on 2026-11-29; AWS was destroyed the same day. The migration and
+the cutover are in
 [`docs/runbooks/oci-migration.md`](docs/runbooks/oci-migration.md); the design
 is in `docs/superpowers/specs/2026-11-27-oci-migration-design.md`.
 
@@ -300,185 +301,12 @@ answers 403 to GitHub runner IPs: `scripts/deploy.sh` checks the app on
 
 ### Idle reclamation and capacity
 
-Oracle may reclaim an Always Free instance that is idle (CPU, network and
-memory under 20%) for 7 days, which applies to Free Tier accounts after the
-trial. Upgrading the account to Pay As You Go avoids it and keeps Always Free
-resources free; the quotas and the budget catch anything that would cost
-money. If the instance disappears, the `instance-absent` alarm fires and the
+Oracle may reclaim an idle Always Free instance (CPU, network and memory
+under 20% for 7 days) on Free Tier accounts. This account is Pay As You Go
+since 2026-11-29, which avoids that and keeps Always Free resources free; the
+quotas and the budget catch anything that would cost money. If the instance disappears, the `instance-absent` alarm fires and the
 runbook section "Si Oracle reclama o pierde la instancia" rebuilds it. If OCI
 answers "Out of host capacity", use `infra/oci/scripts/apply-with-retry.sh`.
-
----
-
-## Infrastructure (AWS, retired)
-
-The EC2 setup below served production until the OCI cutover on 2026-11-29
-(`docs/runbooks/oci-migration.md`, step 10). Its app containers are stopped and
-the database stays up for a rollback; the instance is stopped later (step 11)
-but not destroyed for a while.
-
-The `infra/` directory contains OpenTofu/Terraform configuration:
-
-| File            | Purpose                                          |
-| --------------- | ------------------------------------------------ |
-| `ec2.tf`        | EC2 instance and security group                  |
-| `vpc.tf`        | VPC, subnets (IPv4 + IPv6)                       |
-| `cloudflare.tf` | Cloudflare DNS records (A + AAAA) + health check |
-| `monitoring.tf` | SNS topic + disk usage alert cron job            |
-| `secrets.tf`    | AWS Secrets Manager secret                       |
-| `ssm.tf`        | SSM for instance management                      |
-| `providers.tf`  | AWS and Cloudflare provider config               |
-| `variables.tf`  | All input variable declarations                  |
-| `outputs.tf`    | Instance IP outputs                              |
-| `locals.tf`     | Shared locals                                    |
-
-### Monitoring
-
-Two alerting mechanisms are in place:
-
-- **UptimeRobot** — free external uptime monitor. Set it up manually at
-  [uptimerobot.com](https://uptimerobot.com): add an HTTPS monitor for
-  `https://api-alter-tracker.club-vanta.com/health`, 5-minute interval, alert to
-  `infra-alerts@club-vanta.com`. Cloudflare health checks require a paid plan
-  and are not managed by Terraform.
-- **Disk usage alert** — a cron job on the instance publishes an SNS alert to
-  `infra-alerts@club-vanta.com` if disk usage exceeds 80%.
-
-> **Note:** `infra-alerts@club-vanta.com` is not a real mailbox — it is an email
-> routing rule configured manually in the Cloudflare Email Routing dashboard,
-> forwarding to a real address. If the forwarding destination ever changes,
-> update it there, not in Terraform.
-
-### Credentials
-
-**AWS** — credentials live in `~/.aws/credentials` (standard credential chain, picked up by both the S3 backend and provider):
-
-```ini
-[default]
-aws_access_key_id = AKIA...
-aws_secret_access_key = ...
-```
-
-Generate access keys at: IAM → Users → your user → Security credentials → Create access key.
-
-**Cloudflare** — credentials live in `infra/terraform.tfvars` (gitignored — never commit it):
-
-```hcl
-cloudflare_api_token  = "cfut_..."
-cloudflare_account_id = "..."
-```
-
-The Cloudflare API token must have:
-
-| Resource                   | Permission |
-| -------------------------- | ---------- |
-| Account / Cloudflare Pages | Edit       |
-| Zone / Health Checks       | Edit       |
-| Zone / Zone Settings       | Edit       |
-| Zone / DNS                 | Edit       |
-
-### Deploying
-
-```bash
-cd infra
-tofu init
-tofu plan
-tofu apply
-```
-
-### Deploying the application
-
-After `tofu apply` has created the infrastructure and you have populated the
-secret in AWS Secrets Manager, deploy the app to the instance.
-
-`deploy.sh` and `docker-compose.yml` are bundled onto the instance by the
-startup script — no git clone needed.
-
-**Get the SSM login command from tofu:**
-
-```bash
-tofu output ssm_login_command
-```
-
-**SSM into the instance and deploy:**
-
-```bash
-# Paste the command from tofu output, then:
-deploy.sh
-```
-
-This will:
-
-1. Fetch all secrets from AWS Secrets Manager (using the instance IAM role — no
-   credentials needed)
-2. Pull the latest Docker image from GHCR
-3. Run database migrations
-4. Seed the initial admin user (idempotent — safe to run multiple times)
-5. Start the app on port 8000
-
-**To update the app after a new release:**
-
-```bash
-# SSM in and re-run:
-deploy.sh
-```
-
-**Backfill meetup covers and excerpts (once, after deploying this version):**
-
-Meetups created before covers and excerpts existed have both fields empty, so
-the public site shows no cover for past alters. Fill them from Mazmo once, from
-an SSM session on the instance:
-
-```bash
-docker exec -e PYTHONPATH=/app ec2-user-app-1 python scripts/backfill_meetup_event_details.py
-```
-
-The script only touches meetups without a cover, never changes dates, and
-commits each meetup on its own. It logs how many were `updated` and how many
-`failed`. If `failed` is greater than 0, Mazmo was unreachable or returned an
-error for those meetups (each failure is logged with its `meetup_id`): run the
-script again. It is idempotent, so meetups already filled are skipped. A
-meetup whose Mazmo thread was deleted (404) can never be filled, so it shows up
-as `failed` on every run; that is expected and safe to ignore.
-
----
-
-### Starting/stopping the instance
-
-The instance is kept running all the time. The workflows below exist to start
-and stop it by hand (for example to save compute costs), but they are not used
-day to day.
-
-Use the GitHub Actions manual workflows — triggerable from the GitHub UI or the GitHub mobile app:
-
-| Workflow | What it does |
-| -------- | ------------ |
-| **Start Instance** | Starts the EC2 instance, waits until running, then runs `tofu apply` to update Cloudflare DNS with the new public IP |
-| **Stop Instance** | Stops the EC2 instance |
-
-Go to **Actions → Start Instance (or Stop Instance) → Run workflow**.
-
-### GitHub Secrets
-
-The workflows require these repository secrets (already configured):
-
-| Secret | Description |
-| ------ | ----------- |
-| `AWS_ACCESS_KEY_ID` | IAM user access key |
-| `AWS_SECRET_ACCESS_KEY` | IAM user secret key |
-| `TF_VAR_cloudflare_api_token` | Cloudflare API token |
-| `TF_VAR_cloudflare_account_id` | Cloudflare account ID |
-
-To recreate them:
-
-```bash
-gh secret set AWS_ACCESS_KEY_ID --repo club-vanta/alter-tracker-backend --body "AKIA..."
-gh secret set AWS_SECRET_ACCESS_KEY --repo club-vanta/alter-tracker-backend --body "..."
-gh secret set TF_VAR_cloudflare_api_token --repo club-vanta/alter-tracker-backend --body "cfut_..."
-gh secret set TF_VAR_cloudflare_account_id --repo club-vanta/alter-tracker-backend --body "..."
-```
-
-> The values are in `~/.aws/credentials` (AWS keys) and `infra/terraform.tfvars` (Cloudflare). `terraform.tfvars` is gitignored and never committed.
 
 ---
 
@@ -559,10 +387,6 @@ Check log level:
 LOG_LEVEL=DEBUG dev-backend
 ```
 
-### AWS credentials expired / "Unable to locate credentials"
-
-Check that `aws_access_key_id` and `aws_secret_access_key` are set in `infra/terraform.tfvars`.
-
 ### "Cannot connect to database"
 
 Ensure PostgreSQL is running:
@@ -584,23 +408,6 @@ through Bastion; the container already has the credentials:
 ```bash
 infra/oci/scripts/admin-ssh.sh
 sudo docker exec -it alter-tracker-db-1 sh -c 'psql -U "$POSTGRES_USER" -d alter_event_tracker'
-```
-
-On the old AWS instance (rollback only), via SSM:
-
-```bash
-# 1. Open SSM session on the EC2 instance
-aws ssm start-session --target i-054c0dd0cd6c37dc5 --document-name alter-tracker-backend-session-preferences
-
-# 2. Fetch credentials and connect
-SECRET=$(aws secretsmanager get-secret-value \
-  --secret-id alter-tracker-backend/secrets \
-  --query SecretString --output text)
-
-DB_USER=$(echo $SECRET | python3 -c "import sys,json; print(json.load(sys.stdin)['db_user'])")
-DB_PASS=$(echo $SECRET | python3 -c "import sys,json; print(json.load(sys.stdin)['db_password'])")
-
-docker exec -it $(docker ps -qf name=db) psql -U $DB_USER -d alter_event_tracker
 ```
 
 ### Port 8000 already in use
