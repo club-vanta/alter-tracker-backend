@@ -251,7 +251,7 @@ AWS_PROFILE=base aws ssm send-command --region us-east-1 --instance-ids i-054c0d
 gh workflow run stop-instance.yml
 ```
 
-S3 (backups), CloudWatch y Secrets Manager quedan como estan. El `tofu destroy` del root AWS va en un PR aparte, cuando se confirme que no se vuelve.
+S3 (backups), CloudWatch y Secrets Manager quedan como estan. Los backups de S3 (1098 dumps desde el 2026-08-30) ya estan copiados en el bucket de OCI bajo `aws-archive/` (copia del 2026-11-29, verificada con `rclone check`). La regla de 90 dias del bucket cuenta desde la copia, asi que vencen todos juntos cerca del 2027-02-27. El `tofu destroy` del root AWS va en un PR aparte, cuando se confirme que no se vuelve.
 
 ## Rollback
 
