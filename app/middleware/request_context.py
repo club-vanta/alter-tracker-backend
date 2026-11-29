@@ -52,7 +52,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         # Process the request
         response = await call_next(request)
 
-        # Log server errors with structured context for easy CloudWatch filtering
+        # Log server errors with structured context for easy filtering in OCI Logging
         if response.status_code >= 500:
             log = structlog.get_logger()
             log.error("Server error", status_code=response.status_code)

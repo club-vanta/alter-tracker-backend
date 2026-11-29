@@ -4,7 +4,7 @@ Seed the initial admin user.
 
 Reads ADMIN_USERNAME and ADMIN_PASSWORD from environment variables.
 In local dev these are set in devenv.nix. In production, deploy.sh
-exports them from AWS Secrets Manager before starting the container.
+reads them from OCI Vault before starting the containers.
 
 Usage:
     uv run python scripts/seed_admin.py

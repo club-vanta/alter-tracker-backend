@@ -17,7 +17,7 @@ ALLOWED_DOMAINS_REGEX = "|".join(CORS_PATTERNS)
 class Settings(BaseSettings):
     """
     All configuration is read from environment variables (set in devenv.nix
-    for local dev, and from AWS Secrets Manager / ECS task env for production).
+    for local dev, and by scripts/deploy.sh from OCI Vault in production).
     Pydantic will raise a clear error on startup if any required field is missing.
     """
 

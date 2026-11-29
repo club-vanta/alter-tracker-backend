@@ -196,7 +196,7 @@ Elegi un momento sin evento. Avisa al staff.
 
 ### 10. Hace el traspaso
 
-HECHO el 2026-11-29, 00:10 a 00:13 UTC (3 minutos de downtime). Los defaults de `serve_from_aws` y `serve_production_hostname` ya quedaron con los valores de despues del cutover, asi que un `apply` comun no vuelve atras. El plan del root AWS ademas quiere crear `aws_cloudwatch_metric_alarm.cpu_high`, que no existe en AWS: se aplico con `-target` sobre los dos registros DNS.
+HECHO el 2026-11-29, 00:10 a 00:13 UTC (3 minutos de downtime). Los defaults de `serve_from_aws` y `serve_production_hostname` quedaron con los valores de despues del cutover, y al dar de baja AWS (paso 11) se sacaron del todo. El plan del root AWS ademas quiere crear `aws_cloudwatch_metric_alarm.cpu_high`, que no existe en AWS: se aplico con `-target` sobre los dos registros DNS.
 
 1. **Para las escrituras en AWS.** La DB queda arriba para el dump.
 
@@ -240,28 +240,21 @@ HECHO el 2026-11-29, 00:10 a 00:13 UTC (3 minutos de downtime). Los defaults de 
 
    Proba el frontend como staff.
 
-### 11. Apaga AWS (sin destruir)
+### 11. Da de baja AWS
 
-Despues de 24 a 72 horas sin problemas:
+HECHO el 2026-11-29, despues de que el staff probara el frontend contra OCI:
 
-```bash
-AWS_PROFILE=base aws ssm send-command --region us-east-1 --instance-ids i-054c0dd0cd6c37dc5 \
-  --document-name AWS-RunShellScript --comment "post-cutover: stop stack" \
-  --parameters 'commands=["docker compose -f /home/ec2-user/docker-compose.yml stop"]'
-gh workflow run stop-instance.yml
-```
+1. Los backups de S3 (1098 dumps desde el 2026-08-30) se copiaron al bucket de OCI bajo `aws-archive/`, verificados con `rclone check`. La regla de 90 dias del bucket cuenta desde la copia, asi que vencen todos juntos cerca del 2027-02-27.
+2. El secret de Secrets Manager quedo con 7 dias de recuperacion antes del destroy (los valores ya viven en OCI Vault).
+3. `cloudflare_zone_setting.ssl` (modo SSL de toda la zona, hoy `flexible`) se saco del state con `tofu state rm`: es de la zona, no de este backend, y destruirlo podia cambiar el modo para el frontend.
+4. Se vacio el bucket de S3 y se corrio `tofu destroy` del root AWS: 32 recursos.
+5. Se borraron el root `infra/*.tf`, los workflows `start-instance.yml` y `stop-instance.yml`, y los secrets de GitHub de AWS.
 
-S3 (backups), CloudWatch y Secrets Manager quedan como estan. Los backups de S3 (1098 dumps desde el 2026-08-30) ya estan copiados en el bucket de OCI bajo `aws-archive/` (copia del 2026-11-29, verificada con `rclone check`). La regla de 90 dias del bucket cuenta desde la copia, asi que vencen todos juntos cerca del 2027-02-27. El `tofu destroy` del root AWS va en un PR aparte, cuando se confirme que no se vuelve.
+El dump del momento del cutover sigue en el bucket de OCI (`cutover/final.dump`).
 
 ## Rollback
 
-**Antes del paso 11 (EC2 prendida):**
-
-1. Revertir el DNS: `serve_production_hostname = false` y `tofu -chdir=infra/oci apply`; despues `serve_from_aws = true` y `tofu -chdir=infra apply`. Las IPs de la EC2 no cambiaron.
-2. `docker start ec2-user-app-1 ec2-user-weather-worker-1 ec2-user-backup-1` por SSM.
-3. Si hubo escrituras en OCI despues del cutover, traerlas: dump en OCI (`admin-ssh.sh 'sudo docker exec alter-tracker-db-1 sh -c "pg_dump -Fc -U \$POSTGRES_USER alter_event_tracker"' > final-oci.dump`) y restore en la EC2 con el mismo `restore_backup.sh` (`DB_CONTAINER=ec2-user-db-1`).
-
-**Despues del paso 11:** `gh workflow run start-instance.yml` (la IPv4 cambia), y despues el paso 1 de arriba: `tofu -chdir=infra apply` toma la IP nueva.
+Ya no hay vuelta a AWS: la EC2 no existe. Los problemas se arreglan en OCI.
 
 **Deploy roto en OCI:** `gh workflow run deploy.yml -f sha=<sha anterior que andaba>`. Solo anda si ese commit tiene el mismo head de Alembic que la base: si el deploy roto agrego una migration, el `migrate` del commit viejo falla. En ese caso, arreglar para adelante con un commit nuevo. Los commits anteriores a esta migracion se rechazan (su `deploy.sh` es el de AWS).
 

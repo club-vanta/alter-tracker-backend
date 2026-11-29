@@ -82,10 +82,8 @@ jobs:
 
       - name: OpenTofu validate
         run: |
-          for root in infra infra/oci; do
-            tofu -chdir="$root" init -backend=false -input=false
-            tofu -chdir="$root" validate
-          done
+          tofu -chdir=infra/oci init -backend=false -input=false
+          tofu -chdir=infra/oci validate
 
       - name: Backup and restore end to end
         run: tests/infra/test_backup_restore.sh

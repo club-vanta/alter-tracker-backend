@@ -11,8 +11,8 @@ It is idempotent: meetups that already have a cover are not touched.
 Usage:
     uv run python scripts/backfill_meetup_event_details.py
 
-In production, inside the app container:
-    docker exec -e PYTHONPATH=/app ec2-user-app-1 python scripts/backfill_meetup_event_details.py
+In production, inside the app container (see CLAUDE.md, "Produccion"):
+    sudo docker exec -e PYTHONPATH=/app alter-tracker-app-1 python scripts/backfill_meetup_event_details.py
 """
 
 import asyncio
