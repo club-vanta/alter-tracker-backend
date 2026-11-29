@@ -212,7 +212,7 @@ Set `JSON_LOGS=true` for JSON output (production; shipped to OCI Logging):
 
 ## Infrastructure (OCI)
 
-Production runs on one Oracle Cloud Always Free A1 instance (1 OCPU, 6 GB,
+Production runs on one Oracle Cloud Always Free A1 instance (1 OCPU, 4 GB,
 Oracle Linux 9, `sa-valparaiso-1`), defined in `infra/oci/`. It replaced the
 AWS EC2 setup on 2026-11-29; AWS was destroyed the same day. The migration and
 the cutover are in
