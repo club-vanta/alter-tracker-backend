@@ -21,9 +21,9 @@ variable "instance_ocpus" {
 }
 
 variable "instance_memory_gbs" {
-  description = "A1 memory in GB. Always Free allows 12 in total across the tenancy."
+  description = "A1 memory in GB. Always Free allows 12 in total across the tenancy; 4 leaves 8 for other projects."
   type        = number
-  default     = 6
+  default     = 4
 
   validation {
     condition     = var.instance_memory_gbs >= 1 && var.instance_memory_gbs <= 12

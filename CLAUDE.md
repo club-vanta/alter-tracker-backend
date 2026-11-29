@@ -500,7 +500,7 @@ El README tiene la guia para humanos y `docs/runbooks/oci-migration.md` la migra
 
 | Que | Valor |
 |-----|-------|
-| Instancia | A1 Always Free (1 OCPU, 6 GB, aarch64), Oracle Linux 9, `sa-valparaiso-1`, compartment `alter-tracker`. OCID: `tofu -chdir=infra/oci output -raw instance_id` |
+| Instancia | A1 Always Free (1 OCPU, 4 GB, aarch64), Oracle Linux 9, `sa-valparaiso-1`, compartment `alter-tracker`. OCID: `tofu -chdir=infra/oci output -raw instance_id` |
 | IaC | `infra/oci/` (state en Object Storage via backend s3). AWS se dio de baja el 2026-11-29: no queda infra ahi |
 | API publica | `https://api-alter-tracker.club-vanta.com` por Cloudflare Tunnel (`cloudflared` en el compose). Hostname de prueba: `api-alter-tracker-oci.club-vanta.com` |
 | Puertos abiertos | Ninguno. Deploy por Run Command, shell por OCI Bastion |
