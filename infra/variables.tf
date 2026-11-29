@@ -17,7 +17,7 @@ variable "cloudflare_domain" {
 }
 
 variable "serve_from_aws" {
-  description = "Point api-alter-tracker at the EC2 instance. Set to false at the OCI cutover (see README, \"Cutover\")."
+  description = "Point api-alter-tracker at the EC2 instance. False since the OCI cutover (2026-11-29); true only for a rollback."
   type        = bool
-  default     = true
+  default     = false
 }
