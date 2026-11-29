@@ -33,38 +33,3 @@ resource "oci_limits_quota" "free_tier" {
     "set block-storage quota backup-count to 5 in compartment ${oci_identity_compartment.this.name}",
   ]
 }
-
-# -- Budget --
-# Covers the whole tenancy: Always Free usage costs nothing, so any actual
-# spend means something outside the free tier was created.
-
-resource "oci_budget_budget" "tenancy" {
-  compartment_id = var.tenancy_ocid
-  display_name   = "tenancy-zero-spend"
-  description    = "Alerts on any spend: everything in this tenancy should be Always Free"
-  amount         = 1
-  reset_period   = "MONTHLY"
-  target_type    = "COMPARTMENT"
-  targets        = [var.tenancy_ocid]
-  freeform_tags  = local.tags
-}
-
-resource "oci_budget_alert_rule" "any_spend" {
-  budget_id      = oci_budget_budget.tenancy.id
-  display_name   = "any-actual-spend"
-  type           = "ACTUAL"
-  threshold_type = "ABSOLUTE"
-  threshold      = 0.01
-  recipients     = var.alert_email
-  message        = "OCI is charging money. Something outside Always Free exists: check Billing > Cost analysis."
-}
-
-resource "oci_budget_alert_rule" "forecast" {
-  budget_id      = oci_budget_budget.tenancy.id
-  display_name   = "forecast-over-1"
-  type           = "FORECAST"
-  threshold_type = "ABSOLUTE"
-  threshold      = 1
-  recipients     = var.alert_email
-  message        = "OCI forecasts spend this month. Something outside Always Free exists: check Billing > Cost analysis."
-}
