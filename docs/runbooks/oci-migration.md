@@ -188,6 +188,8 @@ AWS_PROFILE=base aws ssm get-command-invocation --region us-east-1 --command-id 
 
 Smoke test contra `https://api-alter-tracker-oci.club-vanta.com`: login, listar meetups, abrir un meetup. Anota cuanto tardo todo.
 
+Ensayo del 2026-11-28: dump de 190 KB en 6 segundos, restore en unos 2 minutos (casi todo es la sesion de Bastion), conteos identicos en las 13 tablas. El downtime del paso 10 deberia andar en 5 minutos.
+
 ## Parte 2: cutover (con downtime)
 
 Elegi un momento sin evento. Avisa al staff.
