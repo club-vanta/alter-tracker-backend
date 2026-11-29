@@ -221,7 +221,8 @@ is in `docs/superpowers/specs/2026-11-27-oci-migration-design.md`.
 
 | File                       | Purpose                                                              |
 | -------------------------- | -------------------------------------------------------------------- |
-| `compartment.tf`           | Compartment, Always Free quotas, zero-spend budget                   |
+| `compartment.tf`           | Compartment and Always Free quotas                                   |
+| `budget.tf`                | Tenancy budget and cost alerts                                       |
 | `network.tf`               | VCN and subnet with no public ingress                                |
 | `compute.tf`               | Instance, data volume at `/var/lib/docker`, weekly volume backups    |
 | `cloud-init.sh`            | First boot: Docker, data volume, OCI CLI, `alter-deploy`             |
@@ -278,8 +279,11 @@ answers 403 to GitHub runner IPs: `scripts/deploy.sh` checks the app on
   warning log lines, instance stopped reporting, and custom metrics stopped
   arriving. Disk and log counts come from `deploy/host/push-metrics.sh` (cron,
   every 5 minutes).
-- **Budget**: any actual spend in the tenancy sends an email. Everything here
-  is Always Free, so spend means something is wrong.
+- **Budget** (`budget.tf`), for the whole tenancy, so other projects in the
+  account are covered too: emails on the first cent of actual spend, on a
+  monthly forecast over 1 USD, and again at 5 and 20 USD. Everything here is
+  Always Free, so spend means something is wrong. Oracle updates spend a few
+  times a day, so an alert can arrive hours after the paid resource appeared.
 - **UptimeRobot** on `/health`, as before.
 
 ### Backups
