@@ -414,7 +414,11 @@ def _meetups(
 def _guests(
     members: set[uuid.UUID], people: dict[uuid.UUID, _Person], by_guest: dict[uuid.UUID, list[_Rsvp]]
 ) -> list[SegmentGuest]:
-    """Every member, most attendances first, then most no-shows, then by name."""
+    """
+    Every member who came or missed at least once, most attendances first,
+    then most no-shows, then by name. A member who only cancelled says
+    nothing about the group and would list as 0 and 0.
+    """
     guests = [
         SegmentGuest(
             guest_id=guest,
@@ -426,7 +430,8 @@ def _guests(
         )
         for guest in members
     ]
-    return sorted(guests, key=lambda g: (-g.attended, -g.no_show, g.displayname.casefold(), g.guest_id))
+    shown = [g for g in guests if g.attended or g.no_show]
+    return sorted(shown, key=lambda g: (-g.attended, -g.no_show, g.displayname.casefold(), g.guest_id))
 
 
 # -- Entry point --

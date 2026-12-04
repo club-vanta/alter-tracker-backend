@@ -473,3 +473,16 @@ def test_segment_stats_returns_200_with_exact_body(
         ],
         "guests_total": 1,
     }
+
+
+def test_people_who_only_cancelled_are_not_listed(session: Session):
+    org = make_org(session)
+    meetup = _meetup(session, org, 3)
+    came, cancelled = _guest(session, gender="FEMALE"), _guest(session, gender="FEMALE")
+    _attend(session, came, meetup)
+    _miss(session, cancelled, meetup, cancelled_rsvp=True)
+
+    stats = _stats(session, org, StatsSegmentKind.GENDER, "FEMALE")
+
+    assert [g.guest_id for g in stats.guests] == [came.id]
+    assert stats.guests_total == 1
