@@ -13,9 +13,11 @@ from pydantic import BaseModel, ConfigDict
 from app.models.models import (
     GuestType,
     StatsAgeBucket,
+    StatsArrivalBand,
     StatsComparisonKind,
     StatsFrequencyBucket,
     StatsLeadTimeBucket,
+    StatsSegmentKind,
     StatsTemperatureBand,
     StatsVisitHistory,
 )
@@ -308,14 +310,29 @@ class NoShowStatsPublic(BaseModel):
 # -- Retention --
 
 
+class FirstTimerPublic(BaseModel):
+    """A guest whose first time was at a meetup, with their Mazmo avatar, and whether they attended a later one."""
+
+    guest_id: uuid.UUID
+    displayname: str
+    avatar_url: str | None
+    came_back: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class MeetupNewReturningPublic(BaseModel):
-    """Unique attendees of one finalized meetup: new ones had their first time there."""
+    """
+    Unique attendees of one finalized meetup: new ones had their first time there.
+    first_timers are the new ones, those who came back first, then by name.
+    """
 
     meetup_id: uuid.UUID
     name: str
     date: datetime
     new: int
     returning: int
+    first_timers: list[FirstTimerPublic]
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -348,8 +365,25 @@ class LapsedRegularPublic(BaseModel):
 
     guest_id: uuid.UUID
     displayname: str
+    avatar_url: str | None
     attended_before: int
     last_attended: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CrowdGuestPublic(BaseModel):
+    """
+    An attendee of the period, with their Mazmo avatar: attendances in the period, the
+    last one, and recent when they attended one of the org's last 3 meetups.
+    """
+
+    guest_id: uuid.UUID
+    displayname: str
+    avatar_url: str | None
+    attended: int
+    last_attended: datetime
+    recent: bool
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -429,6 +463,7 @@ class RetentionStatsPublic(BaseModel):
     comparison_kind: StatsComparisonKind | None
     comparison: RetentionSummaryPublic | None
     night: RetentionNightPublic | None
+    crowd: list[CrowdGuestPublic]
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -635,5 +670,133 @@ class WeatherStatsPublic(BaseModel):
     temperature_bands_before: list[TemperatureBandRowPublic]
     comparison_kind: None
     comparison: None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# -- Segment --
+
+
+class SegmentSummaryPublic(BaseModel):
+    """
+    Figures for a set of people. people came at least once; attended counts attendances
+    (walk-ins included) and expected the sign-ups that were not cancelled. first_timers
+    are people whose first attendance ever is in the scope, first_timer_return_rate the
+    share of them who came again. Medians: plausible ages, arrival minutes from the start
+    (inside the arrivals window) and Buenos Aires days between signing up and the meetup.
+    Rates and medians are null with nothing to measure.
+    """
+
+    people: int
+    attended: int
+    walkin: int
+    expected: int
+    no_show: int
+    no_show_rate: float | None
+    avg_visits: float | None
+    median_age: float | None
+    first_timers: int
+    first_timer_return_rate: float | None
+    median_arrival_minutes: int | None
+    median_lead_days: int | None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SegmentGenderRowPublic(BaseModel):
+    """People of one Mazmo gender (null: unknown) in the segment (count) and in the scope (overall)."""
+
+    key: str | None
+    count: int
+    overall: int
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SegmentAgeRowPublic(BaseModel):
+    """People of one age bucket in the segment (count) and in the scope (overall)."""
+
+    key: StatsAgeBucket
+    count: int
+    overall: int
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SegmentFrequencyRowPublic(BaseModel):
+    """People with a number of attendances in the scope, in the segment (count) and overall."""
+
+    key: StatsFrequencyBucket
+    count: int
+    overall: int
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SegmentLeadTimeRowPublic(BaseModel):
+    """Sign-ups made a number of days ahead, by the segment (count) and by everyone (overall)."""
+
+    key: StatsLeadTimeBucket
+    count: int
+    overall: int
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SegmentArrivalRowPublic(BaseModel):
+    """Arrivals in one band from the start, of the segment (count) and of everyone (overall)."""
+
+    key: StatsArrivalBand
+    count: int
+    overall: int
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SegmentMeetupPublic(BaseModel):
+    """One finalized meetup of the period: attendances of the segment and of everyone."""
+
+    meetup_id: uuid.UUID
+    name: str
+    date: datetime
+    attended: int
+    total_attended: int
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SegmentGuestPublic(BaseModel):
+    """A person of the segment, with their Mazmo avatar, attendances and no-shows in the scope."""
+
+    guest_id: uuid.UUID
+    displayname: str
+    avatar_url: str | None
+    attended: int
+    no_show: int
+    last_attended: datetime | None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SegmentStatsPublic(BaseModel):
+    """
+    One group of people (kind and value) next to everyone in the scope. Splits count
+    people, except lead_time (sign-ups) and arrival (arrivals). For one meetup, frequency
+    and meetups are empty. guests holds the first 60 people, most attendances first;
+    guests_total counts them all.
+    """
+
+    kind: StatsSegmentKind
+    value: str
+    summary: SegmentSummaryPublic
+    overall: SegmentSummaryPublic
+    gender: list[SegmentGenderRowPublic]
+    age: list[SegmentAgeRowPublic]
+    frequency: list[SegmentFrequencyRowPublic]
+    lead_time: list[SegmentLeadTimeRowPublic]
+    arrival: list[SegmentArrivalRowPublic]
+    meetups: list[SegmentMeetupPublic]
+    guests: list[SegmentGuestPublic]
+    guests_total: int
 
     model_config = ConfigDict(from_attributes=True)

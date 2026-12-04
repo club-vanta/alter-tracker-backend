@@ -188,6 +188,41 @@ class StatsVisitHistory(StrEnum):
     RETURNING = "RETURNING"
 
 
+class StatsArrivalBand(StrEnum):
+    """
+    When an attendee got in, relative to the meetup start.
+
+    EARLY:       before the start.
+    FIRST_HOUR:  in the first hour.
+    SECOND_HOUR: in the second hour.
+    LATER:       two hours or more after the start.
+    """
+
+    EARLY = "EARLY"
+    FIRST_HOUR = "FIRST_HOUR"
+    SECOND_HOUR = "SECOND_HOUR"
+    LATER = "LATER"
+
+
+class StatsSegmentKind(StrEnum):
+    """
+    What a stats segment groups people by. The segment value is a member of
+    the matching enum, or a Mazmo gender code for GENDER.
+
+    GENDER:    Mazmo gender code, UNKNOWN when missing.
+    AGE:       StatsAgeBucket of the Mazmo age.
+    VISITS:    StatsFrequencyBucket of the attendances in the scope.
+    LEAD_TIME: StatsLeadTimeBucket of at least one sign-up in the scope.
+    ARRIVAL:   StatsArrivalBand of at least one arrival in the scope.
+    """
+
+    GENDER = "GENDER"
+    AGE = "AGE"
+    VISITS = "VISITS"
+    LEAD_TIME = "LEAD_TIME"
+    ARRIVAL = "ARRIVAL"
+
+
 class GuestDisplaynameSource(StrEnum):
     """
     Origin of a recorded guest displayname value.

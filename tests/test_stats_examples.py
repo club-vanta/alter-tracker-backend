@@ -11,6 +11,7 @@ from app.openapi_examples.stats_examples import (
     OPERATIONS_STATS_EXAMPLE,
     RETENTION_STATS_EVENT_EXAMPLE,
     RETENTION_STATS_EXAMPLE,
+    SEGMENT_STATS_EXAMPLE,
     WEATHER_STATS_EVENT_EXAMPLE,
     WEATHER_STATS_EXAMPLE,
 )
@@ -21,6 +22,7 @@ from app.schemas.stats import (
     NoShowStatsPublic,
     OperationsStatsPublic,
     RetentionStatsPublic,
+    SegmentStatsPublic,
     WeatherStatsPublic,
 )
 
@@ -37,6 +39,7 @@ from app.schemas.stats import (
         (OperationsStatsPublic, OPERATIONS_STATS_EXAMPLE),
         (WeatherStatsPublic, WEATHER_STATS_EXAMPLE),
         (WeatherStatsPublic, WEATHER_STATS_EVENT_EXAMPLE),
+        (SegmentStatsPublic, SEGMENT_STATS_EXAMPLE),
     ],
     ids=[
         "attendance",
@@ -48,6 +51,7 @@ from app.schemas.stats import (
         "operations",
         "weather",
         "weather-event",
+        "segment",
     ],
 )
 def test_stats_example_matches_its_response_model(model: type[BaseModel], example: dict):

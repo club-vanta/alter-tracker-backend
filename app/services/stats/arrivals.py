@@ -31,6 +31,7 @@ from app.models.models import (
     GuestAttendanceStatus,
     Meetup,
     MeetupRsvp,
+    StatsArrivalBand,
     StatsComparisonKind,
     StatsLeadTimeBucket,
 )
@@ -62,6 +63,16 @@ _LEAD_TIME_LIMITS: tuple[tuple[int, StatsLeadTimeBucket], ...] = (
     (7, StatsLeadTimeBucket.FOUR_SEVEN),
     (14, StatsLeadTimeBucket.EIGHT_FOURTEEN),
 )
+
+# Upper bound (exclusive, minutes from the start) of each arrival band; the last one is open.
+_ARRIVAL_BAND_LIMITS: tuple[tuple[int, StatsArrivalBand], ...] = (
+    (0, StatsArrivalBand.EARLY),
+    (FIRST_HOUR_MINUTES, StatsArrivalBand.FIRST_HOUR),
+    (2 * FIRST_HOUR_MINUTES, StatsArrivalBand.SECOND_HOUR),
+)
+
+# Statuses of an RSVP whose guest got in.
+ARRIVED_STATUSES = (GuestAttendanceStatus.ATTENDED, GuestAttendanceStatus.WALKIN)
 
 # -- Result shapes --
 
@@ -221,6 +232,19 @@ def lead_time_bucket(days: int) -> StatsLeadTimeBucket:
     return StatsLeadTimeBucket.FIFTEEN_PLUS
 
 
+def lead_days(meetup_date: datetime, rsvp_time: datetime) -> int:
+    """Whole local days between signing up and the meetup; signing up after its start counts as the same day."""
+    return max((meetup_date.astimezone(STATS_TZ).date() - rsvp_time.astimezone(STATS_TZ).date()).days, 0)
+
+
+def arrival_band(offset_minutes: int) -> StatsArrivalBand:
+    """Band of an arrival, in whole minutes from the meetup start."""
+    for limit, band in _ARRIVAL_BAND_LIMITS:
+        if offset_minutes < limit:
+            return band
+    return StatsArrivalBand.LATER
+
+
 # -- Queries --
 
 
@@ -264,8 +288,6 @@ def _load_rows(session: Session, *conditions: ColumnElement[bool]) -> list[_Rsvp
 
 # -- Analysis --
 
-_ARRIVED = (GuestAttendanceStatus.ATTENDED, GuestAttendanceStatus.WALKIN)
-
 
 def _clock_minute(meetup_date: datetime, moment: datetime) -> int:
     """Whole minutes from local midnight starting the meetup's night to moment."""
@@ -284,7 +306,7 @@ def _arrivals(rows: list[_RsvpRow]) -> tuple[list[Arrival], int]:
             clock=_clock_minute(row.meetup_date, row.arrival_time),
         )
         for row in rows
-        if row.status in _ARRIVED and row.arrival_time is not None
+        if row.status in ARRIVED_STATUSES and row.arrival_time is not None
     ]
     included = [a for a in every if MIN_OFFSET_MINUTES <= a.offset < MAX_OFFSET_MINUTES]
     return included, len(every) - len(included)
@@ -297,8 +319,7 @@ def _lead_time_rows(rows: list[_RsvpRow]) -> list[LeadTimeRow]:
     for row in rows:
         if row.status is None or row.status == GuestAttendanceStatus.WALKIN:
             continue
-        days = (row.meetup_date.astimezone(STATS_TZ).date() - row.rsvp_time.astimezone(STATS_TZ).date()).days
-        bucket = lead_time_bucket(days)
+        bucket = lead_time_bucket(lead_days(row.meetup_date, row.rsvp_time))
         signed_up[bucket] += 1
         if row.status == GuestAttendanceStatus.CANCELLED:
             cancelled[bucket] += 1

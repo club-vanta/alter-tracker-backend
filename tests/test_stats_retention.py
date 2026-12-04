@@ -20,9 +20,13 @@ from app.models.models import (
     StatsFrequencyBucket,
 )
 from app.services.stats.retention import (
+    CROWD_BAND_LIMIT,
     NIGHT_AFTERWARDS,
+    RECENT_MEETUPS,
     AfterwardsMeetup,
     CohortRow,
+    CrowdGuest,
+    FirstTimer,
     FrequencyRow,
     LapsedRegular,
     MeetupNewReturning,
@@ -99,7 +103,19 @@ def test_retention_new_and_returning_in_period(session: Session):
     assert stats.summary == RetentionSummary(
         attendees=3, new_guests=2, came_back=0, returning=1, new_share=0.6667, first_timer_return_rate=0.0
     )
-    assert stats.meetups == [MeetupNewReturning(march.id, march.name, MARCH_DATE, new=2, returning=1)]
+    assert stats.meetups == [
+        MeetupNewReturning(
+            march.id,
+            march.name,
+            MARCH_DATE,
+            new=2,
+            returning=1,
+            first_timers=sorted(
+                [FirstTimer(g.id, g.displayname, None, came_back=False) for g in (b, c)],
+                key=lambda f: f.displayname.casefold(),
+            ),
+        )
+    ]
 
 
 def test_retention_returning_does_not_need_the_previous_period(session: Session):
@@ -184,7 +200,7 @@ def test_retention_empty_period_has_null_shares(session: Session):
     stats = _stats(session, org, MARCH)
 
     assert stats.summary == RetentionSummary(0, 0, 0, 0, None, None)
-    assert stats.meetups == [MeetupNewReturning(march.id, march.name, MARCH_DATE, new=0, returning=0)]
+    assert stats.meetups == [MeetupNewReturning(march.id, march.name, MARCH_DATE, new=0, returning=0, first_timers=[])]
     assert stats.cohorts == []
     assert [(row.bucket, row.guests) for row in stats.frequency] == [(bucket, 0) for bucket in StatsFrequencyBucket]
 
@@ -222,7 +238,16 @@ def test_retention_first_time_ignores_other_orgs_and_open_meetups(session: Sessi
     assert stats.summary == RetentionSummary(
         attendees=1, new_guests=1, came_back=0, returning=0, new_share=1.0, first_timer_return_rate=0.0
     )
-    assert stats.meetups == [MeetupNewReturning(march.id, march.name, MARCH_DATE, new=1, returning=0)]
+    assert stats.meetups == [
+        MeetupNewReturning(
+            march.id,
+            march.name,
+            MARCH_DATE,
+            new=1,
+            returning=0,
+            first_timers=[FirstTimer(guest.id, guest.displayname, None, came_back=False)],
+        )
+    ]
 
 
 def test_retention_same_start_time_counts_the_guest_once_as_new(session: Session):
@@ -372,7 +397,7 @@ def test_retention_lapsed_regulars(session: Session):
     stats = _stats(session, org, APRIL)
 
     assert stats.lapsed == [
-        LapsedRegular(d.id, d.displayname, attended_before=3, last_attended=datetime(2026, 3, 5, 22, tzinfo=UTC))
+        LapsedRegular(d.id, d.displayname, None, attended_before=3, last_attended=datetime(2026, 3, 5, 22, tzinfo=UTC))
     ]
     assert stats.lapsed_total == 1
 
@@ -435,7 +460,7 @@ def test_retention_one_event(session: Session):
     assert stats.summary == RetentionSummary(
         attendees=3, new_guests=2, came_back=1, returning=1, new_share=0.6667, first_timer_return_rate=0.5
     )
-    assert (stats.meetups, stats.cohorts, stats.frequency, stats.lapsed) == ([], [], [], [])
+    assert (stats.meetups, stats.cohorts, stats.frequency, stats.lapsed, stats.crowd) == ([], [], [], [], [])
     assert stats.lapsed_total is None
     assert stats.comparison_kind == StatsComparisonKind.PERIOD_AVERAGE
     assert stats.comparison == RetentionSummary(
@@ -699,6 +724,14 @@ def test_retention_stats_returns_200_with_exact_aggregate_body(
                 "date": last_month.date.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "new": 1,
                 "returning": 1,
+                "first_timers": [
+                    {
+                        "guest_id": str(newcomer.id),
+                        "displayname": newcomer.displayname,
+                        "avatar_url": None,
+                        "came_back": False,
+                    }
+                ],
             }
         ],
         "cohorts": [{"month": f"{year:04d}-{month:02d}", "size": 1, "retention": [0.0]}],
@@ -720,6 +753,18 @@ def test_retention_stats_returns_200_with_exact_aggregate_body(
             "first_timer_return_rate": None,
         },
         "night": None,
+        # Same attendances and last date: ties fall back to the guest id.
+        "crowd": [
+            {
+                "guest_id": str(guest.id),
+                "displayname": guest.displayname,
+                "avatar_url": None,
+                "attended": 1,
+                "last_attended": last_month.date.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "recent": True,
+            }
+            for guest in sorted([returning, newcomer], key=lambda g: g.id)
+        ],
     }
 
 
@@ -789,6 +834,7 @@ def test_retention_stats_returns_200_for_one_meetup(
                 }
             ],
         },
+        "crowd": [],
     }
 
 
@@ -851,6 +897,7 @@ def test_retention_stats_returns_empty_body_for_empty_period(
             "first_timer_return_rate": None,
         },
         "night": None,
+        "crowd": [],
     }
 
 
@@ -870,7 +917,74 @@ def test_retention_stats_serializes_a_lapsed_regular(
         {
             "guest_id": str(lapsed.id),
             "displayname": lapsed.displayname,
+            "avatar_url": None,
             "attended_before": 3,
             "last_attended": before[-1].date.strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
     ]
+
+
+# -- first timers per meetup --
+
+
+def test_retention_first_timers_came_back_first_with_avatar(session: Session):
+    org = make_org(session)
+    march, april = _meetup(session, org, 3), _meetup(session, org, 4)
+    stayed, left = _guest(session), _guest(session)
+    session.add(GuestMazmoProfile(guest_id=stayed.id, avatar_url="https://cdn.mazmo.net/s.jpg"))
+    _attend(session, stayed, march, april)
+    _attend(session, left, march)
+
+    stats = _stats(session, org, MARCH)
+
+    assert stats.meetups[0].first_timers == [
+        FirstTimer(stayed.id, stayed.displayname, "https://cdn.mazmo.net/s.jpg", came_back=True),
+        FirstTimer(left.id, left.displayname, None, came_back=False),
+    ]
+
+
+def test_retention_lapsed_regular_has_avatar(session: Session):
+    org = make_org(session)
+    before = [_meetup(session, org, month) for month in (1, 2, 3)]
+    _meetup(session, org, 4)
+    guest = _guest(session)
+    session.add(GuestMazmoProfile(guest_id=guest.id, avatar_url="https://cdn.mazmo.net/l.jpg"))
+    _attend(session, guest, *before)
+
+    [lapsed] = _stats(session, org, APRIL).lapsed
+
+    assert lapsed.avatar_url == "https://cdn.mazmo.net/l.jpg"
+
+
+# -- crowd --
+
+
+def test_retention_crowd_counts_period_attendances_and_recent(session: Session):
+    org = make_org(session)
+    old = [_meetup(session, org, month) for month in (1, 2)]
+    recent = [_meetup(session, org, month) for month in (8, 9, 10)]
+    assert len(recent) == RECENT_MEETUPS
+    regular, gone = _guest(session), _guest(session)
+    _attend(session, regular, *old, recent[0])
+    _attend(session, gone, old[0])
+
+    stats = _stats(session, org, StatsPeriod(date(2026, 1, 1), date(2026, 3, 1)))
+
+    assert stats.crowd == [
+        CrowdGuest(regular.id, regular.displayname, None, attended=2, last_attended=old[1].date, recent=True),
+        CrowdGuest(gone.id, gone.displayname, None, attended=1, last_attended=old[0].date, recent=False),
+    ]
+
+
+def test_retention_crowd_caps_each_visit_band(session: Session):
+    org = make_org(session)
+    march, april = _meetup(session, org, 3), _meetup(session, org, 4)
+    twice = _guest(session)
+    _attend(session, twice, march, april)
+    for _ in range(CROWD_BAND_LIMIT + 2):
+        _attend(session, _guest(session), march)
+
+    stats = _stats(session, org, ALL_TIME)
+
+    assert [g.attended for g in stats.crowd] == [2] + [1] * CROWD_BAND_LIMIT
+    assert stats.crowd[0].guest_id == twice.id

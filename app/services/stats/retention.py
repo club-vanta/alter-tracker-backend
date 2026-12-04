@@ -12,7 +12,7 @@ period or the one meetup is a filter on top.
 """
 
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -45,6 +45,10 @@ LAPSED_MIN_ATTENDANCES = 3
 LAPSED_LIMIT = 50
 # Later meetups the one-event view follows the night's attendees through.
 NIGHT_AFTERWARDS = 6
+# Faces per visit band in the period's crowd; the band's full count is in frequency.
+CROWD_BAND_LIMIT = 40
+# A guest is still coming when they attended one of the org's last RECENT_MEETUPS meetups.
+RECENT_MEETUPS = 3
 
 # Upper attendance bound (inclusive) of each frequency bucket; the last one is open.
 _FREQUENCY_LIMITS: tuple[tuple[int, StatsFrequencyBucket], ...] = (
@@ -57,14 +61,28 @@ _FREQUENCY_LIMITS: tuple[tuple[int, StatsFrequencyBucket], ...] = (
 
 
 @dataclass(frozen=True)
+class FirstTimer:
+    """A guest whose first time was at a meetup, and whether they attended a later one."""
+
+    guest_id: uuid.UUID
+    displayname: str
+    avatar_url: str | None
+    came_back: bool
+
+
+@dataclass(frozen=True)
 class MeetupNewReturning:
-    """Attendees of one finalized meetup: new ones had their first time there."""
+    """
+    Attendees of one finalized meetup: new ones had their first time there.
+    first_timers are the new ones, those who came back first, then by name.
+    """
 
     meetup_id: uuid.UUID
     name: str
     date: datetime
     new: int
     returning: int
+    first_timers: list[FirstTimer]
 
 
 @dataclass(frozen=True)
@@ -92,8 +110,25 @@ class LapsedRegular:
 
     guest_id: uuid.UUID
     displayname: str
+    avatar_url: str | None
     attended_before: int
     last_attended: datetime
+
+
+@dataclass(frozen=True)
+class CrowdGuest:
+    """
+    An attendee of the period: their attendances in it, the last one, and
+    whether they are still coming (attended one of the org's last
+    RECENT_MEETUPS meetups, whatever the period).
+    """
+
+    guest_id: uuid.UUID
+    displayname: str
+    avatar_url: str | None
+    attended: int
+    last_attended: datetime
+    recent: bool
 
 
 @dataclass(frozen=True)
@@ -149,7 +184,11 @@ class RetentionNight:
 
 @dataclass(frozen=True)
 class RetentionStats:
-    """In one-event mode the lists are empty and lapsed_total is None; night is set only then."""
+    """
+    In one-event mode the lists are empty and lapsed_total is None; night is set only then.
+    crowd holds up to CROWD_BAND_LIMIT attendees of each frequency bucket, most attendances
+    first, then the latest.
+    """
 
     summary: RetentionSummary
     meetups: list[MeetupNewReturning]
@@ -160,6 +199,7 @@ class RetentionStats:
     comparison_kind: StatsComparisonKind | None
     comparison: RetentionSummary | None
     night: RetentionNight | None
+    crowd: list[CrowdGuest]
 
 
 def frequency_bucket(attendances: int) -> StatsFrequencyBucket:
@@ -237,6 +277,24 @@ def _summary(session: Session, att: CTE, scope: list[ColumnElement[bool]]) -> Re
 # -- Aggregate breakdowns --
 
 
+def _first_timers(session: Session, att: CTE, period: StatsPeriod) -> dict[uuid.UUID, list[FirstTimer]]:
+    """The first timers of each meetup in the period, those who came back first, then by name."""
+    rows = session.execute(
+        select(att.c.meetup_id, att.c.guest_id, col(Guest.displayname), col(GuestMazmoProfile.avatar_url), att.c.total)
+        .join(Guest, Guest.id == att.c.guest_id)  # type: ignore[arg-type]
+        .outerjoin(GuestMazmoProfile, GuestMazmoProfile.guest_id == att.c.guest_id)  # type: ignore[arg-type]
+        .where(att.c.is_first, *within(att.c.date, period.utc_bounds()))
+    ).all()
+    by_meetup: defaultdict[uuid.UUID, list[FirstTimer]] = defaultdict(list)
+    for meetup_id, guest_id, displayname, avatar_url, total in rows:
+        by_meetup[meetup_id].append(
+            FirstTimer(guest_id=guest_id, displayname=displayname, avatar_url=avatar_url, came_back=total > 1)
+        )
+    for first_timers in by_meetup.values():
+        first_timers.sort(key=lambda f: (not f.came_back, f.displayname.casefold(), f.guest_id))
+    return by_meetup
+
+
 def _meetups(session: Session, att: CTE, org_id: uuid.UUID, period: StatsPeriod) -> list[MeetupNewReturning]:
     """Every finalized meetup in the period, oldest first, including those nobody attended."""
     query = (
@@ -253,8 +311,16 @@ def _meetups(session: Session, att: CTE, org_id: uuid.UUID, period: StatsPeriod)
         .group_by(col(Meetup.id), col(Meetup.name), col(Meetup.date))
         .order_by(Meetup.date, Meetup.id)  # type: ignore[arg-type]
     )
+    first_timers = _first_timers(session, att, period)
     return [
-        MeetupNewReturning(meetup_id=meetup_id, name=name, date=as_utc(when), new=new, returning=returning)
+        MeetupNewReturning(
+            meetup_id=meetup_id,
+            name=name,
+            date=as_utc(when),
+            new=new,
+            returning=returning,
+            first_timers=first_timers.get(meetup_id, []),
+        )
         for meetup_id, name, when, new, returning in session.execute(query).all()
     ]
 
@@ -325,13 +391,15 @@ def _lapsed(session: Session, att: CTE, period: StatsPeriod) -> tuple[list[Lapse
         select(
             att.c.guest_id,
             col(Guest.displayname).label("displayname"),
+            col(GuestMazmoProfile.avatar_url).label("avatar_url"),
             attended_before.label("attended_before"),
             last_attended.label("last_attended"),
             total,
         )
         .select_from(att)
         .join(Guest, Guest.id == att.c.guest_id)  # type: ignore[arg-type]
-        .group_by(att.c.guest_id, col(Guest.displayname))
+        .outerjoin(GuestMazmoProfile, GuestMazmoProfile.guest_id == att.c.guest_id)  # type: ignore[arg-type]
+        .group_by(att.c.guest_id, col(Guest.displayname), col(GuestMazmoProfile.avatar_url))
         .having(
             attended_before >= LAPSED_MIN_ATTENDANCES,
             func.count().filter(*within(att.c.date, period.utc_bounds())) == 0,
@@ -344,12 +412,52 @@ def _lapsed(session: Session, att: CTE, period: StatsPeriod) -> tuple[list[Lapse
         LapsedRegular(
             guest_id=row.guest_id,
             displayname=row.displayname,
+            avatar_url=row.avatar_url,
             attended_before=row.attended_before,
             last_attended=as_utc(row.last_attended),
         )
         for row in rows
     ]
     return lapsed, rows[0].lapsed_total if rows else 0
+
+
+def _crowd(session: Session, att: CTE, org_id: uuid.UUID, period: StatsPeriod) -> list[CrowdGuest]:
+    """Up to CROWD_BAND_LIMIT attendees of each frequency bucket of the period."""
+    recent_meetups = (
+        select(col(Meetup.id))
+        .where(*finalized_meetup_conditions(org_id, StatsPeriod(None, None)))
+        .order_by(col(Meetup.date).desc(), col(Meetup.id).desc())
+        .limit(RECENT_MEETUPS)
+    )
+    recent = set(session.execute(select(att.c.guest_id).where(att.c.meetup_id.in_(recent_meetups))).scalars())
+    attended = func.count().label("attended")
+    last_attended = func.max(att.c.date).label("last_attended")
+    rows = session.execute(
+        select(att.c.guest_id, col(Guest.displayname), col(GuestMazmoProfile.avatar_url), attended, last_attended)
+        .join(Guest, Guest.id == att.c.guest_id)  # type: ignore[arg-type]
+        .outerjoin(GuestMazmoProfile, GuestMazmoProfile.guest_id == att.c.guest_id)  # type: ignore[arg-type]
+        .where(*within(att.c.date, period.utc_bounds()))
+        .group_by(att.c.guest_id, col(Guest.displayname), col(GuestMazmoProfile.avatar_url))
+        .order_by(attended.desc(), last_attended.desc(), att.c.guest_id)
+    ).all()
+    shown: Counter[StatsFrequencyBucket] = Counter()
+    crowd: list[CrowdGuest] = []
+    for guest_id, displayname, avatar_url, times, last in rows:
+        bucket = frequency_bucket(times)
+        if shown[bucket] == CROWD_BAND_LIMIT:
+            continue
+        shown[bucket] += 1
+        crowd.append(
+            CrowdGuest(
+                guest_id=guest_id,
+                displayname=displayname,
+                avatar_url=avatar_url,
+                attended=times,
+                last_attended=as_utc(last),
+                recent=guest_id in recent,
+            )
+        )
+    return crowd
 
 
 # -- One event --
@@ -463,6 +571,7 @@ def retention_stats(
             comparison_kind=StatsComparisonKind.PERIOD_AVERAGE,
             comparison=_summary(session, att, _scope(att, period, None)),
             night=_night(session, att, org_id, meetup_id),
+            crowd=[],
         )
 
     previous = period.previous()
@@ -477,4 +586,5 @@ def retention_stats(
         comparison_kind=StatsComparisonKind.PREVIOUS_PERIOD if previous else None,
         comparison=_summary(session, att, _scope(att, previous, None)) if previous else None,
         night=None,
+        crowd=_crowd(session, att, org_id, period),
     )
