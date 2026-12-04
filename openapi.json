@@ -10193,42 +10193,134 @@
                           "name": "Alter Enero",
                           "date": "2026-01-10T22:00:00Z",
                           "new": 5,
-                          "returning": 8
+                          "returning": 8,
+                          "first_timers": [
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456701000",
+                              "displayname": "Guest 01-0",
+                              "came_back": true
+                            },
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456701001",
+                              "displayname": "Guest 01-1",
+                              "came_back": true
+                            },
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456701002",
+                              "displayname": "Guest 01-2",
+                              "came_back": true
+                            },
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456701003",
+                              "displayname": "Guest 01-3",
+                              "came_back": false
+                            },
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456701004",
+                              "displayname": "Guest 01-4",
+                              "came_back": false
+                            }
+                          ]
                         },
                         {
                           "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567802",
                           "name": "Alter Febrero",
                           "date": "2026-02-07T22:00:00Z",
                           "new": 3,
-                          "returning": 11
+                          "returning": 11,
+                          "first_timers": [
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456702000",
+                              "displayname": "Guest 02-0",
+                              "came_back": true
+                            },
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456702001",
+                              "displayname": "Guest 02-1",
+                              "came_back": true
+                            },
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456702002",
+                              "displayname": "Guest 02-2",
+                              "came_back": false
+                            }
+                          ]
                         },
                         {
                           "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567803",
                           "name": "Alter Marzo",
                           "date": "2026-03-07T22:00:00Z",
                           "new": 3,
-                          "returning": 12
+                          "returning": 12,
+                          "first_timers": [
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456703000",
+                              "displayname": "Guest 03-0",
+                              "came_back": true
+                            },
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456703001",
+                              "displayname": "Guest 03-1",
+                              "came_back": true
+                            },
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456703002",
+                              "displayname": "Guest 03-2",
+                              "came_back": false
+                            }
+                          ]
                         },
                         {
                           "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567804",
                           "name": "Alter Abril",
                           "date": "2026-04-04T22:00:00Z",
                           "new": 2,
-                          "returning": 13
+                          "returning": 13,
+                          "first_timers": [
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456704000",
+                              "displayname": "Guest 04-0",
+                              "came_back": true
+                            },
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456704001",
+                              "displayname": "Guest 04-1",
+                              "came_back": false
+                            }
+                          ]
                         },
                         {
                           "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567805",
                           "name": "Alter Mayo",
                           "date": "2026-05-09T22:00:00Z",
                           "new": 2,
-                          "returning": 14
+                          "returning": 14,
+                          "first_timers": [
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456705000",
+                              "displayname": "Guest 05-0",
+                              "came_back": true
+                            },
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456705001",
+                              "displayname": "Guest 05-1",
+                              "came_back": false
+                            }
+                          ]
                         },
                         {
                           "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567806",
                           "name": "Alter Junio",
                           "date": "2026-06-06T22:00:00Z",
                           "new": 1,
-                          "returning": 14
+                          "returning": 14,
+                          "first_timers": [
+                            {
+                              "guest_id": "c3d4e5f6-a7b8-9012-cdef-123456706000",
+                              "displayname": "Guest 06-0",
+                              "came_back": true
+                            }
+                          ]
                         }
                       ],
                       "cohorts": [
@@ -10312,6 +10404,7 @@
                         {
                           "guest_id": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
                           "displayname": "Lucia",
+                          "avatar_url": "https://cdn.mazmo.net/avatars/lucia.jpg",
                           "attended_before": 8,
                           "last_attended": "2025-12-13T22:00:00Z"
                         },
@@ -10331,7 +10424,24 @@
                         "returning": 22,
                         "new_share": 0.3529,
                         "first_timer_return_rate": 0.5
-                      }
+                      },
+                      "crowd": [
+                        {
+                          "guest_id": "b2c3d4e5-f6a7-8901-bcde-f12345678910",
+                          "displayname": "Sofia",
+                          "avatar_url": "https://cdn.mazmo.net/avatars/sofia.jpg",
+                          "attended": 6,
+                          "last_attended": "2026-06-06T22:00:00Z",
+                          "recent": true
+                        },
+                        {
+                          "guest_id": "b2c3d4e5-f6a7-8901-bcde-f12345678911",
+                          "displayname": "Bruno",
+                          "attended": 1,
+                          "last_attended": "2026-01-10T22:00:00Z",
+                          "recent": false
+                        }
+                      ]
                     }
                   },
                   "event": {
@@ -10414,7 +10524,8 @@
                             ]
                           }
                         ]
-                      }
+                      },
+                      "crowd": []
                     }
                   }
                 }
@@ -10981,6 +11092,398 @@
                       "meetups": [],
                       "temperature_bands": [],
                       "temperature_bands_before": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "admin_required": {
+                    "summary": "Org admin privileges needed",
+                    "value": {
+                      "detail": "Organization admin privileges required."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meetup not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "meetup_not_found": {
+                    "summary": "Meetup UUID does not exist",
+                    "value": {
+                      "detail": "Meetup with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist. It may have been deleted, or the UUID is incorrect. List all meetups via GET /meetups/ to find the correct ID."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_required_field": {
+                    "summary": "Missing required field",
+                    "value": {
+                      "detail": [
+                        {
+                          "type": "missing",
+                          "loc": [
+                            "body",
+                            "field_name"
+                          ],
+                          "msg": "Field required",
+                          "input": {}
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/stats/segment": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "Everything about one group of people in finalized meetups, next to everyone",
+        "operationId": "get_segment_stats_organizations__org_id__stats_segment_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/StatsSegmentKind",
+              "description": "What the group shares."
+            },
+            "description": "What the group shares."
+          },
+          {
+            "name": "value",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The shared value: a member of the enum for the kind, or a Mazmo gender code (UNKNOWN for no gender) for GENDER.",
+              "title": "Value"
+            },
+            "description": "The shared value: a member of the enum for the kind, or a Mazmo gender code (UNKNOWN for no gender) for GENDER."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First local date to include. Omit for no lower bound.",
+              "title": "From"
+            },
+            "description": "First local date to include. Omit for no lower bound."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local date the period ends before. Omit for no upper bound.",
+              "title": "To"
+            },
+            "description": "Local date the period ends before. Omit for no upper bound."
+          },
+          {
+            "name": "meetup_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Focus on one finalized meetup instead of the whole period.",
+              "title": "Meetup Id"
+            },
+            "description": "Focus on one finalized meetup instead of the whole period."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One group of people next to everyone in finalized meetups",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SegmentStatsPublic"
+                },
+                "examples": {
+                  "age": {
+                    "summary": "People of 50 or more in a period",
+                    "value": {
+                      "kind": "AGE",
+                      "value": "AGE_50_PLUS",
+                      "summary": {
+                        "people": 8,
+                        "attended": 22,
+                        "walkin": 1,
+                        "expected": 24,
+                        "no_show": 3,
+                        "no_show_rate": 0.125,
+                        "avg_visits": 2.75,
+                        "median_age": 54.0,
+                        "first_timers": 2,
+                        "first_timer_return_rate": 0.5,
+                        "median_arrival_minutes": 35,
+                        "median_lead_days": 6
+                      },
+                      "overall": {
+                        "people": 40,
+                        "attended": 88,
+                        "walkin": 6,
+                        "expected": 100,
+                        "no_show": 18,
+                        "no_show_rate": 0.18,
+                        "avg_visits": 2.2,
+                        "median_age": 38.0,
+                        "first_timers": 16,
+                        "first_timer_return_rate": 0.625,
+                        "median_arrival_minutes": 52,
+                        "median_lead_days": 3
+                      },
+                      "gender": [
+                        {
+                          "key": "MALE",
+                          "count": 5,
+                          "overall": 22
+                        },
+                        {
+                          "key": "FEMALE",
+                          "count": 3,
+                          "overall": 15
+                        },
+                        {
+                          "count": 0,
+                          "overall": 3
+                        }
+                      ],
+                      "age": [
+                        {
+                          "key": "AGE_18_24",
+                          "count": 0,
+                          "overall": 4
+                        },
+                        {
+                          "key": "AGE_25_29",
+                          "count": 0,
+                          "overall": 6
+                        },
+                        {
+                          "key": "AGE_30_34",
+                          "count": 0,
+                          "overall": 7
+                        },
+                        {
+                          "key": "AGE_35_39",
+                          "count": 0,
+                          "overall": 6
+                        },
+                        {
+                          "key": "AGE_40_49",
+                          "count": 0,
+                          "overall": 7
+                        },
+                        {
+                          "key": "AGE_50_PLUS",
+                          "count": 8,
+                          "overall": 8
+                        },
+                        {
+                          "key": "UNKNOWN",
+                          "count": 0,
+                          "overall": 2
+                        }
+                      ],
+                      "frequency": [
+                        {
+                          "key": "ONE",
+                          "count": 2,
+                          "overall": 16
+                        },
+                        {
+                          "key": "TWO",
+                          "count": 2,
+                          "overall": 12
+                        },
+                        {
+                          "key": "THREE_FIVE",
+                          "count": 3,
+                          "overall": 10
+                        },
+                        {
+                          "key": "SIX_PLUS",
+                          "count": 1,
+                          "overall": 2
+                        }
+                      ],
+                      "lead_time": [
+                        {
+                          "key": "SAME_DAY",
+                          "count": 1,
+                          "overall": 14
+                        },
+                        {
+                          "key": "ONE_DAY",
+                          "count": 2,
+                          "overall": 15
+                        },
+                        {
+                          "key": "TWO_THREE",
+                          "count": 4,
+                          "overall": 22
+                        },
+                        {
+                          "key": "FOUR_SEVEN",
+                          "count": 9,
+                          "overall": 26
+                        },
+                        {
+                          "key": "EIGHT_FOURTEEN",
+                          "count": 6,
+                          "overall": 15
+                        },
+                        {
+                          "key": "FIFTEEN_PLUS",
+                          "count": 2,
+                          "overall": 8
+                        }
+                      ],
+                      "arrival": [
+                        {
+                          "key": "EARLY",
+                          "count": 2,
+                          "overall": 5
+                        },
+                        {
+                          "key": "FIRST_HOUR",
+                          "count": 13,
+                          "overall": 41
+                        },
+                        {
+                          "key": "SECOND_HOUR",
+                          "count": 5,
+                          "overall": 30
+                        },
+                        {
+                          "key": "LATER",
+                          "count": 2,
+                          "overall": 12
+                        }
+                      ],
+                      "meetups": [
+                        {
+                          "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567801",
+                          "name": "Alter Enero",
+                          "date": "2026-01-10T22:00:00Z",
+                          "attended": 3,
+                          "total_attended": 13
+                        },
+                        {
+                          "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567802",
+                          "name": "Alter Febrero",
+                          "date": "2026-02-07T22:00:00Z",
+                          "attended": 4,
+                          "total_attended": 14
+                        }
+                      ],
+                      "guests": [
+                        {
+                          "guest_id": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+                          "displayname": "Lucia",
+                          "avatar_url": "https://cdn.mazmo.net/avatars/lucia.jpg",
+                          "attended": 6,
+                          "no_show": 0,
+                          "last_attended": "2026-06-06T22:00:00Z"
+                        },
+                        {
+                          "guest_id": "b2c3d4e5-f6a7-8901-bcde-f12345678903",
+                          "displayname": "Tomas",
+                          "attended": 1,
+                          "no_show": 2,
+                          "last_attended": "2026-03-07T22:00:00Z"
+                        }
+                      ],
+                      "guests_total": 8
                     }
                   }
                 }
@@ -12137,6 +12640,54 @@
         "title": "CreateManualGuestRequest",
         "description": "Request body for creating a guest without a Mazmo account (POST /guests/manual)."
       },
+      "CrowdGuestPublic": {
+        "properties": {
+          "guest_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Guest Id"
+          },
+          "displayname": {
+            "type": "string",
+            "title": "Displayname"
+          },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "attended": {
+            "type": "integer",
+            "title": "Attended"
+          },
+          "last_attended": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Attended"
+          },
+          "recent": {
+            "type": "boolean",
+            "title": "Recent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "guest_id",
+          "displayname",
+          "avatar_url",
+          "attended",
+          "last_attended",
+          "recent"
+        ],
+        "title": "CrowdGuestPublic",
+        "description": "An attendee of the period, with their Mazmo avatar: attendances in the period, the\nlast one, and recent when they attended one of the org's last 3 meetups."
+      },
       "DemographicStatsPublic": {
         "properties": {
           "gender": {
@@ -12403,6 +12954,43 @@
         ],
         "title": "EventLogPublic",
         "description": "Single event log entry for API responses.\n\nContains the full context of what happened: who did what to whom,\nwhen, and why. Relationships are expanded for convenience.\n\nFields:\n  - id: Unique event identifier\n  - event_type: What happened (see EventType in app/models/models.py for the full list)\n  - timestamp: When it happened (UTC)\n  - actor: Staff member who performed the action\n  - guest: Guest who was affected (if applicable)\n  - meetup_id: Related meetup UUID (for check-in events)\n  - reason: Why the action was taken (required for bans, optional for undos)"
+      },
+      "FirstTimerPublic": {
+        "properties": {
+          "guest_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Guest Id"
+          },
+          "displayname": {
+            "type": "string",
+            "title": "Displayname"
+          },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "came_back": {
+            "type": "boolean",
+            "title": "Came Back"
+          }
+        },
+        "type": "object",
+        "required": [
+          "guest_id",
+          "displayname",
+          "avatar_url",
+          "came_back"
+        ],
+        "title": "FirstTimerPublic",
+        "description": "A guest whose first time was at a meetup, with their Mazmo avatar, and whether they attended a later one."
       },
       "FrequencyRowPublic": {
         "properties": {
@@ -13061,6 +13649,17 @@
             "type": "string",
             "title": "Displayname"
           },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
           "attended_before": {
             "type": "integer",
             "title": "Attended Before"
@@ -13075,6 +13674,7 @@
         "required": [
           "guest_id",
           "displayname",
+          "avatar_url",
           "attended_before",
           "last_attended"
         ],
@@ -13352,6 +13952,13 @@
           "returning": {
             "type": "integer",
             "title": "Returning"
+          },
+          "first_timers": {
+            "items": {
+              "$ref": "#/components/schemas/FirstTimerPublic"
+            },
+            "type": "array",
+            "title": "First Timers"
           }
         },
         "type": "object",
@@ -13360,10 +13967,11 @@
           "name",
           "date",
           "new",
-          "returning"
+          "returning",
+          "first_timers"
         ],
         "title": "MeetupNewReturningPublic",
-        "description": "Unique attendees of one finalized meetup: new ones had their first time there."
+        "description": "Unique attendees of one finalized meetup: new ones had their first time there.\nfirst_timers are the new ones, those who came back first, then by name."
       },
       "MeetupPublic": {
         "properties": {
@@ -14629,6 +15237,13 @@
                 "type": "null"
               }
             ]
+          },
+          "crowd": {
+            "items": {
+              "$ref": "#/components/schemas/CrowdGuestPublic"
+            },
+            "type": "array",
+            "title": "Crowd"
           }
         },
         "type": "object",
@@ -14641,7 +15256,8 @@
           "lapsed_total",
           "comparison_kind",
           "comparison",
-          "night"
+          "night",
+          "crowd"
         ],
         "title": "RetentionStatsPublic",
         "description": "New and returning guests, cohorts, frequency and lapsed regulars, with the figures to\ncompare against. For one meetup the lists are empty, lapsed_total is null and night is\nset; for a period night is null, and without a start lapsed is empty and lapsed_total\nis null."
@@ -14805,6 +15421,418 @@
         "title": "RsvpPublic",
         "description": "Event-specific RSVP state for a guest at a meetup.\n\narrival_time and arrival_order are set by a database trigger when\nhas_arrived flips to True during check-in. guest_type defaults to\nNORMAL and is only ever changed via PATCH .../guests/{id}/type."
       },
+      "SegmentAgeRowPublic": {
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/StatsAgeBucket"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "overall": {
+            "type": "integer",
+            "title": "Overall"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "count",
+          "overall"
+        ],
+        "title": "SegmentAgeRowPublic",
+        "description": "People of one age bucket in the segment (count) and in the scope (overall)."
+      },
+      "SegmentArrivalRowPublic": {
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/StatsArrivalBand"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "overall": {
+            "type": "integer",
+            "title": "Overall"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "count",
+          "overall"
+        ],
+        "title": "SegmentArrivalRowPublic",
+        "description": "Arrivals in one band from the start, of the segment (count) and of everyone (overall)."
+      },
+      "SegmentFrequencyRowPublic": {
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/StatsFrequencyBucket"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "overall": {
+            "type": "integer",
+            "title": "Overall"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "count",
+          "overall"
+        ],
+        "title": "SegmentFrequencyRowPublic",
+        "description": "People with a number of attendances in the scope, in the segment (count) and overall."
+      },
+      "SegmentGenderRowPublic": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "overall": {
+            "type": "integer",
+            "title": "Overall"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "count",
+          "overall"
+        ],
+        "title": "SegmentGenderRowPublic",
+        "description": "People of one Mazmo gender (null: unknown) in the segment (count) and in the scope (overall)."
+      },
+      "SegmentGuestPublic": {
+        "properties": {
+          "guest_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Guest Id"
+          },
+          "displayname": {
+            "type": "string",
+            "title": "Displayname"
+          },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "attended": {
+            "type": "integer",
+            "title": "Attended"
+          },
+          "no_show": {
+            "type": "integer",
+            "title": "No Show"
+          },
+          "last_attended": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attended"
+          }
+        },
+        "type": "object",
+        "required": [
+          "guest_id",
+          "displayname",
+          "avatar_url",
+          "attended",
+          "no_show",
+          "last_attended"
+        ],
+        "title": "SegmentGuestPublic",
+        "description": "A person of the segment, with their Mazmo avatar, attendances and no-shows in the scope."
+      },
+      "SegmentLeadTimeRowPublic": {
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/StatsLeadTimeBucket"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "overall": {
+            "type": "integer",
+            "title": "Overall"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "count",
+          "overall"
+        ],
+        "title": "SegmentLeadTimeRowPublic",
+        "description": "Sign-ups made a number of days ahead, by the segment (count) and by everyone (overall)."
+      },
+      "SegmentMeetupPublic": {
+        "properties": {
+          "meetup_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Meetup Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "date": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Date"
+          },
+          "attended": {
+            "type": "integer",
+            "title": "Attended"
+          },
+          "total_attended": {
+            "type": "integer",
+            "title": "Total Attended"
+          }
+        },
+        "type": "object",
+        "required": [
+          "meetup_id",
+          "name",
+          "date",
+          "attended",
+          "total_attended"
+        ],
+        "title": "SegmentMeetupPublic",
+        "description": "One finalized meetup of the period: attendances of the segment and of everyone."
+      },
+      "SegmentStatsPublic": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/StatsSegmentKind"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/SegmentSummaryPublic"
+          },
+          "overall": {
+            "$ref": "#/components/schemas/SegmentSummaryPublic"
+          },
+          "gender": {
+            "items": {
+              "$ref": "#/components/schemas/SegmentGenderRowPublic"
+            },
+            "type": "array",
+            "title": "Gender"
+          },
+          "age": {
+            "items": {
+              "$ref": "#/components/schemas/SegmentAgeRowPublic"
+            },
+            "type": "array",
+            "title": "Age"
+          },
+          "frequency": {
+            "items": {
+              "$ref": "#/components/schemas/SegmentFrequencyRowPublic"
+            },
+            "type": "array",
+            "title": "Frequency"
+          },
+          "lead_time": {
+            "items": {
+              "$ref": "#/components/schemas/SegmentLeadTimeRowPublic"
+            },
+            "type": "array",
+            "title": "Lead Time"
+          },
+          "arrival": {
+            "items": {
+              "$ref": "#/components/schemas/SegmentArrivalRowPublic"
+            },
+            "type": "array",
+            "title": "Arrival"
+          },
+          "meetups": {
+            "items": {
+              "$ref": "#/components/schemas/SegmentMeetupPublic"
+            },
+            "type": "array",
+            "title": "Meetups"
+          },
+          "guests": {
+            "items": {
+              "$ref": "#/components/schemas/SegmentGuestPublic"
+            },
+            "type": "array",
+            "title": "Guests"
+          },
+          "guests_total": {
+            "type": "integer",
+            "title": "Guests Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "value",
+          "summary",
+          "overall",
+          "gender",
+          "age",
+          "frequency",
+          "lead_time",
+          "arrival",
+          "meetups",
+          "guests",
+          "guests_total"
+        ],
+        "title": "SegmentStatsPublic",
+        "description": "One group of people (kind and value) next to everyone in the scope. Splits count\npeople, except lead_time (sign-ups) and arrival (arrivals). For one meetup, frequency\nand meetups are empty. guests holds the first 60 people, most attendances first;\nguests_total counts them all."
+      },
+      "SegmentSummaryPublic": {
+        "properties": {
+          "people": {
+            "type": "integer",
+            "title": "People"
+          },
+          "attended": {
+            "type": "integer",
+            "title": "Attended"
+          },
+          "walkin": {
+            "type": "integer",
+            "title": "Walkin"
+          },
+          "expected": {
+            "type": "integer",
+            "title": "Expected"
+          },
+          "no_show": {
+            "type": "integer",
+            "title": "No Show"
+          },
+          "no_show_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Show Rate"
+          },
+          "avg_visits": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Visits"
+          },
+          "median_age": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Age"
+          },
+          "first_timers": {
+            "type": "integer",
+            "title": "First Timers"
+          },
+          "first_timer_return_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Timer Return Rate"
+          },
+          "median_arrival_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Arrival Minutes"
+          },
+          "median_lead_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Lead Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "people",
+          "attended",
+          "walkin",
+          "expected",
+          "no_show",
+          "no_show_rate",
+          "avg_visits",
+          "median_age",
+          "first_timers",
+          "first_timer_return_rate",
+          "median_arrival_minutes",
+          "median_lead_days"
+        ],
+        "title": "SegmentSummaryPublic",
+        "description": "Figures for a set of people. people came at least once; attended counts attendances\n(walk-ins included) and expected the sign-ups that were not cancelled. first_timers\nare people whose first attendance ever is in the scope, first_timer_return_rate the\nshare of them who came again. Medians: plausible ages, arrival minutes from the start\n(inside the arrivals window) and Buenos Aires days between signing up and the meetup.\nRates and medians are null with nothing to measure."
+      },
       "ServiceCheck": {
         "properties": {
           "status": {
@@ -14918,6 +15946,17 @@
         "title": "StatsAgeBucket",
         "description": "Age range of an attendee, from the Mazmo profile. UNKNOWN covers missing and implausible ages."
       },
+      "StatsArrivalBand": {
+        "type": "string",
+        "enum": [
+          "EARLY",
+          "FIRST_HOUR",
+          "SECOND_HOUR",
+          "LATER"
+        ],
+        "title": "StatsArrivalBand",
+        "description": "When an attendee got in, relative to the meetup start.\n\nEARLY:       before the start.\nFIRST_HOUR:  in the first hour.\nSECOND_HOUR: in the second hour.\nLATER:       two hours or more after the start."
+      },
       "StatsComparisonKind": {
         "type": "string",
         "enum": [
@@ -14950,6 +15989,18 @@
         ],
         "title": "StatsLeadTimeBucket",
         "description": "How many whole local days before the meetup an RSVP was made."
+      },
+      "StatsSegmentKind": {
+        "type": "string",
+        "enum": [
+          "GENDER",
+          "AGE",
+          "VISITS",
+          "LEAD_TIME",
+          "ARRIVAL"
+        ],
+        "title": "StatsSegmentKind",
+        "description": "What a stats segment groups people by. The segment value is a member of\nthe matching enum, or a Mazmo gender code for GENDER.\n\nGENDER:    Mazmo gender code, UNKNOWN when missing.\nAGE:       StatsAgeBucket of the Mazmo age.\nVISITS:    StatsFrequencyBucket of the attendances in the scope.\nLEAD_TIME: StatsLeadTimeBucket of at least one sign-up in the scope.\nARRIVAL:   StatsArrivalBand of at least one arrival in the scope."
       },
       "StatsTemperatureBand": {
         "type": "string",

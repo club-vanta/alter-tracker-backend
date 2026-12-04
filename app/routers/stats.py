@@ -8,6 +8,7 @@ GET /organizations/{org_id}/stats/demographics -> gender and age of attendees (o
 GET /organizations/{org_id}/stats/retention  -> new and returning guests, cohorts, lapsed regulars (org admin)
 GET /organizations/{org_id}/stats/operations -> guest types, payments, check-ins, busiest door slot, bans (org admin)
 GET /organizations/{org_id}/stats/weather    -> rain and temperature against attendance (org admin)
+GET /organizations/{org_id}/stats/segment    -> everything about one group of people, next to everyone (org admin)
 """
 
 import uuid
@@ -20,7 +21,7 @@ from sqlmodel import Session
 
 from app.core.database import get_session
 from app.core.deps import get_org_admin
-from app.models.models import User
+from app.models.models import StatsSegmentKind, User
 from app.openapi_examples.stats_examples import (
     ARRIVAL_STATS_RESPONSES,
     ATTENDANCE_STATS_RESPONSES,
@@ -28,6 +29,7 @@ from app.openapi_examples.stats_examples import (
     NO_SHOW_STATS_RESPONSES,
     OPERATIONS_STATS_RESPONSES,
     RETENTION_STATS_RESPONSES,
+    SEGMENT_STATS_RESPONSES,
     WEATHER_STATS_RESPONSES,
 )
 from app.schemas import (
@@ -37,6 +39,7 @@ from app.schemas import (
     NoShowStatsPublic,
     OperationsStatsPublic,
     RetentionStatsPublic,
+    SegmentStatsPublic,
     WeatherStatsPublic,
 )
 from app.services.stats.arrivals import arrival_stats
@@ -46,6 +49,7 @@ from app.services.stats.no_shows import no_show_stats
 from app.services.stats.operations import operations_stats
 from app.services.stats.retention import retention_stats
 from app.services.stats.scope import InvalidStatsPeriodError, StatsPeriod, is_finalized_meetup_of_org
+from app.services.stats.segments import InvalidSegmentError, StatsSegment, segment_stats
 from app.services.stats.weather import weather_stats
 
 router = APIRouter(tags=["stats"])
@@ -199,3 +203,32 @@ async def get_weather_stats(
     _admin: User = Depends(get_org_admin),
 ) -> WeatherStatsPublic:
     return WeatherStatsPublic.model_validate(weather_stats(session, org_id, scope.period, scope.meetup_id))
+
+
+@router.get(
+    "/organizations/{org_id}/stats/segment",
+    response_model=SegmentStatsPublic,
+    summary="Everything about one group of people in finalized meetups, next to everyone",
+    responses=SEGMENT_STATS_RESPONSES,
+)
+async def get_segment_stats(
+    org_id: uuid.UUID,
+    kind: Annotated[StatsSegmentKind, Query(description="What the group shares.")],
+    value: Annotated[
+        str,
+        Query(
+            description=(
+                "The shared value: a member of the enum for the kind, or a Mazmo gender code "
+                "(UNKNOWN for no gender) for GENDER."
+            )
+        ),
+    ],
+    scope: StatsScope = Depends(stats_scope),
+    session: Session = Depends(get_session),
+    _admin: User = Depends(get_org_admin),
+) -> SegmentStatsPublic:
+    try:
+        segment = StatsSegment(kind, value)
+    except InvalidSegmentError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+    return SegmentStatsPublic.model_validate(segment_stats(session, org_id, scope.period, scope.meetup_id, segment))

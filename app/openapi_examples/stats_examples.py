@@ -9,6 +9,7 @@ Endpoints:
   GET /organizations/{org_id}/stats/retention
   GET /organizations/{org_id}/stats/operations
   GET /organizations/{org_id}/stats/weather
+  GET /organizations/{org_id}/stats/segment
 """
 
 from typing import Any
@@ -368,6 +369,20 @@ DEMOGRAPHIC_STATS_RESPONSES: dict[int | str, dict[str, Any]] = merge_error_respo
 
 # -- GET /organizations/{org_id}/stats/retention --
 
+
+def _first_timers(meetup: str, *, new: int, came_back: int) -> list[dict[str, Any]]:
+    """The first timers of one example meetup: came_back of them came again, listed first."""
+    return [
+        {
+            "guest_id": f"c3d4e5f6-a7b8-9012-cdef-1234567{meetup}{i:03d}",
+            "displayname": f"Guest {meetup}-{i}",
+            "avatar_url": None,
+            "came_back": i < came_back,
+        }
+        for i in range(new)
+    ]
+
+
 # Six monthly meetups, 2026-01-01 to 2026-07-01, 40 unique guests with 88 attendances
 # between them. 16 had their first time in the period (the cohort sizes and the "new"
 # column), 24 had come before. The cohort lists run to July because "today" is in July.
@@ -387,6 +402,7 @@ RETENTION_STATS_EXAMPLE = {
             "date": "2026-01-10T22:00:00Z",
             "new": 5,
             "returning": 8,
+            "first_timers": _first_timers("01", new=5, came_back=3),
         },
         {
             "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567802",
@@ -394,6 +410,7 @@ RETENTION_STATS_EXAMPLE = {
             "date": "2026-02-07T22:00:00Z",
             "new": 3,
             "returning": 11,
+            "first_timers": _first_timers("02", new=3, came_back=2),
         },
         {
             "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567803",
@@ -401,6 +418,7 @@ RETENTION_STATS_EXAMPLE = {
             "date": "2026-03-07T22:00:00Z",
             "new": 3,
             "returning": 12,
+            "first_timers": _first_timers("03", new=3, came_back=2),
         },
         {
             "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567804",
@@ -408,6 +426,7 @@ RETENTION_STATS_EXAMPLE = {
             "date": "2026-04-04T22:00:00Z",
             "new": 2,
             "returning": 13,
+            "first_timers": _first_timers("04", new=2, came_back=1),
         },
         {
             "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567805",
@@ -415,6 +434,7 @@ RETENTION_STATS_EXAMPLE = {
             "date": "2026-05-09T22:00:00Z",
             "new": 2,
             "returning": 14,
+            "first_timers": _first_timers("05", new=2, came_back=1),
         },
         {
             "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567806",
@@ -422,6 +442,7 @@ RETENTION_STATS_EXAMPLE = {
             "date": "2026-06-06T22:00:00Z",
             "new": 1,
             "returning": 14,
+            "first_timers": _first_timers("06", new=1, came_back=1),
         },
     ],
     "cohorts": [
@@ -442,12 +463,14 @@ RETENTION_STATS_EXAMPLE = {
         {
             "guest_id": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
             "displayname": "Lucia",
+            "avatar_url": "https://cdn.mazmo.net/avatars/lucia.jpg",
             "attended_before": 8,
             "last_attended": "2025-12-13T22:00:00Z",
         },
         {
             "guest_id": "b2c3d4e5-f6a7-8901-bcde-f12345678902",
             "displayname": "Mateo",
+            "avatar_url": None,
             "attended_before": 3,
             "last_attended": "2025-12-13T22:00:00Z",
         },
@@ -463,6 +486,25 @@ RETENTION_STATS_EXAMPLE = {
         "first_timer_return_rate": 0.5,
     },
     "night": None,
+    # The full example would list every attendee up to 40 per frequency bucket; two show the shape.
+    "crowd": [
+        {
+            "guest_id": "b2c3d4e5-f6a7-8901-bcde-f12345678910",
+            "displayname": "Sofia",
+            "avatar_url": "https://cdn.mazmo.net/avatars/sofia.jpg",
+            "attended": 6,
+            "last_attended": "2026-06-06T22:00:00Z",
+            "recent": True,
+        },
+        {
+            "guest_id": "b2c3d4e5-f6a7-8901-bcde-f12345678911",
+            "displayname": "Bruno",
+            "avatar_url": None,
+            "attended": 1,
+            "last_attended": "2026-01-10T22:00:00Z",
+            "recent": False,
+        },
+    ],
 }
 
 # One meetup, Alter Marzo, with 5 attendees: 2 had their first time there, one of whom
@@ -542,6 +584,7 @@ RETENTION_STATS_EVENT_EXAMPLE = {
             },
         ],
     },
+    "crowd": [],
 }
 
 RETENTION_STATS_RESPONSES: dict[int | str, dict[str, Any]] = merge_error_responses(
@@ -767,6 +810,135 @@ WEATHER_STATS_RESPONSES: dict[int | str, dict[str, Any]] = merge_error_responses
                         "event": {
                             "summary": "One meetup (meetup_id): its weather before and during, hour by hour",
                             "value": WEATHER_STATS_EVENT_EXAMPLE,
+                        },
+                    }
+                }
+            },
+        }
+    },
+    error_401_invalid_credentials(),
+    error_403_admin_required(),
+    error_404_meetup(),
+    error_422_validation(),
+)
+
+
+# -- GET /organizations/{org_id}/stats/segment --
+
+# People of 50 or more in a period of six meetups: 8 of the 40 attendees, who came 22 of
+# the 88 times. They sign up earlier and miss less than everyone, and arrive in the first hour.
+SEGMENT_STATS_EXAMPLE = {
+    "kind": "AGE",
+    "value": "AGE_50_PLUS",
+    "summary": {
+        "people": 8,
+        "attended": 22,
+        "walkin": 1,
+        "expected": 24,
+        "no_show": 3,
+        "no_show_rate": 0.125,
+        "avg_visits": 2.75,
+        "median_age": 54.0,
+        "first_timers": 2,
+        "first_timer_return_rate": 0.5,
+        "median_arrival_minutes": 35,
+        "median_lead_days": 6,
+    },
+    "overall": {
+        "people": 40,
+        "attended": 88,
+        "walkin": 6,
+        "expected": 100,
+        "no_show": 18,
+        "no_show_rate": 0.18,
+        "avg_visits": 2.2,
+        "median_age": 38.0,
+        "first_timers": 16,
+        "first_timer_return_rate": 0.625,
+        "median_arrival_minutes": 52,
+        "median_lead_days": 3,
+    },
+    "gender": [
+        {"key": "MALE", "count": 5, "overall": 22},
+        {"key": "FEMALE", "count": 3, "overall": 15},
+        {"key": None, "count": 0, "overall": 3},
+    ],
+    "age": [
+        {"key": "AGE_18_24", "count": 0, "overall": 4},
+        {"key": "AGE_25_29", "count": 0, "overall": 6},
+        {"key": "AGE_30_34", "count": 0, "overall": 7},
+        {"key": "AGE_35_39", "count": 0, "overall": 6},
+        {"key": "AGE_40_49", "count": 0, "overall": 7},
+        {"key": "AGE_50_PLUS", "count": 8, "overall": 8},
+        {"key": "UNKNOWN", "count": 0, "overall": 2},
+    ],
+    "frequency": [
+        {"key": "ONE", "count": 2, "overall": 16},
+        {"key": "TWO", "count": 2, "overall": 12},
+        {"key": "THREE_FIVE", "count": 3, "overall": 10},
+        {"key": "SIX_PLUS", "count": 1, "overall": 2},
+    ],
+    "lead_time": [
+        {"key": "SAME_DAY", "count": 1, "overall": 14},
+        {"key": "ONE_DAY", "count": 2, "overall": 15},
+        {"key": "TWO_THREE", "count": 4, "overall": 22},
+        {"key": "FOUR_SEVEN", "count": 9, "overall": 26},
+        {"key": "EIGHT_FOURTEEN", "count": 6, "overall": 15},
+        {"key": "FIFTEEN_PLUS", "count": 2, "overall": 8},
+    ],
+    "arrival": [
+        {"key": "EARLY", "count": 2, "overall": 5},
+        {"key": "FIRST_HOUR", "count": 13, "overall": 41},
+        {"key": "SECOND_HOUR", "count": 5, "overall": 30},
+        {"key": "LATER", "count": 2, "overall": 12},
+    ],
+    "meetups": [
+        {
+            "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567801",
+            "name": "Alter Enero",
+            "date": "2026-01-10T22:00:00Z",
+            "attended": 3,
+            "total_attended": 13,
+        },
+        {
+            "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567802",
+            "name": "Alter Febrero",
+            "date": "2026-02-07T22:00:00Z",
+            "attended": 4,
+            "total_attended": 14,
+        },
+    ],
+    "guests": [
+        {
+            "guest_id": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
+            "displayname": "Lucia",
+            "avatar_url": "https://cdn.mazmo.net/avatars/lucia.jpg",
+            "attended": 6,
+            "no_show": 0,
+            "last_attended": "2026-06-06T22:00:00Z",
+        },
+        {
+            "guest_id": "b2c3d4e5-f6a7-8901-bcde-f12345678903",
+            "displayname": "Tomas",
+            "avatar_url": None,
+            "attended": 1,
+            "no_show": 2,
+            "last_attended": "2026-03-07T22:00:00Z",
+        },
+    ],
+    "guests_total": 8,
+}
+
+SEGMENT_STATS_RESPONSES: dict[int | str, dict[str, Any]] = merge_error_responses(
+    {
+        200: {
+            "description": "One group of people next to everyone in finalized meetups",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "age": {
+                            "summary": "People of 50 or more in a period",
+                            "value": SEGMENT_STATS_EXAMPLE,
                         },
                     }
                 }
