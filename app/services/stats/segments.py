@@ -13,10 +13,11 @@ it. Once picked, every audience RSVP of the guest in the scope counts, so
 The scope is the one meetup or the period, as in the other tabs. An org has
 a few thousand RSVPs at most, so the scope is loaded once and the segment and
 overall figures are worked out from it in Python, with the same rules as the
-other tabs (attendance_status_expr, age_bucket, frequency_bucket,
-lead_time_bucket).
+other tabs (attendance_status_expr, age_bucket, frequency_bucket, lead_days,
+lead_time_bucket, arrival_band).
 """
 
+import math
 import statistics
 import uuid
 from collections import Counter, defaultdict
@@ -40,12 +41,18 @@ from app.models.models import (
     StatsSegmentKind,
 )
 from app.services.attendance import attendance_status_expr
-from app.services.stats.arrivals import MAX_OFFSET_MINUTES, MIN_OFFSET_MINUTES, lead_time_bucket
+from app.services.stats.arrivals import (
+    ARRIVED_STATUSES,
+    MAX_OFFSET_MINUTES,
+    MIN_OFFSET_MINUTES,
+    arrival_band,
+    lead_days,
+    lead_time_bucket,
+)
 from app.services.stats.demographics import age_bucket
 from app.services.stats.retention import attendances_cte, frequency_bucket
 from app.services.stats.scope import (
     AUDIENCE_GUEST_TYPES,
-    STATS_TZ,
     StatsPeriod,
     finalized_meetup_conditions,
     ratio,
@@ -56,15 +63,6 @@ from app.services.timeutil import as_utc
 # The value of a GENDER segment for guests without a Mazmo gender.
 UNKNOWN_GENDER = "UNKNOWN"
 SEGMENT_GUEST_LIMIT = 60
-
-# Upper bound (exclusive, minutes from the start) of each arrival band, in enum order.
-_ARRIVAL_LIMITS: tuple[tuple[int, StatsArrivalBand], ...] = (
-    (0, StatsArrivalBand.EARLY),
-    (60, StatsArrivalBand.FIRST_HOUR),
-    (120, StatsArrivalBand.SECOND_HOUR),
-)
-
-_ARRIVED = (GuestAttendanceStatus.ATTENDED, GuestAttendanceStatus.WALKIN)
 
 
 class InvalidSegmentError(ValueError):
@@ -96,14 +94,6 @@ _ALLOWED_VALUES: dict[StatsSegmentKind, tuple[str, ...]] = {
     StatsSegmentKind.LEAD_TIME: tuple(StatsLeadTimeBucket),
     StatsSegmentKind.ARRIVAL: tuple(StatsArrivalBand),
 }
-
-
-def arrival_band(offset_minutes: int) -> StatsArrivalBand:
-    """Band of an arrival, in whole minutes from the meetup start."""
-    for limit, band in _ARRIVAL_LIMITS:
-        if offset_minutes < limit:
-            return band
-    return StatsArrivalBand.LATER
 
 
 # -- Result shapes --
@@ -193,38 +183,40 @@ class SegmentStats:
 
 @dataclass(frozen=True)
 class _Rsvp:
-    """One audience RSVP of the scope, datetimes as aware UTC."""
+    """One audience RSVP of the scope with an attendance outcome, datetimes as aware UTC."""
 
     guest_id: uuid.UUID
     meetup_id: uuid.UUID
     meetup_date: datetime
     rsvp_time: datetime
     arrival_time: datetime | None
-    status: GuestAttendanceStatus | None
+    status: GuestAttendanceStatus
 
     @property
     def came(self) -> bool:
-        return self.status in _ARRIVED
+        return self.status in ARRIVED_STATUSES
 
     @property
     def lead_time(self) -> StatsLeadTimeBucket | None:
-        """Lead-time bucket of a sign-up; None for walk-ins and RSVPs with no outcome."""
-        if self.status is None or self.status == GuestAttendanceStatus.WALKIN:
+        """Lead-time bucket of a sign-up; None for walk-ins."""
+        if self.status == GuestAttendanceStatus.WALKIN:
             return None
         return lead_time_bucket(self.lead_days)
 
     @property
     def lead_days(self) -> int:
-        """Whole local days between signing up and the meetup; signing up after it counts as the same day."""
-        days = (self.meetup_date.astimezone(STATS_TZ).date() - self.rsvp_time.astimezone(STATS_TZ).date()).days
-        return max(days, 0)
+        return lead_days(self.meetup_date, self.rsvp_time)
 
     @property
     def arrival_offset(self) -> int | None:
-        """Whole minutes from the start to the check-in, None outside the arrivals tab's window."""
+        """
+        Whole minutes from the start, cut to the minute as in the arrivals tab,
+        to the check-in; None outside the arrivals tab's window.
+        """
         if not self.came or self.arrival_time is None:
             return None
-        offset = (self.arrival_time - self.meetup_date) // timedelta(minutes=1)
+        start = self.meetup_date.replace(second=0, microsecond=0)
+        offset = (self.arrival_time - start) // timedelta(minutes=1)
         return offset if MIN_OFFSET_MINUTES <= offset < MAX_OFFSET_MINUTES else None
 
 
@@ -249,7 +241,8 @@ class _Person:
 
 
 def _load_rsvps(session: Session, conditions: list[ColumnElement[bool]]) -> list[_Rsvp]:
-    """Meetup starts are cut to the minute, as in the arrivals tab."""
+    """RSVPs with no outcome (walk-ins never checked in) are left out, as in the attendance history."""
+    status = attendance_status_expr()
     rows = session.execute(
         select(
             col(MeetupRsvp.guest_id),
@@ -257,22 +250,22 @@ def _load_rsvps(session: Session, conditions: list[ColumnElement[bool]]) -> list
             col(Meetup.date),
             col(MeetupRsvp.rsvp_time),
             col(MeetupRsvp.arrival_time),
-            attendance_status_expr(),
+            status,
         )
         .select_from(MeetupRsvp)
         .join(Meetup, Meetup.id == MeetupRsvp.meetup_id)  # type: ignore[arg-type]
-        .where(MeetupRsvp.guest_type.in_(AUDIENCE_GUEST_TYPES), *conditions)  # type: ignore[attr-defined]
+        .where(MeetupRsvp.guest_type.in_(AUDIENCE_GUEST_TYPES), status.is_not(None), *conditions)  # type: ignore[attr-defined]
     ).all()
     return [
         _Rsvp(
             guest_id=guest_id,
             meetup_id=meetup_id,
-            meetup_date=as_utc(meetup_date).replace(second=0, microsecond=0),
+            meetup_date=as_utc(meetup_date),
             rsvp_time=as_utc(rsvp_time),
             arrival_time=as_utc(arrival_time) if arrival_time is not None else None,
-            status=GuestAttendanceStatus(status) if status is not None else None,
+            status=GuestAttendanceStatus(outcome),
         )
-        for guest_id, meetup_id, meetup_date, rsvp_time, arrival_time, status in rows
+        for guest_id, meetup_id, meetup_date, rsvp_time, arrival_time, outcome in rows
     ]
 
 
@@ -343,8 +336,9 @@ def _member_ids(
 # -- Figures --
 
 
-def _median(values: list[int]) -> float | None:
-    return statistics.median(values) if values else None
+def _median_half_up(values: list[int]) -> int | None:
+    """Median rounded half up to a whole number, as the arrivals tab rounds its means."""
+    return math.floor(statistics.median(values) + 0.5) if values else None
 
 
 def _summary(rsvps: list[_Rsvp], people: dict[uuid.UUID, _Person], scope_meetups: set[uuid.UUID]) -> SegmentSummary:
@@ -353,9 +347,7 @@ def _summary(rsvps: list[_Rsvp], people: dict[uuid.UUID, _Person], scope_meetups
     attended = statuses[GuestAttendanceStatus.ATTENDED] + statuses[GuestAttendanceStatus.WALKIN]
     expected = statuses[GuestAttendanceStatus.ATTENDED] + statuses[GuestAttendanceStatus.NO_SHOW]
     first_timers = [people[g] for g in came if people[g].first_meetup_id in scope_meetups]
-    median_age = _median([age for g in came if (age := people[g].age) is not None])
-    median_arrival = _median([offset for r in rsvps if (offset := r.arrival_offset) is not None])
-    median_lead = _median([r.lead_days for r in rsvps if r.lead_time is not None])
+    ages = [age for g in came if (age := people[g].age) is not None]
     return SegmentSummary(
         people=len(came),
         attended=attended,
@@ -364,11 +356,11 @@ def _summary(rsvps: list[_Rsvp], people: dict[uuid.UUID, _Person], scope_meetups
         no_show=statuses[GuestAttendanceStatus.NO_SHOW],
         no_show_rate=ratio(statuses[GuestAttendanceStatus.NO_SHOW], expected, 4),
         avg_visits=ratio(attended, len(came), 2),
-        median_age=round(median_age, 1) if median_age is not None else None,
+        median_age=round(statistics.median(ages), 1) if ages else None,
         first_timers=len(first_timers),
         first_timer_return_rate=ratio(sum(p.total_attended > 1 for p in first_timers), len(first_timers), 4),
-        median_arrival_minutes=round(median_arrival) if median_arrival is not None else None,
-        median_lead_days=round(median_lead) if median_lead is not None else None,
+        median_arrival_minutes=_median_half_up([offset for r in rsvps if (offset := r.arrival_offset) is not None]),
+        median_lead_days=_median_half_up([r.lead_days for r in rsvps if r.lead_time is not None]),
     )
 
 

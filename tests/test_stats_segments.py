@@ -23,6 +23,7 @@ from app.models.models import (
     StatsLeadTimeBucket,
     StatsSegmentKind,
 )
+from app.services.stats.arrivals import arrival_band
 from app.services.stats.scope import StatsPeriod
 from app.services.stats.segments import (
     SEGMENT_GUEST_LIMIT,
@@ -32,7 +33,6 @@ from app.services.stats.segments import (
     SegmentSummary,
     SplitRow,
     StatsSegment,
-    arrival_band,
     segment_stats,
 )
 from tests.conftest import make_guest, make_meetup, make_org, make_org_member, make_rsvp
@@ -319,6 +319,55 @@ def test_empty_segment_has_null_rates(session: Session):
     summary = _stats(session, org, StatsSegmentKind.GENDER, "FEMALE").summary
 
     assert summary == SegmentSummary(0, 0, 0, 0, 0, None, None, None, 0, None, None, None)
+
+
+def test_walkin_never_checked_in_is_not_a_person_of_the_segment(session: Session):
+    """
+    WHY: a walk-in RSVP that was never checked in has no attendance outcome, so
+    it must not put its guest in the segment's people list with 0 and 0.
+    """
+    org = make_org(session)
+    meetup = _meetup(session, org, 3)
+    came, phantom = _guest(session, gender="FEMALE"), _guest(session, gender="FEMALE")
+    _attend(session, came, meetup)
+    _miss(session, phantom, meetup, is_walkin=True)
+
+    stats = _stats(session, org, StatsSegmentKind.GENDER, "FEMALE")
+
+    assert [g.guest_id for g in stats.guests] == [came.id]
+    assert stats.guests_total == 1
+
+
+def test_last_attended_is_the_meetup_start_to_the_second(session: Session):
+    """
+    WHY: guests[].last_attended must equal meetups[].date of the same meetup;
+    only arrival offsets cut the start to the minute, as the arrivals tab does.
+    """
+    org = make_org(session)
+    meetup = _meetup(session, org, 3)
+    meetup.date = meetup.date.replace(second=30)
+    session.flush()
+    guest = _guest(session, gender="FEMALE")
+    arrival = datetime(2026, 3, 5, 22, 5, 10, tzinfo=UTC)
+    make_rsvp(session, meetup=meetup, guest=guest, has_arrived=True, arrival_time=arrival)
+
+    stats = _stats(session, org, StatsSegmentKind.GENDER, "FEMALE")
+
+    assert stats.guests[0].last_attended == stats.meetups[0].date == datetime(2026, 3, 5, 22, 0, 30, tzinfo=UTC)
+    assert stats.summary.median_arrival_minutes == 5
+
+
+def test_medians_round_half_up_like_the_arrivals_tab(session: Session):
+    """WHY: Python's round() goes to even, so a median of 2.5 minutes showed 2 while the arrivals tab shows 3."""
+    org = make_org(session)
+    meetup = _meetup(session, org, 3)
+    first, second = _guest(session, gender="FEMALE"), _guest(session, gender="FEMALE")
+    _attend(session, first, meetup, minutes_late=2, rsvp_time=meetup.date - timedelta(days=2))
+    _attend(session, second, meetup, minutes_late=3, rsvp_time=meetup.date - timedelta(days=3))
+
+    summary = _stats(session, org, StatsSegmentKind.GENDER, "FEMALE").summary
+
+    assert (summary.median_arrival_minutes, summary.median_lead_days) == (3, 3)
 
 
 # -- Route --
