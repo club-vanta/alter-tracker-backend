@@ -23,7 +23,7 @@ from sqlmodel import Session, col
 from app.models.models import (
     Guest,
     GuestAttendanceStatus,
-    GuestMazmoProfile,
+    MazmoProfile,
     Meetup,
     MeetupRsvp,
     StatsComparisonKind,
@@ -280,9 +280,9 @@ def _summary(session: Session, att: CTE, scope: list[ColumnElement[bool]]) -> Re
 def _first_timers(session: Session, att: CTE, period: StatsPeriod) -> dict[uuid.UUID, list[FirstTimer]]:
     """The first timers of each meetup in the period, those who came back first, then by name."""
     rows = session.execute(
-        select(att.c.meetup_id, att.c.guest_id, col(Guest.displayname), col(GuestMazmoProfile.avatar_url), att.c.total)
+        select(att.c.meetup_id, att.c.guest_id, col(Guest.displayname), col(MazmoProfile.avatar_url), att.c.total)
         .join(Guest, Guest.id == att.c.guest_id)  # type: ignore[arg-type]
-        .outerjoin(GuestMazmoProfile, GuestMazmoProfile.guest_id == att.c.guest_id)  # type: ignore[arg-type]
+        .outerjoin(MazmoProfile, MazmoProfile.guest_id == att.c.guest_id)  # type: ignore[arg-type]
         .where(att.c.is_first, *within(att.c.date, period.utc_bounds()))
     ).all()
     by_meetup: defaultdict[uuid.UUID, list[FirstTimer]] = defaultdict(list)
@@ -391,15 +391,15 @@ def _lapsed(session: Session, att: CTE, period: StatsPeriod) -> tuple[list[Lapse
         select(
             att.c.guest_id,
             col(Guest.displayname).label("displayname"),
-            col(GuestMazmoProfile.avatar_url).label("avatar_url"),
+            col(MazmoProfile.avatar_url).label("avatar_url"),
             attended_before.label("attended_before"),
             last_attended.label("last_attended"),
             total,
         )
         .select_from(att)
         .join(Guest, Guest.id == att.c.guest_id)  # type: ignore[arg-type]
-        .outerjoin(GuestMazmoProfile, GuestMazmoProfile.guest_id == att.c.guest_id)  # type: ignore[arg-type]
-        .group_by(att.c.guest_id, col(Guest.displayname), col(GuestMazmoProfile.avatar_url))
+        .outerjoin(MazmoProfile, MazmoProfile.guest_id == att.c.guest_id)  # type: ignore[arg-type]
+        .group_by(att.c.guest_id, col(Guest.displayname), col(MazmoProfile.avatar_url))
         .having(
             attended_before >= LAPSED_MIN_ATTENDANCES,
             func.count().filter(*within(att.c.date, period.utc_bounds())) == 0,
@@ -433,11 +433,11 @@ def _crowd(session: Session, att: CTE, org_id: uuid.UUID, period: StatsPeriod) -
     attended = func.count().label("attended")
     last_attended = func.max(att.c.date).label("last_attended")
     rows = session.execute(
-        select(att.c.guest_id, col(Guest.displayname), col(GuestMazmoProfile.avatar_url), attended, last_attended)
+        select(att.c.guest_id, col(Guest.displayname), col(MazmoProfile.avatar_url), attended, last_attended)
         .join(Guest, Guest.id == att.c.guest_id)  # type: ignore[arg-type]
-        .outerjoin(GuestMazmoProfile, GuestMazmoProfile.guest_id == att.c.guest_id)  # type: ignore[arg-type]
+        .outerjoin(MazmoProfile, MazmoProfile.guest_id == att.c.guest_id)  # type: ignore[arg-type]
         .where(*within(att.c.date, period.utc_bounds()))
-        .group_by(att.c.guest_id, col(Guest.displayname), col(GuestMazmoProfile.avatar_url))
+        .group_by(att.c.guest_id, col(Guest.displayname), col(MazmoProfile.avatar_url))
         .order_by(attended.desc(), last_attended.desc(), att.c.guest_id)
     ).all()
     shown: Counter[StatsFrequencyBucket] = Counter()
@@ -472,14 +472,14 @@ def _night_guests(session: Session, att: CTE, meetup_id: uuid.UUID) -> list[Nigh
         select(
             att.c.guest_id,
             col(Guest.displayname),
-            col(GuestMazmoProfile.avatar_url),
+            col(MazmoProfile.avatar_url),
             att.c.visit,
             att.c.date,
             att.c.previous_date,
             att.c.total,
         )
         .join(Guest, Guest.id == att.c.guest_id)  # type: ignore[arg-type]
-        .outerjoin(GuestMazmoProfile, GuestMazmoProfile.guest_id == att.c.guest_id)  # type: ignore[arg-type]
+        .outerjoin(MazmoProfile, MazmoProfile.guest_id == att.c.guest_id)  # type: ignore[arg-type]
         .where(att.c.meetup_id == meetup_id)
         .order_by(att.c.visit.desc(), att.c.guest_id)
     ).all()

@@ -26,7 +26,7 @@ MeetupRsvp table:
   arrival_time, arrival_order), payment fields (has_paid, paid_at,
   paid_by_id), or guest_type.
 
-GuestMazmoProfile table:
+MazmoProfile table:
   INSERT ... ON CONFLICT (guest_id) DO UPDATE - unconditional, unlike the
   Guest table's displayname upsert: every guest in the sync batch gets
   this table refreshed (avatar_url, age, gender, pronoun,
@@ -39,7 +39,7 @@ GuestMazmoProfile table:
 Accounts Mazmo anonymized (is_anonymized(): deleted, or banned with
 a hashed name) come back with a hashed displayname and cleared profile
 fields. For them the Guest upsert only inserts (and restores a name an
-older sync already replaced with the hash), and the GuestMazmoProfile
+older sync already replaced with the hash), and the MazmoProfile
 upsert only updates the account flags and synced_at.
 
 Both upserts live in module-level functions (upsert_guest_displaynames,
@@ -63,7 +63,7 @@ from app.models.models import (
     Guest,
     GuestDisplaynameHistory,
     GuestDisplaynameSource,
-    GuestMazmoProfile,
+    MazmoProfile,
     Meetup,
     MeetupRsvp,
 )
@@ -485,7 +485,7 @@ def upsert_mazmo_profiles(
     user_details: dict[MazmoUserId, MazmoUserEntry],
 ) -> None:
     """
-    Unconditionally upsert GuestMazmoProfile for every guest in
+    Unconditionally upsert MazmoProfile for every guest in
     guest_id_map that has an entry in user_details - unlike
     upsert_guest_displaynames, there is no "only if changed" gate:
     mazmo_suspended/age/gender/pronoun/avatar_url can all change
@@ -497,13 +497,13 @@ def upsert_mazmo_profiles(
     at the door than blanks.
     """
     now = datetime.now(UTC)
-    live: list[GuestMazmoProfile] = []
-    anonymized: list[GuestMazmoProfile] = []
+    live: list[MazmoProfile] = []
+    anonymized: list[MazmoProfile] = []
     for mazmo_user_id, guest_id in guest_id_map.items():
         user = user_details.get(mazmo_user_id)
         if user is None:
             continue
-        profile = GuestMazmoProfile(
+        profile = MazmoProfile(
             guest_id=guest_id,
             avatar_url=user.avatar.default if user.avatar else None,
             age=user.age,
@@ -534,7 +534,7 @@ def upsert_mazmo_profiles(
     ):
         if not profiles:
             continue
-        stmt = pg_insert(GuestMazmoProfile).values([p.model_dump(exclude={"guest"}) for p in profiles])
+        stmt = pg_insert(MazmoProfile).values([p.model_dump(exclude={"guest"}) for p in profiles])
         stmt = stmt.on_conflict_do_update(
             index_elements=["guest_id"],
             set_={column: stmt.excluded[column] for column in updated_columns},
@@ -557,9 +557,9 @@ async def sync_guests(session: Session, settings: Settings, meetup: Meetup) -> S
 
 async def refresh_mazmo_guests(session: Session, settings: Settings) -> GuestMazmoRefreshResponse:
     """
-    Refresh displayname and GuestMazmoProfile for every Mazmo-linked guest.
+    Refresh displayname and MazmoProfile for every Mazmo-linked guest.
 
-    Covers guests synced before GuestMazmoProfile existed and guests who
+    Covers guests synced before MazmoProfile existed and guests who
     haven't RSVPed to a recently synced meetup. Never touches RSVPs.
     Guests that Mazmo's /users endpoint leaves out of its response are
     counted as not_found and left as they are.

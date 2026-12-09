@@ -35,7 +35,7 @@ from app.models.models import (
     Guest,
     GuestDisplaynameHistory,
     GuestDisplaynameSource,
-    GuestMazmoProfile,
+    MazmoProfile,
     OrganizationBan,
     User,
 )
@@ -112,7 +112,7 @@ async def create_guest_from_mazmo(
     Looks up the canonical Mazmo user ID and profile data automatically,
     so staff at the door only need to know the handle (e.g. "cindydark").
 
-    Also creates the guest's GuestMazmoProfile (avatar, age, gender,
+    Also creates the guest's MazmoProfile (avatar, age, gender,
     pronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup
     response - same commit as the Guest and EventLog(GUEST_CREATED, ...)
     rows, no extra call to Mazmo.
@@ -170,13 +170,13 @@ async def create_guest_from_mazmo(
         actor_id=staff.id,
     )
 
-    # Populate GuestMazmoProfile from the same lookup response already in
+    # Populate MazmoProfile from the same lookup response already in
     # memory - no extra Mazmo call. Always a fresh insert here (never an
-    # update): guest.id was just generated above, so no GuestMazmoProfile
+    # update): guest.id was just generated above, so no MazmoProfile
     # row can already exist for it - unlike link_guest_to_mazmo, which
     # attaches Mazmo to a guest that may have been linked (and unlinked)
     # before.
-    profile = GuestMazmoProfile(
+    profile = MazmoProfile(
         guest_id=guest.id,
         avatar_url=mazmo_user.avatar.default if mazmo_user.avatar else None,
         age=mazmo_user.age,
@@ -413,7 +413,7 @@ async def link_guest_to_mazmo(
     an EventLog(GUEST_DISPLAYNAME_CHANGED) entry, alongside the existing
     EventLog(GUEST_MAZMO_LINKED) - same commit, same timestamp.
 
-    Also upserts GuestMazmoProfile (avatar, age, gender, pronoun,
+    Also upserts MazmoProfile (avatar, age, gender, pronoun,
     mazmo_suspended, mazmo_banned) from the same Mazmo lookup response -
     unconditionally, not just when the displayname changed, and without
     any extra call to Mazmo. Same commit as everything else here.
@@ -501,14 +501,14 @@ async def link_guest_to_mazmo(
             )
         )
 
-    # Populate GuestMazmoProfile from the same lookup response already in
+    # Populate MazmoProfile from the same lookup response already in
     # memory - no extra Mazmo call. Get-or-create against guest.id: a
     # guest that was previously linked then unlinked (which deletes its
     # profile row - see unlink_guest_mazmo below) has no existing row
     # here, but this stays correct even if one somehow already existed.
-    profile = session.get(GuestMazmoProfile, guest.id)
+    profile = session.get(MazmoProfile, guest.id)
     if profile is None:
-        profile = GuestMazmoProfile(guest_id=guest.id)
+        profile = MazmoProfile(guest_id=guest.id)
     profile.avatar_url = mazmo_user.avatar.default if mazmo_user.avatar else None
     profile.age = mazmo_user.age
     profile.gender = mazmo_user.gender[:32] if mazmo_user.gender else None
@@ -567,7 +567,7 @@ async def unlink_guest_mazmo(
     via PATCH /guests/{guest_id}. The freed mazmo_user_id can be linked
     to this guest again, or to a different one.
 
-    Also deletes the guest's GuestMazmoProfile row, if one exists.
+    Also deletes the guest's MazmoProfile row, if one exists.
     Keeping stale age/gender/avatar data around for an account that is
     no longer linked could be shown as if it were still valid.
 
@@ -631,7 +631,7 @@ async def unlink_guest_mazmo(
 
     # Delete-if-exists: a guest linked but never synced/re-linked has no
     # profile row yet, and that is not an error here.
-    profile = session.get(GuestMazmoProfile, guest.id)
+    profile = session.get(MazmoProfile, guest.id)
     if profile is not None:
         session.delete(profile)
 

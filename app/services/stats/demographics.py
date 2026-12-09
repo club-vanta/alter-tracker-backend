@@ -23,7 +23,7 @@ from sqlmodel import Session, col
 
 from app.models.models import (
     GuestAttendanceStatus,
-    GuestMazmoProfile,
+    MazmoProfile,
     Meetup,
     MeetupRsvp,
     StatsAgeBucket,
@@ -141,7 +141,7 @@ def age_bucket_expr(age: ColumnElement[int] | Mapped[int | None]) -> ColumnEleme
 
 def _gender_expr() -> ColumnElement[str | None]:
     """Stored gender, with blank and missing values both NULL."""
-    return func.nullif(func.trim(GuestMazmoProfile.gender), "")
+    return func.nullif(func.trim(MazmoProfile.gender), "")
 
 
 def _with_audience_rsvps(query: Select, conditions: tuple[ColumnElement[bool], ...]) -> Select:
@@ -158,7 +158,7 @@ def _with_audience_rsvps(query: Select, conditions: tuple[ColumnElement[bool], .
                 MeetupRsvp.guest_type.in_(AUDIENCE_GUEST_TYPES),  # type: ignore[attr-defined]
             ),
         )
-        .outerjoin(GuestMazmoProfile, GuestMazmoProfile.guest_id == MeetupRsvp.guest_id)  # type: ignore[arg-type]
+        .outerjoin(MazmoProfile, MazmoProfile.guest_id == MeetupRsvp.guest_id)  # type: ignore[arg-type]
         .where(*conditions)
     )
 
@@ -171,7 +171,7 @@ def _counts_query(*conditions: ColumnElement[bool]) -> Select:
     status = attendance_status_expr()
     walkin = GuestAttendanceStatus.WALKIN.value
     gender = _gender_expr()
-    bucket = age_bucket_expr(col(GuestMazmoProfile.age))
+    bucket = age_bucket_expr(col(MazmoProfile.age))
     return _with_audience_rsvps(
         select(
             gender,
@@ -188,10 +188,10 @@ def _median_age_query(*conditions: ColumnElement[bool]) -> Select:
     """Median age of attended RSVPs with a plausible age (NULL when there are none)."""
     status = attendance_status_expr()
     return _with_audience_rsvps(
-        select(func.percentile_cont(0.5).within_group(col(GuestMazmoProfile.age))), conditions
+        select(func.percentile_cont(0.5).within_group(col(MazmoProfile.age))), conditions
     ).where(
         status.in_([GuestAttendanceStatus.ATTENDED.value, GuestAttendanceStatus.WALKIN.value]),
-        GuestMazmoProfile.age.between(MIN_PLAUSIBLE_AGE, MAX_PLAUSIBLE_AGE),  # type: ignore[union-attr]
+        MazmoProfile.age.between(MIN_PLAUSIBLE_AGE, MAX_PLAUSIBLE_AGE),  # type: ignore[union-attr]
     )
 
 

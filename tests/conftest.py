@@ -22,7 +22,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
-from sqlmodel import Session, SQLModel
+from sqlmodel import Session, SQLModel, select
 
 from app.core.config import get_settings
 from app.core.database import UTC_SESSION, get_session, get_session_factory
@@ -250,7 +250,15 @@ def make_org(
     slug: str = "test-org",
     created_by_id: int | None = None,
 ) -> Organization:
-    """Helper to create an Organization directly in the test session."""
+    """
+    Helper to get or create an Organization by slug in the test session.
+
+    Returns the existing org when one with this slug exists, so make_guest
+    without an org and the `org` fixture share the same "test-org".
+    """
+    existing = session.exec(select(Organization).where(Organization.slug == slug)).first()
+    if existing is not None:
+        return existing
     org = Organization(
         id=uuid.uuid4(),
         name=name,
@@ -285,6 +293,7 @@ def make_org_member(
 def make_guest(
     session: Session,
     *,
+    org: Organization | None = None,
     mazmo_user_id: int | None = 1,
     mazmo_handle: str | None = "guestuser",
     displayname: str = "Guest User",
@@ -295,8 +304,13 @@ def make_guest(
 
     Defaults to a Mazmo-linked guest (matches most existing tests). Pass
     mazmo_user_id=None, mazmo_handle=None for a manual (no-Mazmo) guest.
+    Without org, the guest belongs to the default "test-org" (the same org
+    as the `org` fixture).
     """
+    if org is None:
+        org = make_org(session)
     guest = Guest(
+        org_id=org.id,
         mazmo_user_id=MazmoUserId(mazmo_user_id) if mazmo_user_id is not None else None,
         mazmo_handle=mazmo_handle,
         displayname=displayname,
@@ -357,6 +371,7 @@ def make_rsvp(
     rsvp = MeetupRsvp(
         meetup_id=meetup.id,
         guest_id=guest.id,
+        org_id=meetup.org_id,
         rsvp_time=rsvp_time or datetime.now(UTC),
         cancelled_rsvp=cancelled_rsvp,
         is_walkin=is_walkin,
