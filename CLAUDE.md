@@ -588,3 +588,14 @@ Cada punto fue un hallazgo real en un PR anterior. Revisarlos antes de pedir rev
 - **Separadores de seccion en ASCII**: `# -- Seccion --`, no caracteres de dibujo de cajas.
 - **Regenerar `openapi.json` cuando cambia un schema o una ruta**: `PYTHONPATH=. uv run python scripts/generate_openapi.py`. Velvet genera sus tipos de ese archivo (`npm run generate:api`), asi que un `openapi.json` viejo rompe el PR del frontend.
 - **Estadisticas: reusar las reglas que ya existen en `app/services/stats/`** (`attendance_status_expr`, `age_bucket`, `frequency_bucket`, `lead_time_bucket`, `arrival_band`, `attendances_cte`) en vez de reescribirlas. Una pestania nueva o un segmento (`segments.py`) tiene que contar igual que las demas. Un RSVP hecho despues del inicio del meetup cuenta como 0 dias de anticipacion, tambien en medianas.
+
+---
+
+## Traps and practices
+
+Cada bullet costó tiempo una vez. Cada sesión suma acá lo que el código no explica.
+
+**Tests**
+
+- La base de tests se arma con `SQLModel.metadata.create_all`, no con las migraciones: lo que solo está en una migración (`ondelete`, `server_default`, triggers) no existe en los tests. Declararlo también en el modelo, o hacerlo explícito en el SQL (un `DELETE` en vez de confiar en `CASCADE`, un `now()` en vez del default).
+- El fixture `staff_user` no es miembro de ninguna org: contra una ruta con `get_org_member` da 403. Sumarlo a la org con `make_org_member` antes de usar sus headers.
