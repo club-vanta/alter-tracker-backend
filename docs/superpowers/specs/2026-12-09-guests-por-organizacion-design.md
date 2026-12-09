@@ -2,6 +2,7 @@
 
 **Fecha:** 2026-12-09
 **Estado:** revisado por un agente el 2026-12-09 y corregido; decisiones del usuario cerradas. Listo para plan.
+**Cambio 2026-12-09 (ejecución):** `event_log.org_id NOT NULL` en vez de los `CHECK`; filtro `include_object` en `alembic/env.py` para las FKs de DDL crudo.
 
 ## Objetivo
 
@@ -54,7 +55,8 @@ FKs compuestas, para que ningún bug pueda cruzar orgs:
 - `event_log`:
   - FK `(guest_id, org_id)` a `guests (id, org_id)` con `ON DELETE SET NULL (guest_id)`, para que borrar un guest no borre también el `org_id` del evento (hoy la FK es `ON DELETE SET NULL`, `0016:153`; la sintaxis por columna existe desde PostgreSQL 15 y producción usa 18).
   - FK `(meetup_id, org_id)` a `meetups (id, org_id)`, igual.
-  - `CHECK (guest_id IS NULL OR org_id IS NOT NULL)` y `CHECK (meetup_id IS NULL OR org_id IS NOT NULL)`: con `MATCH SIMPLE`, una FK compuesta con `org_id` nulo no se verifica.
+  - `org_id` pasa a `NOT NULL`: con `MATCH SIMPLE`, una FK compuesta con `org_id` nulo no se verifica, y con `NOT NULL` no hace falta ningún `CHECK`.
+  - Las dos FKs se crean con DDL crudo (SQLAlchemy no acepta `SET NULL (columna)`), así que no están en la metadata: `alembic/env.py` las excluye con `include_object` para que `--autogenerate` no proponga borrarlas.
 - Las FKs no son `DEFERRABLE`: nada en el uso normal lo necesita.
 - Los errores de integridad se distinguen por nombre de constraint. Hoy `meetups.py:622-631` toma cualquier `IntegrityError` como "ya tiene RSVP" y muestra el `displayname`; con las FKs nuevas, una violación de FK no puede caer ahí.
 
