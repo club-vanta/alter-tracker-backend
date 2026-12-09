@@ -601,3 +601,8 @@ Cada bullet costó tiempo una vez. Cada sesión suma acá lo que el código no e
 - Un test que espera `IntegrityError` en un `flush()` deja rota la transaccion del fixture `session` (warning "transaction already deassociated" al final). Hacer el flush dentro de `with pytest.raises(IntegrityError), session.begin_nested():`, que solo deshace el savepoint. El nombre de la constraint esta en `exc.orig.diag.constraint_name`.
 - Los mappers ya estan configurados (y sus warnings ya salieron) cuando corre un test: un test de `configure_mappers()` sin warnings tiene que correr en un subprocess (ver `tests/test_guest_org_integrity.py`).
 - El fixture `staff_user` no es miembro de ninguna org: contra una ruta con `get_org_member` da 403. Sumarlo a la org con `make_org_member` antes de usar sus headers.
+
+**Migraciones**
+
+- Una base armada con las migraciones no es igual a los modelos: `compare_metadata` sobre `alembic upgrade head` muestra drift viejo (`ondelete` de las FKs a `users`, `ix_event_log_guest_meetup`, `uq_organization_bans_org_guest`). Revisar cada op de un `--autogenerate` y borrar las que no son del cambio. Para probar una migracion contra el esquema de produccion, correr la cadena real en una base descartable (`alembic upgrade <rev anterior>`, sembrar, `alembic upgrade head`), no solo el test con `create_all`.
+- En un bloque `DO $$ ... $$`, una variable con el mismo nombre que una columna de una tabla consultada (por ejemplo `n`) da `column reference is ambiguous`. Usar nombres que no choquen.
