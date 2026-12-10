@@ -64,7 +64,7 @@ OLD_SIMPLE_FKS = (
     ("event_log", "meetup_id"),
 )
 
-TEMP_TABLES = ("_rsvps_before", "_bans_before", "_counts", "_guest_orgs", "_guest_original")
+TEMP_TABLES = ("_rsvps_before", "_bans_before", "_counts", "_guest_orgs", "_guest_original", "_null_org_events")
 
 
 def _drop_simple_fks(table: str, column: str) -> None:
@@ -190,6 +190,10 @@ def upgrade() -> None:
     """)
 
     # -- 7. Events without org, repointing, and actors of other orgs -----------
+    # The guest events without org (GUEST_CREATED, GUEST_MAZMO_LINKED,
+    # GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED) are remembered: only
+    # they can lose their actor below.
+    op.execute("CREATE TEMP TABLE _null_org_events ON COMMIT DROP AS SELECT id FROM event_log WHERE org_id IS NULL")
     # The actor's org is the only org of the guest where the actor is a
     # member; none or several (ambiguous) fall back to the original org.
     op.execute("""
@@ -215,7 +219,10 @@ def upgrade() -> None:
             WHERE t.guest_id = m.old_guest_id AND t.org_id = m.org_id AND m.new_guest_id <> m.old_guest_id
         """)
     # An actor who is a member of another org of the guest and not of the
-    # original org must not show up in the original org.
+    # original org must not show up in the original org. For events this
+    # applies only to those that had no org before this migration: an event
+    # that already had an org (CHECK_IN, PAYMENT_RECORDED, BAN, ...) was done
+    # by staff of that org at the time and keeps its actor.
     actor_of_other_org = """
         EXISTS (
             SELECT 1 FROM guest_org_split_map m
@@ -231,6 +238,7 @@ def upgrade() -> None:
         SET actor_id = NULL
         FROM _guest_original orig
         WHERE e.guest_id = orig.guest_id AND e.org_id = orig.org_id AND e.actor_id IS NOT NULL
+          AND e.id IN (SELECT id FROM _null_org_events)
           AND {actor_of_other_org.format(actor="e.actor_id")}
     """)
     op.execute(f"""

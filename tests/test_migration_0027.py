@@ -260,6 +260,43 @@ def _seed_old_shape(session: Session) -> dict[str, Any]:
     _profile(session, orphan, age=40)
     _event(session, event_type="GUEST_CREATED", org_id=None, guest_id=orphan, actor=staff_a, at=T0)
 
+    # `triple`: guest of A (oldest), B and C. staff_bc is a member of B and C
+    # only, so a null-org event of theirs is ambiguous and stays in A, where
+    # they are foreign. Their CHECK_IN in A already had an org.
+    org_c = make_org(session, name="Org C", slug="org-c")
+    staff_bc = make_user(session, username="staff_bc")
+    make_org_member(session, org=org_b, user=staff_bc, role=OrgRole.STAFF)
+    make_org_member(session, org=org_c, user=staff_bc, role=OrgRole.STAFF)
+    m_c = make_meetup(session, org=org_c, mazmo_meetup_url="https://mazmo.net/c/1", date=T0 + timedelta(days=40))
+    triple = _guest(session, "Triple", 902)
+    _rsvp(
+        session,
+        meetup_id=m_a.id,
+        guest_id=triple,
+        rsvp_time=T0 - timedelta(days=6),
+        arrived_by=staff_bc,
+        arrival_order=3,
+    )
+    _rsvp(session, meetup_id=m_b.id, guest_id=triple, rsvp_time=T0 + timedelta(days=21))
+    _rsvp(session, meetup_id=m_c.id, guest_id=triple, rsvp_time=T0 + timedelta(days=35))
+    triple_check_in_a = _event(
+        session,
+        event_type="CHECK_IN",
+        org_id=org_a.id,
+        guest_id=triple,
+        actor=staff_bc,
+        at=T0 + timedelta(hours=2),
+        meetup_id=m_a.id,
+    )
+    triple_rename = _event(
+        session,
+        event_type="GUEST_DISPLAYNAME_CHANGED",
+        org_id=None,
+        guest_id=triple,
+        actor=staff_bc,
+        at=T0 + timedelta(days=22),
+    )
+
     return {
         "org_a": org_a.id,
         "org_b": org_b.id,
@@ -276,6 +313,10 @@ def _seed_old_shape(session: Session) -> dict[str, Any]:
         "check_in_b": check_in_b,
         "rename_by_a": rename_by_a,
         "rename_by_b": rename_by_b,
+        "triple": triple,
+        "staff_bc": staff_bc.id,
+        "triple_check_in_a": triple_check_in_a,
+        "triple_rename": triple_rename,
     }
 
 
@@ -429,6 +470,20 @@ def test_original_keeps_no_actor_from_other_org(session: Session, migrated: dict
     assert edits == [("Shared A", ids["staff_a"]), ("Shared B", None)]
 
 
+def test_events_that_had_an_org_keep_their_actor(session: Session, migrated: dict[str, Any]):
+    """
+    WHY: A CHECK_IN in A was done by staff of A at the time, even if that person
+    is now only in B and C; only guest events that had no org lose a foreign actor.
+    """
+    ids = migrated
+
+    check_in = _rows(session, "SELECT org_id, actor_id FROM event_log WHERE id = :e", e=ids["triple_check_in_a"])
+    rename = _rows(session, "SELECT org_id, guest_id, actor_id FROM event_log WHERE id = :e", e=ids["triple_rename"])
+
+    assert check_in == [(ids["org_a"], ids["staff_bc"])]
+    assert rename == [(ids["org_a"], ids["triple"], None)]
+
+
 def test_orphan_is_deleted_with_its_data(session: Session, migrated: dict[str, Any]):
     """WHY: A guest with no RSVP, ban or org event belongs to no org; the user chose to delete it."""
     ids = migrated
@@ -472,11 +527,35 @@ def test_upgrade_aborts_when_verification_fails(session: Session):
         """)
     )
 
-    with pytest.raises(DBAPIError, match="verification failed"), session.begin_nested():
+    with pytest.raises(DBAPIError, match=r"verification failed: \d+ RSVP\(s\) differ"), session.begin_nested():
         _upgrade(session, migration)
 
     columns = {c["name"] for c in sa_inspect(session.connection()).get_columns("guests")}
     assert "org_id" not in columns
+
+
+def test_upgrade_aborts_when_a_ban_changes(session: Session):
+    """WHY: The ban branch of the final check must catch a ban altered while it is repointed."""
+    migration, _ids = _downgrade_and_seed(session)
+    session.connection().execute(
+        text("""
+            CREATE FUNCTION _test_change_ban_reason() RETURNS trigger AS $$
+            BEGIN
+                NEW.reason := NEW.reason || ' (changed)';
+                RETURN NEW;
+            END;
+            $$ LANGUAGE plpgsql
+        """)
+    )
+    session.connection().execute(
+        text("""
+            CREATE TRIGGER _test_change_ban_reason BEFORE UPDATE ON organization_bans FOR EACH ROW
+            WHEN (OLD.guest_id IS DISTINCT FROM NEW.guest_id) EXECUTE FUNCTION _test_change_ban_reason()
+        """)
+    )
+
+    with pytest.raises(DBAPIError, match=r"verification failed: \d+ ban\(s\) differ"), session.begin_nested():
+        _upgrade(session, migration)
 
 
 def test_downgrade_refuses_when_account_is_in_two_orgs(session: Session, migrated: dict[str, Any]):
