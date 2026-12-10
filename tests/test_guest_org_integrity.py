@@ -243,3 +243,19 @@ def test_make_org_returns_existing_org_by_slug(session: Session):
     assert first.id == second.id
     assert guest.org_id == first.id
     assert isinstance(first.id, uuid.UUID)
+
+
+def test_mazmo_profiles_mazmo_user_id_has_no_sequence(session: Session):
+    """
+    Verify mazmo_profiles.mazmo_user_id has no default, as in migration 0027.
+
+    WHY: it is Mazmo's id, never ours. A lone Integer primary key would get a
+    SERIAL in create_all and the tests would run on a schema production lacks.
+    """
+    default = session.exec(  # type: ignore[call-overload]
+        text(
+            "SELECT column_default FROM information_schema.columns "
+            "WHERE table_name = 'mazmo_profiles' AND column_name = 'mazmo_user_id'"
+        )
+    ).scalar_one()
+    assert default is None

@@ -654,7 +654,8 @@ class MazmoProfile(SQLModel, table=True):
 
     __tablename__ = "mazmo_profiles"  # type: ignore[assignment]
 
-    mazmo_user_id: MazmoUserId = Field(primary_key=True, sa_type=Integer)
+    # An external id: no sequence, as in migration 0027.
+    mazmo_user_id: MazmoUserId = Field(primary_key=True, sa_type=Integer, sa_column_kwargs={"autoincrement": False})
     avatar_url: str | None = Field(default=None)
     age: int | None = Field(default=None)
     gender: str | None = Field(default=None, max_length=32)
