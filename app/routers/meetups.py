@@ -76,6 +76,7 @@ from app.openapi_examples.meetups_examples import (
     UPDATE_LOCATION_REQUEST_EXAMPLES,
     UPDATE_LOCATION_RESPONSES,
 )
+from app.routers.guest_access import get_guest_in_org_or_404
 from app.schemas import (
     AttendanceStats,
     CancellationStats,
@@ -120,6 +121,8 @@ from app.services.weather import (
     weather_status,
     weather_too_early_detail,
 )
+
+RSVP_PKEY_CONSTRAINT = "meetup_rsvps_pkey"
 
 log = structlog.get_logger(__name__)
 router = APIRouter(tags=["meetups"])
@@ -567,26 +570,18 @@ async def add_walkin_guest(
     Manually add a guest who has a Mazmo profile but didn't RSVP to this event.
 
     Creates a MeetupRsvp row with the current time as rsvp_time.
-    The guest must already exist in the system (fetched via a previous sync
-    for any meetup, or visible in GET /guests/).
+    The guest must already belong to this organization (fetched via a sync of
+    one of its meetups, or registered via POST /organizations/{org_id}/guests/mazmo
+    or /guests/manual).
 
-    Returns 404 if the guest doesn't exist in the system.
+    Returns 404 if the guest isn't in this organization.
     Returns 409 if the guest already has an RSVP for this meetup.
     Returns 409 if the meetup is finalized.
     """
     meetup = _get_meetup_or_404_in_org(session, meetup_id, org_id)
     _raise_if_finalized(meetup)
 
-    guest = session.get(Guest, guest_id)
-    if not guest:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=(
-                f"Cannot add walk-in: guest id={guest_id} does not exist in the system. "
-                f"Register them first via POST /guests/mazmo, POST /guests/manual, or sync "
-                f"a meetup they've RSVPed to."
-            ),
-        )
+    guest = get_guest_in_org_or_404(session, org_id, guest_id)
 
     existing = session.exec(
         select(MeetupRsvp).where(MeetupRsvp.meetup_id == meetup_id).where(MeetupRsvp.guest_id == guest_id)
@@ -602,6 +597,7 @@ async def add_walkin_guest(
         )
 
     rsvp = MeetupRsvp(
+        org_id=org_id,
         meetup_id=meetup_id,
         guest_id=guest_id,
         rsvp_time=datetime.now(UTC),
@@ -621,8 +617,13 @@ async def add_walkin_guest(
     session.add(event)
     try:
         session.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         session.rollback()
+        # Only the primary key means "already has an RSVP". Anything else, such
+        # as fk_meetup_rsvps_guest_org, is a bug and must not read as a duplicate.
+        diag = getattr(exc.orig, "diag", None)
+        if getattr(diag, "constraint_name", None) != RSVP_PKEY_CONSTRAINT:
+            raise
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(

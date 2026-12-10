@@ -873,33 +873,6 @@ def error_409_walkin_already_rsvped() -> ResponsesDict:
     }
 
 
-def error_404_walkin_guest_not_in_system() -> ResponsesDict:
-    """404 - Walk-in guest not found in system (never synced or manually created)."""
-    return {
-        404: {
-            "description": "Guest not found in system",
-            "content": {
-                "application/json": {
-                    "examples": {
-                        "guest_not_in_system": {
-                            "summary": "Guest has no record in the system",
-                            "value": {
-                                "detail": (
-                                    "Cannot add walk-in: guest id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not "
-                                    "exist in the system. Register them first via POST /guests/mazmo (Mazmo "
-                                    "handle lookup) or POST /guests/manual (no Mazmo account), or sync a "
-                                    "meetup they've RSVPed to. "
-                                    "Search known guests via GET /guests/ to find the correct ID."
-                                )
-                            },
-                        },
-                    }
-                }
-            },
-        }
-    }
-
-
 def error_409_duplicate_meetup() -> ResponsesDict:
     """409 - Meetup with this Mazmo URL already exists."""
     return {

@@ -230,11 +230,11 @@ class GuestDisplaynameSource(StrEnum):
     SYNC: the Mazmo sync detected a different displayname than what we
     had stored, or inserted a brand new guest with this as its first
     value. MANUAL_EDIT: a staff/admin actively set it - either by
-    editing an existing guest via PATCH /guests/{id}, or by registering
-    a new one via POST /guests/mazmo or POST /guests/manual (there is no
+    editing an existing guest via PATCH /organizations/{org_id}/guests/{id}, or by registering
+    a new one via POST /organizations/{org_id}/guests/mazmo or /guests/manual (there is no
     better-fitting source for "a human set this value directly").
     MAZMO_LINK: the value was set/overwritten by linking a Mazmo profile
-    to a guest via PATCH /guests/{id}/link-mazmo. BACKFILL: historical
+    to a guest via PATCH /organizations/{org_id}/guests/{id}/link-mazmo. BACKFILL: historical
     entry created by the migration that introduced this table, for
     guests that already existed at that point; recorded_at is the
     migration's run time, not the guest's real creation time, because

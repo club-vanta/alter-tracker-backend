@@ -14,11 +14,20 @@ from typing import Any
 import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.domain_types import MazmoUserId
-from app.models.models import EventLog, EventType, Guest, MazmoProfile, Organization, PossibleRoles, User
-from tests.conftest import get_auth_headers, make_ban, make_guest, make_org, make_org_member, make_user
+from app.models.models import EventLog, EventType, Guest, MazmoProfile, Organization, OrgRole, PossibleRoles, User
+from tests.conftest import (
+    get_auth_headers,
+    make_ban,
+    make_guest,
+    make_meetup,
+    make_org,
+    make_org_member,
+    make_user,
+)
 
 ACCOUNT_ID = 7001
 A_DISPLAYNAME = "Alpha Only In A"
@@ -353,3 +362,172 @@ def test_profile_response_has_no_synced_at(client: TestClient, two_orgs: TwoOrgs
     assert profile is not None
     assert profile["age"] == 33
     assert "synced_at" not in profile
+
+
+# -- Other routes that take a guest_id, and the event log -----------------------
+
+
+@pytest.fixture()
+def admin_b_headers(client: TestClient, session: Session, two_orgs: TwoOrgs) -> dict[str, str]:
+    """Headers of an ADMIN member of org B only."""
+    admin_b = make_user(session, username="admin_b", role=PossibleRoles.USER)
+    make_org_member(session, org=two_orgs.org_b, user=admin_b, role=OrgRole.ADMIN)
+    return get_auth_headers(client, "admin_b", "a-very-secure-passphrase")
+
+
+def test_guest_meetups_of_other_org_returns_404(client: TestClient, two_orgs: TwoOrgs):
+    """Verify listing the meetups of a guest of org A through org B answers 404 without leaking."""
+    resp = client.get(
+        f"/organizations/{two_orgs.org_b.id}/guests/{two_orgs.ga.id}/meetups", headers=two_orgs.staff_b_headers
+    )
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+    assert A_DISPLAYNAME not in resp.text
+    assert str(two_orgs.org_a.id) not in resp.text
+
+
+@pytest.mark.parametrize("action", ["ban", "unban"])
+def test_ban_routes_of_other_org_guest_return_404(
+    client: TestClient, session: Session, two_orgs: TwoOrgs, admin_b_headers: dict[str, str], action: str
+):
+    """
+    Verify ban and unban of a guest of org A through org B answer 404, even
+    when org A has banned that guest, and nothing about the ban leaks.
+    """
+    # Arrange
+    make_ban(session, org=two_orgs.org_a, guest=two_orgs.ga, banned_by=_ban_admin(session), reason=A_BAN_REASON)
+
+    # Act
+    resp = client.patch(
+        f"/organizations/{two_orgs.org_b.id}/guests/{two_orgs.ga.id}/{action}",
+        json={"reason": "Trying across orgs"} if action == "ban" else None,
+        headers=admin_b_headers,
+    )
+
+    # Assert
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+    assert A_DISPLAYNAME not in resp.text
+    assert A_BAN_REASON not in resp.text
+    assert str(two_orgs.org_a.id) not in resp.text
+    assert session.exec(select(EventLog).where(EventLog.org_id == two_orgs.org_b.id)).all() == []
+
+
+def test_guest_events_of_other_org_returns_404(client: TestClient, two_orgs: TwoOrgs):
+    """Verify the events of a guest of org A cannot be read through org B."""
+    resp = client.get(
+        f"/organizations/{two_orgs.org_b.id}/events/guests/{two_orgs.ga.id}", headers=two_orgs.staff_b_headers
+    )
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+    assert A_DISPLAYNAME not in resp.text
+    assert str(two_orgs.org_a.id) not in resp.text
+
+
+def test_walkin_of_other_org_guest_returns_404(client: TestClient, session: Session, two_orgs: TwoOrgs):
+    """Verify a guest of org A cannot be added as a walk-in to a meetup of org B."""
+    # Arrange
+    meetup_b = make_meetup(session, org=two_orgs.org_b)
+
+    # Act
+    resp = client.post(
+        f"/organizations/{two_orgs.org_b.id}/meetups/{meetup_b.id}/guests/{two_orgs.ga.id}/add-walkin",
+        headers=two_orgs.staff_b_headers,
+    )
+
+    # Assert
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+    assert A_DISPLAYNAME not in resp.text
+    assert str(two_orgs.org_a.id) not in resp.text
+
+
+def test_event_log_only_shows_own_org_events(
+    client: TestClient, session: Session, two_orgs: TwoOrgs, admin_b_headers: dict[str, str]
+):
+    """
+    Verify an event of a guest of org A does not appear in the log of org B,
+    even when B has a guest with the same Mazmo account and a ban of its own.
+
+    WHY: the log used to include global guest events of any guest related to
+    the org, which would show another org's data.
+    """
+    # Arrange
+    session.add(
+        EventLog(
+            event_type=EventType.GUEST_DISPLAYNAME_CHANGED,
+            actor_id=None,
+            guest_id=two_orgs.ga.id,
+            org_id=two_orgs.org_a.id,
+            reason=A_DISPLAYNAME,
+        )
+    )
+    gb = make_guest(
+        session, org=two_orgs.org_b, mazmo_user_id=ACCOUNT_ID, mazmo_handle="alpha_handle", displayname="Beta"
+    )
+    make_ban(session, org=two_orgs.org_b, guest=gb, banned_by=_ban_admin(session), reason="Reason of org B")
+    session.add(EventLog(event_type=EventType.BAN, actor_id=None, guest_id=gb.id, org_id=two_orgs.org_b.id))
+    session.flush()
+
+    # Act
+    resp = client.get(f"/organizations/{two_orgs.org_b.id}/events/", headers=admin_b_headers)
+
+    # Assert
+    assert resp.status_code == status.HTTP_200_OK
+    body = resp.json()
+    assert body["total"] == 1
+    assert [e["event_type"] for e in body["events"]] == ["BAN"]
+    assert A_DISPLAYNAME not in resp.text
+
+
+def _walkin_with_commit_error(
+    client: TestClient,
+    session: Session,
+    two_orgs: TwoOrgs,
+    monkeypatch: pytest.MonkeyPatch,
+    constraint_name: str,
+):
+    """POST a walk-in of a guest of org B whose commit raises an IntegrityError on `constraint_name`."""
+    meetup_b = make_meetup(session, org=two_orgs.org_b)
+    gb = make_guest(session, org=two_orgs.org_b, mazmo_user_id=None, mazmo_handle=None, displayname="Beta Walkin")
+    real_commit = session.commit
+
+    def failing_commit() -> None:
+        orig = SimpleNamespace(diag=SimpleNamespace(constraint_name=constraint_name))
+        raise IntegrityError("INSERT INTO meetup_rsvps", {}, orig)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(session, "commit", failing_commit)
+    # The route rolls back, which would end the test transaction: keep that out of the way.
+    monkeypatch.setattr(session, "rollback", lambda: None)
+    try:
+        return client.post(
+            f"/organizations/{two_orgs.org_b.id}/meetups/{meetup_b.id}/guests/{gb.id}/add-walkin",
+            headers=two_orgs.staff_b_headers,
+        )
+    finally:
+        monkeypatch.setattr(session, "commit", real_commit)
+
+
+def test_walkin_integrity_error_409_for_pkey(
+    client: TestClient, session: Session, two_orgs: TwoOrgs, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify a violation of meetup_rsvps_pkey at commit (concurrent walk-in) becomes a 409."""
+    resp = _walkin_with_commit_error(client, session, two_orgs, monkeypatch, "meetup_rsvps_pkey")
+
+    assert resp.status_code == status.HTTP_409_CONFLICT
+    assert "concurrent request" in resp.json()["detail"]
+
+
+def test_walkin_integrity_error_other_constraint_is_reraised(
+    client: TestClient, session: Session, two_orgs: TwoOrgs, monkeypatch: pytest.MonkeyPatch
+):
+    """
+    Verify an integrity error on fk_meetup_rsvps_guest_org is not reported
+    as a duplicate walk-in: it is a bug, so it is re-raised (a 500 in
+    production) and no 409 naming the guest is built.
+
+    WHY: with a composite FK, a 409 "already has an RSVP" would hide a guest of
+    another org reaching the insert.
+    """
+    with pytest.raises(IntegrityError) as exc_info:
+        _walkin_with_commit_error(client, session, two_orgs, monkeypatch, "fk_meetup_rsvps_guest_org")
+
+    assert "Beta Walkin" not in str(exc_info.value)
