@@ -63,7 +63,8 @@ tags_metadata = [
     {
         "name": "guests",
         "description": (
-            "Guest identity and ban management. View all known guests, manage ban status. "
+            "Guest identity, per organization: each guest belongs to one organization and is only "
+            "visible under /organizations/{org_id}/guests. Bans are under the `organizations` tag. "
             "Note: meetup-specific guest operations (sync, check-in) are under `meetups` tag."
         ),
     },
