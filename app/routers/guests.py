@@ -391,7 +391,7 @@ async def refresh_guests_from_mazmo(
 
 
 @router.get(
-    "/{guest_id}",
+    "/{guest_id:uuid}",
     response_model=GuestPublic,
     summary="Get a single guest's identity",
     responses=GET_GUEST_RESPONSES,
@@ -444,7 +444,7 @@ async def get_guest_by_mazmo_handle(
 
 
 @router.patch(
-    "/{guest_id}/link-mazmo",
+    "/{guest_id:uuid}/link-mazmo",
     response_model=GuestPublic,
     summary="Link an existing guest to a Mazmo account",
     responses=LINK_MAZMO_RESPONSES,
@@ -570,7 +570,7 @@ async def link_guest_to_mazmo(
 
 
 @router.patch(
-    "/{guest_id}/unlink-mazmo",
+    "/{guest_id:uuid}/unlink-mazmo",
     response_model=GuestPublic,
     summary="Unlink a guest's Mazmo account",
     responses=UNLINK_MAZMO_RESPONSES,
@@ -669,7 +669,7 @@ async def unlink_guest_mazmo(
 
 
 @router.patch(
-    "/{guest_id}",
+    "/{guest_id:uuid}",
     response_model=GuestPublic,
     summary="Edit a guest's displayname and/or Instagram handle",
     responses=UPDATE_GUEST_RESPONSES,
@@ -752,7 +752,7 @@ async def update_guest(
 
 
 @router.get(
-    "/{guest_id}/displayname-history",
+    "/{guest_id:uuid}/displayname-history",
     response_model=GuestDisplaynameHistoryListResponse,
     summary="Get a guest's full displayname history",
     responses=GET_DISPLAYNAME_HISTORY_RESPONSES,

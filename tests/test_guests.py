@@ -109,6 +109,22 @@ def test_get_guest_by_mazmo_handle_returns_200_with_guest_data(
     assert data["id"] == str(guest.id)
 
 
+@pytest.mark.parametrize("handle", ["meetups", "ban", "unban", "link-mazmo", "displayname-history"])
+def test_get_guest_by_mazmo_handle_returns_200_for_handle_named_like_a_guest_subroute(
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, handle: str
+):
+    """
+    Verify that a handle equal to a guest subroute name still finds the guest.
+
+    WHY: /guests/{guest_id}/meetups (organizations router, included first) used to
+    catch /guests/by-mazmo-handle/meetups and answer 422.
+    """
+    guest = make_guest(session, mazmo_user_id=39120, mazmo_handle=handle)
+    resp = client.get(f"/organizations/{org.id}/guests/by-mazmo-handle/{handle}", headers=org_staff_headers)
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json()["id"] == str(guest.id)
+
+
 def test_get_guest_by_mazmo_handle_returns_404_when_not_in_system(
     client: TestClient, org_staff_headers: dict, org: Organization
 ):

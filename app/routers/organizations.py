@@ -416,7 +416,7 @@ async def list_banned_guests(
 
 
 @router.get(
-    "/organizations/{org_id}/guests/{guest_id}/meetups",
+    "/organizations/{org_id}/guests/{guest_id:uuid}/meetups",
     response_model=GuestMeetupAttendanceListResponse,
     summary="List the meetups of this organization a guest signed up for, with attendance",
     responses=GET_GUEST_MEETUPS_IN_ORG_RESPONSES,
@@ -467,7 +467,7 @@ async def list_guest_meetups(
 
 
 @router.patch(
-    "/organizations/{org_id}/guests/{guest_id}/ban",
+    "/organizations/{org_id}/guests/{guest_id:uuid}/ban",
     response_model=BannedGuestPublic,
     summary="Ban a guest in this organization (org admin only)",
     responses=BAN_GUEST_RESPONSES,
@@ -540,7 +540,7 @@ async def ban_guest(
 
 
 @router.patch(
-    "/organizations/{org_id}/guests/{guest_id}/unban",
+    "/organizations/{org_id}/guests/{guest_id:uuid}/unban",
     response_model=GuestPublic,
     summary="Unban a guest in this organization (org admin only)",
     responses=UNBAN_GUEST_RESPONSES,
