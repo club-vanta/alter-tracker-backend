@@ -427,13 +427,18 @@ def test_link_mazmo_returns_409_when_already_linked(
         headers=org_staff_headers,
     )
     assert resp.status_code == status.HTTP_409_CONFLICT
+    assert isinstance(resp.json()["detail"], str)
 
 
-def test_link_mazmo_returns_409_when_mazmo_user_id_belongs_to_another_guest(
+def test_link_mazmo_to_account_of_other_guest_returns_mazmo_taken(
     client: TestClient, org_staff_headers: dict, session: Session, mock_mazmo_for_guests, org: Organization
 ):
-    """Verify that linking to an already-claimed mazmo_user_id returns 409, no merge."""
-    make_guest(session, mazmo_user_id=39119, mazmo_handle="cindydark")
+    """
+    Verify linking an account another guest of the org has returns 409 mazmo_taken with that guest.
+
+    WHY: Velvet offers to merge the two guests, so it needs the owner's id.
+    """
+    existing = make_guest(session, mazmo_user_id=39119, mazmo_handle="cindydark")
     manual = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Otro Guest")
 
     resp = client.patch(
@@ -443,6 +448,7 @@ def test_link_mazmo_returns_409_when_mazmo_user_id_belongs_to_another_guest(
     )
 
     assert resp.status_code == status.HTTP_409_CONFLICT
+    assert resp.json()["detail"] == {"code": "mazmo_taken", "guest_id": str(existing.id)}
 
 
 def test_link_mazmo_returns_404_for_nonexistent_guest(

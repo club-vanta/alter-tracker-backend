@@ -4255,7 +4255,7 @@
           "guests"
         ],
         "summary": "Link an existing guest to a Mazmo account",
-        "description": "Attach a Mazmo account to a guest created without one.\n\nOverwrites mazmo_user_id, mazmo_handle, and displayname with the\nMazmo profile data. instagram_username is left untouched.\n\nIf the incoming Mazmo displayname differs from the guest's previous\nvalue, writes a GuestDisplaynameHistory row (source=MAZMO_LINK) and\nan EventLog(GUEST_DISPLAYNAME_CHANGED) entry, alongside the existing\nEventLog(GUEST_MAZMO_LINKED) - same commit, same timestamp.\n\nAlso upserts the account's MazmoProfile (avatar, age, gender,\npronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup\nresponse - unconditionally, not just when the displayname changed,\nand without any extra call to Mazmo. Same commit as everything else.\nAn account Mazmo anonymized keeps its last known avatar, age, gender\nand pronoun.\n\nReturns 404 if the guest doesn't exist in this organization.\nReturns 409 if the guest is already linked, or if the Mazmo account\nis already linked to a different guest of this organization (no\nautomatic merge). Guests of other organizations never conflict.",
+        "description": "Attach a Mazmo account to a guest created without one.\n\nOverwrites mazmo_user_id, mazmo_handle, and displayname with the\nMazmo profile data. instagram_username is left untouched.\n\nIf the incoming Mazmo displayname differs from the guest's previous\nvalue, writes a GuestDisplaynameHistory row (source=MAZMO_LINK) and\nan EventLog(GUEST_DISPLAYNAME_CHANGED) entry, alongside the existing\nEventLog(GUEST_MAZMO_LINKED) - same commit, same timestamp.\n\nAlso upserts the account's MazmoProfile (avatar, age, gender,\npronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup\nresponse - unconditionally, not just when the displayname changed,\nand without any extra call to Mazmo. Same commit as everything else.\nAn account Mazmo anonymized keeps its last known avatar, age, gender\nand pronoun.\n\nReturns 404 if the guest doesn't exist in this organization.\nReturns 409 (detail string) if the guest is already linked. Returns\n409 {\"code\": \"mazmo_taken\", \"guest_id\": ...} if the Mazmo account\nbelongs to another guest of this organization: the client can offer\nto merge the two (POST .../guests/{keep_id}/merge). Guests of other\norganizations never conflict.",
         "operationId": "link_guest_to_mazmo_organizations__org_id__guests__guest_id__link_mazmo_patch",
         "security": [
           {
@@ -4389,14 +4389,23 @@
             }
           },
           "409": {
-            "description": "Guest already exists",
+            "description": "Guest already linked",
             "content": {
               "application/json": {
                 "examples": {
-                  "guest_exists": {
-                    "summary": "mazmo_user_id already in this organization",
+                  "already_linked": {
+                    "summary": "The guest is already linked",
                     "value": {
-                      "detail": "Cannot create guest: mazmo_user_id=12345 already exists in this organization as 'Juan El Fiestero' (id=e5f6a7b8-c9d0-1234-efab-345678901234). If you want to add them to a meetup, use POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/meetups/{meetup_id}/guests/e5f6a7b8-c9d0-1234-efab-345678901234/add-walkin."
+                      "detail": "Cannot link: guest 'Juan El Fiestero' (id=e5f6a7b8-c9d0-1234-efab-345678901234) is already linked to Mazmo handle '@fiestero_feliz'. Unlink first via PATCH /organizations/{org_id}/guests/e5f6a7b8-c9d0-1234-efab-345678901234/unlink-mazmo if you need to change it."
+                    }
+                  },
+                  "mazmo_taken": {
+                    "summary": "Another guest of this organization has the account",
+                    "value": {
+                      "detail": {
+                        "code": "mazmo_taken",
+                        "guest_id": "e5f6a7b8-c9d0-1234-efab-345678901234"
+                      }
                     }
                   }
                 }
@@ -4551,6 +4560,176 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/guests/{keep_id}/merge": {
+      "post": {
+        "tags": [
+          "guests"
+        ],
+        "summary": "Merge another guest of the org into this one",
+        "description": "Move everything of absorb_id to keep_id and delete absorb_id, in one commit.\n\nFor the person who came through the website and then got a second\nguest from the Mazmo sync. keep takes absorb's Mazmo account, phone and\nInstagram when it has none (its displayname stays), and every RSVP,\nban, displayname history row and event of absorb (see\napp.services.guest_merge for how shared meetups and two bans combine).\n\nRuns under the org lock, so it never interleaves with a sync of the\norg. 409 {\"code\": \"merge_conflict\", \"field\": ...} if both guests have\na different Mazmo account or phone; 422 if both ids are the same; 404\nif either guest is not of this org. Writes EventLog(GUESTS_MERGED) on\nkeep with what was combined.",
+        "operationId": "merge_guest_organizations__org_id__guests__keep_id__merge_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "keep_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Keep Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeGuestsRequest"
+              },
+              "examples": {
+                "merge_sync_duplicate": {
+                  "summary": "Merge the guest the sync created into the one from the website",
+                  "value": {
+                    "absorb_id": "e5f6a7b8-c9d0-1234-efab-345678901234"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Guests merged; returns the kept guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestPublic"
+                },
+                "examples": {
+                  "merged": {
+                    "summary": "The kept guest, now with the Mazmo account and the phone",
+                    "value": {
+                      "id": "a7b8c9d0-e1f2-3456-abcd-567890123456",
+                      "mazmo_user_id": 12345,
+                      "mazmo_handle": "fiestero_feliz",
+                      "displayname": "Recien Llegado Sin Mazmo",
+                      "instagram_username": "recien.llegado",
+                      "phone": "+5491144445555"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account not approved or disabled",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "pending_approval": {
+                    "summary": "Account pending approval",
+                    "value": {
+                      "detail": "Your account is pending admin approval. Please try again later."
+                    }
+                  },
+                  "account_disabled": {
+                    "summary": "Account disabled",
+                    "value": {
+                      "detail": "Your account has been disabled."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Guest not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "guest_not_found": {
+                    "summary": "Guest not in this organization",
+                    "value": {
+                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Both guests have a different Mazmo account or phone",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "merge_conflict": {
+                    "summary": "Both guests have a different Mazmo account",
+                    "value": {
+                      "detail": {
+                        "code": "merge_conflict",
+                        "field": "mazmo_user_id"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Same guest",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "same_guest": {
+                    "summary": "absorb_id is the guest in the path",
+                    "value": {
+                      "detail": "Cannot merge: keep and absorb are the same guest (id=e5f6a7b8-c9d0-1234-efab-345678901234). Pick the duplicate guest of this organization as absorb_id."
+                    }
+                  }
                 }
               }
             }
@@ -7972,10 +8151,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED"
           },
           {
             "name": "since",
@@ -8327,10 +8506,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED"
           },
           {
             "name": "since",
@@ -8578,10 +8757,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED"
           },
           {
             "name": "since",
@@ -8890,10 +9069,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED"
           },
           {
             "name": "since",
@@ -14467,6 +14646,22 @@
         ],
         "title": "MeetupWeatherStatusPublic",
         "description": "Weather of a meetup plus where it stands.\n\nstatus is OK (weather is set), NO_LOCATION (no coordinates), PENDING\n(located, but the window is not over plus 2 hours) or NOT_FETCHED (ready,\nno row yet). weather is null unless status is OK. ready is true when the\nmeetup has coordinates and its window ended at least 2 hours ago, whether\nor not a row exists."
+      },
+      "MergeGuestsRequest": {
+        "properties": {
+          "absorb_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Absorb Id",
+            "description": "Guest of the same org to merge in and delete"
+          }
+        },
+        "type": "object",
+        "required": [
+          "absorb_id"
+        ],
+        "title": "MergeGuestsRequest",
+        "description": "Request body for merging a guest of the org (absorb_id) into the one in the path."
       },
       "NightGuestPublic": {
         "properties": {

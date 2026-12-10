@@ -217,6 +217,12 @@ class LinkMazmoRequest(BaseModel):
     username: str = Field(min_length=1, max_length=255, description="Mazmo username to link")
 
 
+class MergeGuestsRequest(BaseModel):
+    """Request body for merging a guest of the org (absorb_id) into the one in the path."""
+
+    absorb_id: uuid.UUID = Field(description="Guest of the same org to merge in and delete")
+
+
 class UpdateGuestRequest(BaseModel):
     """
     Request body for editing a guest's displayname, Instagram handle and/or phone.

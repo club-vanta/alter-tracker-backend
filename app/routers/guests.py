@@ -14,6 +14,7 @@ GET   /organizations/{org_id}/guests/by-mazmo-handle/{mazmo_handle} -> get a sin
 PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo          -> link an existing guest to a Mazmo account
 PATCH /organizations/{org_id}/guests/{guest_id}/unlink-mazmo        -> unlink a guest's Mazmo account
 PATCH /organizations/{org_id}/guests/{guest_id}                     -> edit displayname/instagram_username/phone
+POST  /organizations/{org_id}/guests/{keep_id}/merge                -> merge another guest of the org into this one
 GET   /organizations/{org_id}/guests/{guest_id}/displayname-history -> get a guest's displayname history
 
 Ban management lives in the organizations router, under the same prefix.
@@ -55,6 +56,8 @@ from app.openapi_examples.guests_examples import (
     LINK_MAZMO_REQUEST_EXAMPLES,
     LINK_MAZMO_RESPONSES,
     LIST_GUESTS_RESPONSES,
+    MERGE_GUESTS_REQUEST_EXAMPLES,
+    MERGE_GUESTS_RESPONSES,
     REFRESH_MAZMO_GUESTS_RESPONSES,
     UNLINK_MAZMO_RESPONSES,
     UPDATE_GUEST_REQUEST_EXAMPLES,
@@ -70,9 +73,11 @@ from app.schemas import (
     GuestMazmoRefreshResponse,
     GuestPublic,
     LinkMazmoRequest,
+    MergeGuestsRequest,
     UpdateGuestRequest,
 )
 from app.schemas.events import EventActorPublic
+from app.services.guest_merge import MergeConflictError, MergeSummary, merge_guests
 from app.services.mazmo import MazmoAPIError, MazmoClient, MazmoNetworkError, MazmoUserWithId
 from app.services.org_lock import lock_org
 from app.services.phone import InvalidPhoneError, mask_phone, normalize_phone
@@ -479,9 +484,11 @@ async def link_guest_to_mazmo(
     and pronoun.
 
     Returns 404 if the guest doesn't exist in this organization.
-    Returns 409 if the guest is already linked, or if the Mazmo account
-    is already linked to a different guest of this organization (no
-    automatic merge). Guests of other organizations never conflict.
+    Returns 409 (detail string) if the guest is already linked. Returns
+    409 {"code": "mazmo_taken", "guest_id": ...} if the Mazmo account
+    belongs to another guest of this organization: the client can offer
+    to merge the two (POST .../guests/{keep_id}/merge). Guests of other
+    organizations never conflict.
     """
     guest = get_guest_in_org_or_404(session, org_id, guest_id)
 
@@ -499,13 +506,10 @@ async def link_guest_to_mazmo(
 
     existing = _find_guest_by_mazmo_user_id(session, org_id, mazmo_user.mazmo_user_id)
     if existing:
+        # Structured so the client can offer to merge the two guests.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Cannot link: mazmo_user_id={mazmo_user.mazmo_user_id} already belongs to "
-                f"guest '{existing.displayname}' (id={existing.id}) in this organization. Merging two "
-                f"guests is not supported; pick the correct guest or fix the Mazmo handle."
-            ),
+            detail={"code": "mazmo_taken", "guest_id": str(existing.id)},
         )
 
     old_displayname = guest.displayname
@@ -817,6 +821,96 @@ async def update_guest(
     )
 
     return guest
+
+
+# -- Merge two guests -------------------------------------------------------------
+
+
+def _merge_reason(absorb_name: str, absorb_id: uuid.UUID, summary: MergeSummary, phone: str | None) -> str:
+    """GUESTS_MERGED reason: enough to undo the merge by hand, never the full phone."""
+    taken = [f"phone {mask_phone(phone)}" if f == "phone" and phone else f for f in summary.fields_from_absorb]
+    return (
+        f"Merged guest '{absorb_name[:80]}' (id={absorb_id}) into this guest. "
+        f"From absorbed: {', '.join(taken) or 'nothing'}. "
+        f"RSVPs moved: {summary.rsvps_moved}, combined: {summary.rsvps_combined}. Ban: {summary.ban}."
+    )[:500]
+
+
+@router.post(
+    "/{keep_id:uuid}/merge",
+    response_model=GuestPublic,
+    summary="Merge another guest of the org into this one",
+    responses=MERGE_GUESTS_RESPONSES,
+)
+async def merge_guest(
+    org_id: uuid.UUID,
+    keep_id: uuid.UUID,
+    payload: Annotated[MergeGuestsRequest, Body(openapi_examples=MERGE_GUESTS_REQUEST_EXAMPLES)],
+    session: Session = Depends(get_session),
+    staff: User = Depends(get_org_member),
+) -> Guest:
+    """
+    Move everything of absorb_id to keep_id and delete absorb_id, in one commit.
+
+    For the person who came through the website and then got a second
+    guest from the Mazmo sync. keep takes absorb's Mazmo account, phone and
+    Instagram when it has none (its displayname stays), and every RSVP,
+    ban, displayname history row and event of absorb (see
+    app.services.guest_merge for how shared meetups and two bans combine).
+
+    Runs under the org lock, so it never interleaves with a sync of the
+    org. 409 {"code": "merge_conflict", "field": ...} if both guests have
+    a different Mazmo account or phone; 422 if both ids are the same; 404
+    if either guest is not of this org. Writes EventLog(GUESTS_MERGED) on
+    keep with what was combined.
+    """
+    lock_org(session, org_id)
+    if keep_id == payload.absorb_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"Cannot merge: keep and absorb are the same guest (id={keep_id}). "
+                f"Pick the duplicate guest of this organization as absorb_id."
+            ),
+        )
+    # Read after the lock: they reflect any sync that finished before it.
+    keep = get_guest_in_org_or_404(session, org_id, keep_id)
+    absorb = get_guest_in_org_or_404(session, org_id, payload.absorb_id)
+    absorb_id, absorb_name, absorb_phone = absorb.id, absorb.displayname, absorb.phone
+
+    try:
+        summary = merge_guests(session, org_id=org_id, keep=keep, absorb=absorb)
+    except MergeConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "merge_conflict", "field": exc.field},
+        ) from None
+
+    session.add(
+        EventLog(
+            event_type=EventType.GUESTS_MERGED,
+            org_id=org_id,
+            actor_id=staff.id,
+            guest_id=keep.id,
+            reason=_merge_reason(absorb_name, absorb_id, summary, absorb_phone),
+        )
+    )
+    session.commit()
+    session.refresh(keep)
+
+    log.info(
+        "Guests merged",
+        staff=staff.username,
+        org_id=str(org_id),
+        keep_id=str(keep.id),
+        absorb_id=str(absorb_id),
+        rsvps_moved=summary.rsvps_moved,
+        rsvps_combined=summary.rsvps_combined,
+        ban=summary.ban,
+        fields_from_absorb=list(summary.fields_from_absorb),
+    )
+
+    return keep
 
 
 # -- Get a guest's displayname history ---------------------------------------------

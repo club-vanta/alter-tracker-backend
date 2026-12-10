@@ -14,6 +14,7 @@ Endpoints:
   PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo          - Link an existing guest to a Mazmo account
   PATCH /organizations/{org_id}/guests/{guest_id}/unlink-mazmo        - Unlink a guest's Mazmo account
   PATCH /organizations/{org_id}/guests/{guest_id}                     - Edit displayname/instagram_username/phone
+  POST  /organizations/{org_id}/guests/{keep_id}/merge                - Merge another guest of the org into this one
   GET   /organizations/{org_id}/guests/{guest_id}/displayname-history - Get a guest's displayname history
 
 Ban management lives in the organizations router:
@@ -45,6 +46,136 @@ from app.openapi_examples._error_responses import (
     error_504_mazmo_create_guest,
     merge_error_responses,
 )
+
+# -- Errors specific to guest routes --
+
+
+def _error_409_phone_taken() -> ResponsesDict:
+    """409 - Another guest of the org has this phone: the client can offer to merge them."""
+    return {
+        409: {
+            "description": "Phone belongs to another guest of the org",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "phone_taken": {
+                            "summary": "Another guest of this organization has the number",
+                            "value": {"detail": {"code": "phone_taken", "guest_id": GUEST_NORMAL_2["id"]}},
+                        },
+                    }
+                }
+            },
+        }
+    }
+
+
+def _error_422_invalid_phone() -> ResponsesDict:
+    """422 - The phone cannot be normalized to a usable number."""
+    return {
+        422: {
+            "description": "Invalid phone",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "invalid_phone": {
+                            "summary": "Not a usable number (for example, a 15 without area code)",
+                            "value": {"detail": "invalid_phone"},
+                        },
+                    }
+                }
+            },
+        }
+    }
+
+
+def _error_409_mazmo_taken() -> ResponsesDict:
+    """409 - The Mazmo account is another guest's: the client can offer to merge them."""
+    return {
+        409: {
+            "description": "Mazmo account belongs to another guest of the org",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "mazmo_taken": {
+                            "summary": "Another guest of this organization has the account",
+                            "value": {"detail": {"code": "mazmo_taken", "guest_id": GUEST_NORMAL["id"]}},
+                        },
+                    }
+                }
+            },
+        }
+    }
+
+
+def _error_409_already_linked() -> ResponsesDict:
+    """409 - The guest already has a Mazmo account."""
+    return {
+        409: {
+            "description": "Guest already linked",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "already_linked": {
+                            "summary": "The guest is already linked",
+                            "value": {
+                                "detail": (
+                                    "Cannot link: guest 'Juan El Fiestero' (id=e5f6a7b8-c9d0-1234-efab-345678901234) "
+                                    "is already linked to Mazmo handle '@fiestero_feliz'. Unlink first via PATCH "
+                                    "/organizations/{org_id}/guests/e5f6a7b8-c9d0-1234-efab-345678901234/unlink-mazmo "
+                                    "if you need to change it."
+                                )
+                            },
+                        },
+                    }
+                }
+            },
+        }
+    }
+
+
+def _error_409_merge_conflict() -> ResponsesDict:
+    """409 - The merge would have to pick between two Mazmo accounts or two phones."""
+    return {
+        409: {
+            "description": "Both guests have a different Mazmo account or phone",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "merge_conflict": {
+                            "summary": "Both guests have a different Mazmo account",
+                            "value": {"detail": {"code": "merge_conflict", "field": "mazmo_user_id"}},
+                        },
+                    }
+                }
+            },
+        }
+    }
+
+
+def _error_422_same_guest() -> ResponsesDict:
+    """422 - keep and absorb are the same guest."""
+    return {
+        422: {
+            "description": "Same guest",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "same_guest": {
+                            "summary": "absorb_id is the guest in the path",
+                            "value": {
+                                "detail": (
+                                    "Cannot merge: keep and absorb are the same guest "
+                                    "(id=e5f6a7b8-c9d0-1234-efab-345678901234). "
+                                    "Pick the duplicate guest of this organization as absorb_id."
+                                )
+                            },
+                        },
+                    }
+                }
+            },
+        }
+    }
+
 
 # -- POST /organizations/{org_id}/guests/mazmo -----------------------------------------
 
@@ -291,7 +422,8 @@ LINK_MAZMO_RESPONSES: dict[int | str, dict[str, Any]] = {
         error_403_not_approved(),
         error_404_guest(),
         error_404_mazmo_username_not_found(),
-        error_409_guest_already_exists(),
+        _error_409_already_linked(),
+        _error_409_mazmo_taken(),
         error_504_mazmo_create_guest(),
     ),
 }
@@ -343,44 +475,6 @@ UPDATE_GUEST_REQUEST_EXAMPLES: dict[str, Any] = {
 }
 
 
-def _error_409_phone_taken() -> ResponsesDict:
-    """409 - Another guest of the org has this phone: the client can offer to merge them."""
-    return {
-        409: {
-            "description": "Phone belongs to another guest of the org",
-            "content": {
-                "application/json": {
-                    "examples": {
-                        "phone_taken": {
-                            "summary": "Another guest of this organization has the number",
-                            "value": {"detail": {"code": "phone_taken", "guest_id": GUEST_NORMAL_2["id"]}},
-                        },
-                    }
-                }
-            },
-        }
-    }
-
-
-def _error_422_invalid_phone() -> ResponsesDict:
-    """422 - The phone cannot be normalized to a usable number."""
-    return {
-        422: {
-            "description": "Invalid phone",
-            "content": {
-                "application/json": {
-                    "examples": {
-                        "invalid_phone": {
-                            "summary": "Not a usable number (for example, a 15 without area code)",
-                            "value": {"detail": "invalid_phone"},
-                        },
-                    }
-                }
-            },
-        }
-    }
-
-
 UPDATE_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
     200: {
         "description": "Guest updated",
@@ -401,6 +495,38 @@ UPDATE_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
         error_404_guest(),
         _error_409_phone_taken(),
         _error_422_invalid_phone(),
+    ),
+}
+
+# -- POST /organizations/{org_id}/guests/{keep_id}/merge -----------------------------
+
+MERGE_GUESTS_REQUEST_EXAMPLES: dict[str, Any] = {
+    "merge_sync_duplicate": {
+        "summary": "Merge the guest the sync created into the one from the website",
+        "value": {"absorb_id": GUEST_NORMAL["id"]},
+    },
+}
+
+MERGE_GUESTS_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "description": "Guests merged; returns the kept guest",
+        "content": {
+            "application/json": {
+                "examples": {
+                    "merged": {
+                        "summary": "The kept guest, now with the Mazmo account and the phone",
+                        "value": {**GUEST_MANUAL, "mazmo_user_id": 12345, "mazmo_handle": "fiestero_feliz"},
+                    },
+                }
+            }
+        },
+    },
+    **merge_error_responses(
+        error_401_invalid_credentials(),
+        error_403_not_approved(),
+        error_404_guest(),
+        _error_409_merge_conflict(),
+        _error_422_same_guest(),
     ),
 }
 

@@ -60,6 +60,7 @@ class EventType(StrEnum):
     PAYMENT_REQUIREMENT_DISABLED = "PAYMENT_REQUIREMENT_DISABLED"
     GUEST_TYPE_CHANGED = "GUEST_TYPE_CHANGED"
     GUEST_PHONE_CHANGED = "GUEST_PHONE_CHANGED"
+    GUESTS_MERGED = "GUESTS_MERGED"
 
 
 class GuestType(StrEnum):
@@ -583,6 +584,9 @@ class OrganizationBan(SQLModel, table=True):
             name="fk_organization_bans_guest_org",
             ondelete="CASCADE",
         ),
+        # Created by migrations 0012 and 0016; declared here so create_all
+        # (the test database) has it too.
+        UniqueConstraint("org_id", "guest_id", name="uq_organization_bans_org_guest"),
     )
 
     id: int | None = Field(default=None, primary_key=True)
