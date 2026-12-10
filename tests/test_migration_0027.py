@@ -393,7 +393,16 @@ def test_shared_guest_is_split_per_org(session: Session, migrated: dict[str, Any
     assert rows[1] == (copy_id, ids["org_b"], "Shared B", 900, "handle900", "ig_shared_b")
     assert copy_id != ids["shared"]
     assert len(rows) == 2
-    assert _scalar(session, "SELECT guest_id FROM meetup_rsvps WHERE meetup_id = :m", m=ids["m_b"]) == copy_id
+    # mB also has the RSVP of `triple`: select the shared account's RSVP by
+    # its mazmo id, never "the" RSVP of the meetup.
+    assert _rows(
+        session,
+        """
+        SELECT r.guest_id FROM meetup_rsvps r JOIN guests g ON g.id = r.guest_id
+        WHERE r.meetup_id = :m AND g.mazmo_user_id = 900
+        """,
+        m=ids["m_b"],
+    ) == [(copy_id,)]
     assert (
         _scalar(
             session,
@@ -403,7 +412,7 @@ def test_shared_guest_is_split_per_org(session: Session, migrated: dict[str, Any
         )
         == ids["shared"]
     )
-    assert _scalar(session, "SELECT guest_id FROM organization_bans WHERE org_id = :o", o=ids["org_b"]) == copy_id
+    assert _rows(session, "SELECT guest_id FROM organization_bans WHERE org_id = :o", o=ids["org_b"]) == [(copy_id,)]
     assert _scalar(session, "SELECT guest_id FROM event_log WHERE id = :e", e=ids["check_in_b"]) == copy_id
     assert _scalar(session, "SELECT guest_id FROM event_log WHERE id = :e", e=ids["check_in_a"]) == ids["shared"]
     split_map = _rows(
