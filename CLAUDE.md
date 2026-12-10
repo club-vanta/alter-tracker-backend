@@ -624,6 +624,10 @@ Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no expli
 - Un test de "no toca la otra org" puede pasar sin el filtro por `org_id`: un dict por `mazmo_user_id` se queda con la ultima fila, que suele ser la de la org correcta. Crear el guest de la otra org despues del propio, o darle a la otra org una cuenta que la propia no tiene, y comprobar que el test falla al sacar el filtro.
 - Los fakes de `MazmoClient.fetch_user_by_username` tienen que ser `MazmoUserWithId` reales (con `MazmoAvatarEntry`), no `SimpleNamespace`: el router llama `as_entry()` para escribir el perfil con `write_mazmo_profiles`.
 
+**CI**
+
+- `codecov/patch` no es obligatorio pero los PRs lo pasan: antes de pushear, correr `pytest --cov=app --cov-report=json:<archivo>` y cruzar `missing_lines` con `git diff --unified=0 main -- app`. Su resultado es un check run (`gh api .../commits/<sha>/check-runs`), no un commit status: buscarlo en `/statuses` no lo encuentra nunca.
+
 **Schemas**
 
 - Un `BeforeValidator` que vuelve `None` un texto vacio no va al lado de `StringConstraints` en el mismo `Annotated`: las constraints se aplican igual al `None` y da un `TypeError` (500). Poner las constraints en el `str` interno: `Annotated[Annotated[str, StringConstraints(...)] | None, BeforeValidator(...)]` (ver `referred_by` en `app/schemas/registrations.py`).
