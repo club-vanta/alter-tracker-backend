@@ -473,6 +473,13 @@ def staff_headers(client: TestClient, staff_user: User) -> dict:
 
 
 @pytest.fixture()
+def org_staff_headers(client: TestClient, session: Session, staff_user: User, org: Organization) -> dict:
+    """Headers of `staff_user` as a STAFF member of the default `org`, for routes behind get_org_member."""
+    make_org_member(session, org=org, user=staff_user)
+    return get_auth_headers(client, "staff", "a-very-secure-passphrase")
+
+
+@pytest.fixture()
 def meetup(session: Session, org: Organization) -> Meetup:
     """Create a default test meetup in the default test org."""
     return make_meetup(session, org=org)

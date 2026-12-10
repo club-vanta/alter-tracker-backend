@@ -1,16 +1,20 @@
 """
 OpenAPI examples for guests router endpoints.
 
+Every route is scoped to an organization: a guest of another
+organization answers 404, the same as one that does not exist.
+
 Endpoints:
-  POST  /guests/mazmo                          - Create a guest by Mazmo username
-  POST  /guests/manual                         - Create a guest without a Mazmo account
-  GET   /guests/                               - List all known guests, optional ?q= search
-  POST  /guests/refresh-mazmo                  - Refresh every Mazmo-linked guest from Mazmo
-  GET   /guests/{guest_id}                     - Get a single guest by internal id
-  GET   /guests/by-mazmo-handle/{mazmo_handle} - Get a single guest by Mazmo handle
-  PATCH /guests/{guest_id}/link-mazmo          - Link an existing guest to a Mazmo account
-  PATCH /guests/{guest_id}/unlink-mazmo        - Unlink a guest's Mazmo account
-  PATCH /guests/{guest_id}                     - Edit displayname/instagram_username
+  POST  /organizations/{org_id}/guests/mazmo                          - Create a guest by Mazmo username
+  POST  /organizations/{org_id}/guests/manual                         - Create a guest without a Mazmo account
+  GET   /organizations/{org_id}/guests/                               - List the org's guests, optional ?q= search
+  POST  /organizations/{org_id}/guests/refresh-mazmo                  - Refresh the org's Mazmo-linked guests
+  GET   /organizations/{org_id}/guests/{guest_id}                     - Get a single guest by internal id
+  GET   /organizations/{org_id}/guests/by-mazmo-handle/{mazmo_handle} - Get a single guest by Mazmo handle
+  PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo          - Link an existing guest to a Mazmo account
+  PATCH /organizations/{org_id}/guests/{guest_id}/unlink-mazmo        - Unlink a guest's Mazmo account
+  PATCH /organizations/{org_id}/guests/{guest_id}                     - Edit displayname/instagram_username
+  GET   /organizations/{org_id}/guests/{guest_id}/displayname-history - Get a guest's displayname history
 
 Ban management lives in the organizations router:
   GET   /organizations/{org_id}/guests/banned
@@ -34,12 +38,14 @@ from app.openapi_examples._error_responses import (
     error_404_guest,
     error_404_guest_mazmo_handle,
     error_404_mazmo_username_not_found,
+    error_404_org,
     error_409_guest_already_exists,
     error_422_validation_username,
     error_504_mazmo_create_guest,
+    merge_error_responses,
 )
 
-# -- POST /guests/mazmo ---------------------------------------------------------
+# -- POST /organizations/{org_id}/guests/mazmo -----------------------------------------
 
 CREATE_MAZMO_GUEST_REQUEST_EXAMPLES: dict[str, Any] = {
     "by_username": {
@@ -67,15 +73,18 @@ CREATE_MAZMO_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
             }
         },
     },
-    **error_401_invalid_credentials(),
-    **error_403_not_approved(),
-    **error_404_mazmo_username_not_found(),
-    **error_409_guest_already_exists(),
-    **error_422_validation_username(),
-    **error_504_mazmo_create_guest(),
+    **merge_error_responses(
+        error_401_invalid_credentials(),
+        error_403_not_approved(),
+        error_404_mazmo_username_not_found(),
+        error_409_guest_already_exists(),
+        error_422_validation_username(),
+        error_504_mazmo_create_guest(),
+        error_404_org(),
+    ),
 }
 
-# -- POST /guests/manual ---------------------------------------------------------
+# -- POST /organizations/{org_id}/guests/manual ----------------------------------------
 
 CREATE_MANUAL_GUEST_REQUEST_EXAMPLES: dict[str, Any] = {
     "basic": {
@@ -103,20 +112,23 @@ CREATE_MANUAL_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
             }
         },
     },
-    **error_401_invalid_credentials(),
-    **error_403_not_approved(),
+    **merge_error_responses(
+        error_401_invalid_credentials(),
+        error_403_not_approved(),
+        error_404_org(),
+    ),
 }
 
-# -- GET /guests/ -----------------------------------------------------------------
+# -- GET /organizations/{org_id}/guests/ -----------------------------------------------
 
 LIST_GUESTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     200: {
-        "description": "All known guests (global, no ban context)",
+        "description": "The organization's guests (no ban context)",
         "content": {
             "application/json": {
                 "examples": {
                     "guests_list": {
-                        "summary": "Known guests",
+                        "summary": "Guests of this organization",
                         "description": "Identity only - ban status is org-scoped and not included here",
                         "value": {
                             "total": 2,
@@ -125,18 +137,21 @@ LIST_GUESTS_RESPONSES: dict[int | str, dict[str, Any]] = {
                     },
                     "empty": {
                         "summary": "No guests yet",
-                        "description": "No guests in the system until a meetup is synced",
+                        "description": "No guests until a meetup is synced or a guest is registered",
                         "value": {"total": 0, "guests": []},
                     },
                 }
             }
         },
     },
-    **error_401_invalid_credentials(),
-    **error_403_not_approved(),
+    **merge_error_responses(
+        error_401_invalid_credentials(),
+        error_403_not_approved(),
+        error_404_org(),
+    ),
 }
 
-# -- POST /guests/refresh-mazmo ----------------------------------------------------
+# -- POST /organizations/{org_id}/guests/refresh-mazmo ---------------------------------
 
 REFRESH_MAZMO_GUESTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     200: {
@@ -157,8 +172,11 @@ REFRESH_MAZMO_GUESTS_RESPONSES: dict[int | str, dict[str, Any]] = {
             }
         },
     },
-    **error_401_invalid_credentials(),
-    **error_403_not_approved(),
+    **merge_error_responses(
+        error_401_invalid_credentials(),
+        error_403_not_approved(),
+        error_404_org(),
+    ),
     502: {
         "description": "Mazmo API error",
         "content": {
@@ -197,7 +215,7 @@ REFRESH_MAZMO_GUESTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
 }
 
-# -- GET /guests/{guest_id} --------------------------------------------------------
+# -- GET /organizations/{org_id}/guests/{guest_id} -------------------------------------
 
 GET_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
     200: {
@@ -214,12 +232,14 @@ GET_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
             }
         },
     },
-    **error_401_invalid_credentials(),
-    **error_403_not_approved(),
-    **error_404_guest(),
+    **merge_error_responses(
+        error_401_invalid_credentials(),
+        error_403_not_approved(),
+        error_404_guest(),
+    ),
 }
 
-# -- GET /guests/by-mazmo-handle/{mazmo_handle} -------------------------------------
+# -- GET /organizations/{org_id}/guests/by-mazmo-handle/{mazmo_handle} -----------------
 
 GET_GUEST_BY_MAZMO_HANDLE_RESPONSES: dict[int | str, dict[str, Any]] = {
     200: {
@@ -235,12 +255,14 @@ GET_GUEST_BY_MAZMO_HANDLE_RESPONSES: dict[int | str, dict[str, Any]] = {
             }
         },
     },
-    **error_401_invalid_credentials(),
-    **error_403_not_approved(),
-    **error_404_guest_mazmo_handle(),
+    **merge_error_responses(
+        error_401_invalid_credentials(),
+        error_403_not_approved(),
+        error_404_guest_mazmo_handle(),
+    ),
 }
 
-# -- PATCH /guests/{guest_id}/link-mazmo ----------------------------------------
+# -- PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo ------------------------
 
 LINK_MAZMO_REQUEST_EXAMPLES: dict[str, Any] = {
     "link": {
@@ -263,15 +285,17 @@ LINK_MAZMO_RESPONSES: dict[int | str, dict[str, Any]] = {
             }
         },
     },
-    **error_401_invalid_credentials(),
-    **error_403_not_approved(),
-    **error_404_guest(),
-    **error_404_mazmo_username_not_found(),
-    **error_409_guest_already_exists(),
-    **error_504_mazmo_create_guest(),
+    **merge_error_responses(
+        error_401_invalid_credentials(),
+        error_403_not_approved(),
+        error_404_guest(),
+        error_404_mazmo_username_not_found(),
+        error_409_guest_already_exists(),
+        error_504_mazmo_create_guest(),
+    ),
 }
 
-# -- PATCH /guests/{guest_id}/unlink-mazmo --------------------------------------
+# -- PATCH /organizations/{org_id}/guests/{guest_id}/unlink-mazmo ----------------------
 
 UNLINK_MAZMO_RESPONSES: dict[int | str, dict[str, Any]] = {
     200: {
@@ -287,12 +311,14 @@ UNLINK_MAZMO_RESPONSES: dict[int | str, dict[str, Any]] = {
             }
         },
     },
-    **error_401_invalid_credentials(),
-    **error_403_not_approved(),
-    **error_404_guest(),
+    **merge_error_responses(
+        error_401_invalid_credentials(),
+        error_403_not_approved(),
+        error_404_guest(),
+    ),
 }
 
-# -- PATCH /guests/{guest_id} -----------------------------------------------------
+# -- PATCH /organizations/{org_id}/guests/{guest_id} -----------------------------------
 
 UPDATE_GUEST_REQUEST_EXAMPLES: dict[str, Any] = {
     "update_name": {
@@ -324,12 +350,14 @@ UPDATE_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
             }
         },
     },
-    **error_401_invalid_credentials(),
-    **error_403_not_approved(),
-    **error_404_guest(),
+    **merge_error_responses(
+        error_401_invalid_credentials(),
+        error_403_not_approved(),
+        error_404_guest(),
+    ),
 }
 
-# -- GET /guests/{guest_id}/displayname-history -----------------------------------
+# -- GET /organizations/{org_id}/guests/{guest_id}/displayname-history -----------------
 
 GET_DISPLAYNAME_HISTORY_RESPONSES: dict[int | str, dict[str, Any]] = {
     200: {
@@ -367,7 +395,9 @@ GET_DISPLAYNAME_HISTORY_RESPONSES: dict[int | str, dict[str, Any]] = {
             }
         },
     },
-    **error_401_invalid_credentials(),
-    **error_403_not_approved(),
-    **error_404_guest(),
+    **merge_error_responses(
+        error_401_invalid_credentials(),
+        error_403_not_approved(),
+        error_404_guest(),
+    ),
 }

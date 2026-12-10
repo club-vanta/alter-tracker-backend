@@ -292,7 +292,7 @@ def error_404_staff() -> ResponsesDict:
 
 
 def error_404_guest() -> ResponsesDict:
-    """404 - Guest not found in database."""
+    """404 - Guest not found in this organization (same text whether it exists in another org or not at all)."""
     return {
         404: {
             "description": "Guest not found",
@@ -300,13 +300,17 @@ def error_404_guest() -> ResponsesDict:
                 "application/json": {
                     "examples": {
                         "guest_not_found": {
-                            "summary": "Guest not in system",
+                            "summary": "Guest not in this organization",
                             "value": {
                                 "detail": (
-                                    "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in our "
-                                    "database. Guests are added when they RSVP to a meetup and we sync from "
-                                    "Mazmo, or when registered manually via POST /guests/mazmo or "
-                                    "POST /guests/manual. Try POST /meetups/{meetup_id}/sync, or verify the id."
+                                    "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this "
+                                    "organization. Guests are added when they RSVP to a meetup and we sync from "
+                                    "Mazmo, or when registered via "
+                                    "POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or "
+                                    "POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. "
+                                    "List this organization's guests via "
+                                    "GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ "
+                                    "to find the correct id."
                                 )
                             },
                         },
@@ -318,7 +322,7 @@ def error_404_guest() -> ResponsesDict:
 
 
 def error_404_guest_mazmo_handle() -> ResponsesDict:
-    """404 - No guest with that Mazmo handle. Only for GET /guests/by-mazmo-handle/{mazmo_handle}."""
+    """404 - No guest with that Mazmo handle in this org. Only for GET .../guests/by-mazmo-handle/{mazmo_handle}."""
     return {
         404: {
             "description": "Guest not found by Mazmo handle",
@@ -326,13 +330,16 @@ def error_404_guest_mazmo_handle() -> ResponsesDict:
                 "application/json": {
                     "examples": {
                         "guest_handle_not_found": {
-                            "summary": "Handle not registered in this system",
+                            "summary": "Handle not registered in this organization",
                             "value": {
                                 "detail": (
-                                    "No guest with Mazmo handle 'unknownuser' found in the system. "
-                                    "They may not have RSVPed to any meetup yet, or may not have a Mazmo "
-                                    "account at all. Use POST /guests/mazmo to register them by handle, "
-                                    "or POST /guests/manual if they don't use Mazmo."
+                                    "No guest with Mazmo handle 'unknownuser' found in this organization. "
+                                    "They may not have RSVPed to any of its meetups yet, or may not have a Mazmo "
+                                    "account at all. Use "
+                                    "POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo "
+                                    "to register them by handle, or "
+                                    "POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual "
+                                    "if they don't use Mazmo."
                                 )
                             },
                         },
@@ -814,7 +821,7 @@ def error_409_meetup_not_finalized() -> ResponsesDict:
 
 
 def error_409_guest_already_exists() -> ResponsesDict:
-    """409 - Guest with this mazmo_user_id already exists."""
+    """409 - A guest of this org already has this mazmo_user_id."""
     return {
         409: {
             "description": "Guest already exists",
@@ -822,14 +829,14 @@ def error_409_guest_already_exists() -> ResponsesDict:
                 "application/json": {
                     "examples": {
                         "guest_exists": {
-                            "summary": "mazmo_user_id already in system",
+                            "summary": "mazmo_user_id already in this organization",
                             "value": {
                                 "detail": (
-                                    "Cannot create guest: mazmo_user_id=12345 already exists "
-                                    "in the system as 'Juan El Fiestero' (id=e5f6a7b8-c9d0-1234-efab-345678901234). "
+                                    "Cannot create guest: mazmo_user_id=12345 already exists in this "
+                                    "organization as 'Juan El Fiestero' (id=e5f6a7b8-c9d0-1234-efab-345678901234). "
                                     "If you want to add them to a meetup, use "
-                                    "POST /organizations/{org_id}/meetups/{meetup_id}/guests/"
-                                    "e5f6a7b8-c9d0-1234-efab-345678901234/add-walkin."
+                                    "POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/meetups/{meetup_id}/"
+                                    "guests/e5f6a7b8-c9d0-1234-efab-345678901234/add-walkin."
                                 )
                             },
                         },

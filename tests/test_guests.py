@@ -1,6 +1,8 @@
-"""Tests for the /guests router and org-scoped ban endpoints.
+"""Tests for the guests router and org-scoped ban endpoints.
 
-Guest identity endpoints (/guests/*) are global.
+Guest identity endpoints live under /organizations/{org_id}/guests/* and
+require membership in that org (isolation between orgs is covered in
+tests/test_guest_org_isolation.py).
 Ban management is org-scoped: /organizations/{org_id}/guests/{id}/ban|unban
 and /organizations/{org_id}/guests/banned.
 """
@@ -12,18 +14,18 @@ from fastapi import status
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from app.models.models import EventLog, EventType, Guest, OrgRole
+from app.models.models import EventLog, EventType, Guest, Organization, OrgRole
 from app.services.mazmo import MazmoAPIError, MazmoNetworkError
 from tests.conftest import make_ban, make_guest, make_org, make_org_member
 
 # -- List guests ---------------------------------------------------------------
 
 
-def test_list_guests_returns_200_ok(client: TestClient, staff_headers: dict, session: Session):
+def test_list_guests_returns_200_ok(client: TestClient, org_staff_headers: dict, session: Session, org: Organization):
     """Verify that staff can list all guests."""
     make_guest(session, mazmo_user_id=1, mazmo_handle="alice")
     make_guest(session, mazmo_user_id=2, mazmo_handle="bob")
-    resp = client.get("/guests/", headers=staff_headers)
+    resp = client.get(f"/organizations/{org.id}/guests/", headers=org_staff_headers)
     assert resp.status_code == status.HTTP_200_OK
     data = resp.json()
     assert data["total"] == 2
@@ -32,13 +34,15 @@ def test_list_guests_returns_200_ok(client: TestClient, staff_headers: dict, ses
     assert "bob" in handles
 
 
-def test_list_guests_without_token_returns_401_unauthorized(client: TestClient):
+def test_list_guests_without_token_returns_401_unauthorized(client: TestClient, org: Organization):
     """Verify that unauthenticated requests are rejected."""
-    resp = client.get("/guests/")
+    resp = client.get(f"/organizations/{org.id}/guests/")
     assert resp.status_code == status.HTTP_401_UNAUTHORIZED
 
 
-def test_list_guests_search_filters_by_displayname(client: TestClient, staff_headers: dict, session: Session):
+def test_list_guests_search_filters_by_displayname(
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+):
     """
     Verify that ?q= filters by displayname (case-insensitive substring).
 
@@ -47,18 +51,20 @@ def test_list_guests_search_filters_by_displayname(client: TestClient, staff_hea
     """
     make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Juan Perez")
     make_guest(session, mazmo_user_id=1, mazmo_handle="other", displayname="Someone Else")
-    resp = client.get("/guests/?q=perez", headers=staff_headers)
+    resp = client.get(f"/organizations/{org.id}/guests/?q=perez", headers=org_staff_headers)
     assert resp.status_code == status.HTTP_200_OK
     data = resp.json()
     assert data["total"] == 1
     assert data["guests"][0]["displayname"] == "Juan Perez"
 
 
-def test_list_guests_search_filters_by_mazmo_handle(client: TestClient, staff_headers: dict, session: Session):
+def test_list_guests_search_filters_by_mazmo_handle(
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+):
     """Verify that ?q= also matches on mazmo_handle."""
     make_guest(session, mazmo_user_id=1, mazmo_handle="cindydark", displayname="Cindy")
     make_guest(session, mazmo_user_id=2, mazmo_handle="other", displayname="Someone Else")
-    resp = client.get("/guests/?q=cindy", headers=staff_headers)
+    resp = client.get(f"/organizations/{org.id}/guests/?q=cindy", headers=org_staff_headers)
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["total"] == 1
 
@@ -66,17 +72,17 @@ def test_list_guests_search_filters_by_mazmo_handle(client: TestClient, staff_he
 # -- Get single guest ----------------------------------------------------------
 
 
-def test_get_guest_returns_200_ok(client: TestClient, staff_headers: dict, session: Session):
+def test_get_guest_returns_200_ok(client: TestClient, org_staff_headers: dict, session: Session, org: Organization):
     """Verify that staff can get a single guest."""
     guest = make_guest(session, mazmo_user_id=123, mazmo_handle="testguest")
-    resp = client.get(f"/guests/{guest.id}", headers=staff_headers)
+    resp = client.get(f"/organizations/{org.id}/guests/{guest.id}", headers=org_staff_headers)
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["mazmo_handle"] == "testguest"
 
 
-def test_get_nonexistent_guest_returns_404_not_found(client: TestClient, staff_headers: dict):
+def test_get_nonexistent_guest_returns_404_not_found(client: TestClient, org_staff_headers: dict, org: Organization):
     """Verify that getting a nonexistent guest returns 404."""
-    resp = client.get("/guests/00000000-0000-0000-0000-000000000000", headers=staff_headers)
+    resp = client.get(f"/organizations/{org.id}/guests/00000000-0000-0000-0000-000000000000", headers=org_staff_headers)
     assert resp.status_code == status.HTTP_404_NOT_FOUND
 
 
@@ -84,7 +90,7 @@ def test_get_nonexistent_guest_returns_404_not_found(client: TestClient, staff_h
 
 
 def test_get_guest_by_mazmo_handle_returns_200_with_guest_data(
-    client: TestClient, staff_headers: dict, session: Session
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
 ):
     """
     Verify that staff can look up a guest by their Mazmo handle.
@@ -92,37 +98,39 @@ def test_get_guest_by_mazmo_handle_returns_200_with_guest_data(
     WHY: Staff at the door may know the handle but not the internal id.
     """
     guest = make_guest(session, mazmo_user_id=39119, mazmo_handle="cindydark")
-    resp = client.get("/guests/by-mazmo-handle/cindydark", headers=staff_headers)
+    resp = client.get(f"/organizations/{org.id}/guests/by-mazmo-handle/cindydark", headers=org_staff_headers)
     assert resp.status_code == status.HTTP_200_OK
     data = resp.json()
     assert data["mazmo_handle"] == "cindydark"
     assert data["id"] == str(guest.id)
 
 
-def test_get_guest_by_mazmo_handle_returns_404_when_not_in_system(client: TestClient, staff_headers: dict):
+def test_get_guest_by_mazmo_handle_returns_404_when_not_in_system(
+    client: TestClient, org_staff_headers: dict, org: Organization
+):
     """
     Verify that a 404 is returned when the handle doesn't exist in our system.
 
     WHY: The guest may exist on Mazmo but not have RSVPed to any tracked
     meetup yet, or may not have a Mazmo account at all.
     """
-    resp = client.get("/guests/by-mazmo-handle/nobody", headers=staff_headers)
+    resp = client.get(f"/organizations/{org.id}/guests/by-mazmo-handle/nobody", headers=org_staff_headers)
     assert resp.status_code == status.HTTP_404_NOT_FOUND
     assert "nobody" in resp.json()["detail"]
 
 
 def test_get_guest_by_mazmo_handle_never_matches_manual_guests(
-    client: TestClient, staff_headers: dict, session: Session
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
 ):
     """Verify that a manual (no-Mazmo) guest is never returned by this lookup."""
     make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Sin Mazmo")
-    resp = client.get("/guests/by-mazmo-handle/nobody", headers=staff_headers)
+    resp = client.get(f"/organizations/{org.id}/guests/by-mazmo-handle/nobody", headers=org_staff_headers)
     assert resp.status_code == status.HTTP_404_NOT_FOUND
 
 
-def test_get_guest_by_mazmo_handle_without_token_returns_401(client: TestClient):
+def test_get_guest_by_mazmo_handle_without_token_returns_401(client: TestClient, org: Organization):
     """Verify that unauthenticated requests are rejected."""
-    resp = client.get("/guests/by-mazmo-handle/someuser")
+    resp = client.get(f"/organizations/{org.id}/guests/by-mazmo-handle/someuser")
     assert resp.status_code == status.HTTP_401_UNAUTHORIZED
 
 
@@ -130,7 +138,7 @@ def test_get_guest_by_mazmo_handle_without_token_returns_401(client: TestClient)
 
 
 def test_create_guest_by_mazmo_returns_201_with_mazmo_profile_data(
-    client: TestClient, staff_headers: dict, mock_mazmo_for_guests
+    client: TestClient, org_staff_headers: dict, mock_mazmo_for_guests, org: Organization
 ):
     """
     Verify that the endpoint looks up Mazmo and returns the profile data.
@@ -138,7 +146,9 @@ def test_create_guest_by_mazmo_returns_201_with_mazmo_profile_data(
     WHY: The whole point is that staff don't need to know the numeric ID --
     the endpoint fetches it from Mazmo and registers the guest automatically.
     """
-    resp = client.post("/guests/mazmo", json={"username": "cindydark"}, headers=staff_headers)
+    resp = client.post(
+        f"/organizations/{org.id}/guests/mazmo", json={"username": "cindydark"}, headers=org_staff_headers
+    )
 
     assert resp.status_code == status.HTTP_201_CREATED
     data = resp.json()
@@ -150,25 +160,27 @@ def test_create_guest_by_mazmo_returns_201_with_mazmo_profile_data(
 
 
 def test_create_guest_by_mazmo_stores_instagram_username(
-    client: TestClient, staff_headers: dict, mock_mazmo_for_guests
+    client: TestClient, org_staff_headers: dict, mock_mazmo_for_guests, org: Organization
 ):
     """Verify that instagram_username is stored when provided."""
     resp = client.post(
-        "/guests/mazmo",
+        f"/organizations/{org.id}/guests/mazmo",
         json={"username": "cindydark", "instagram_username": "@cindy.dark"},
-        headers=staff_headers,
+        headers=org_staff_headers,
     )
     assert resp.status_code == status.HTTP_201_CREATED
     assert resp.json()["instagram_username"] == "cindy.dark"
 
 
 def test_create_guest_by_mazmo_writes_guest_created_event_log(
-    client: TestClient, staff_headers: dict, session: Session, staff_user, mock_mazmo_for_guests
+    client: TestClient, org_staff_headers: dict, session: Session, staff_user, mock_mazmo_for_guests, org: Organization
 ):
     """
     Verify that a GUEST_CREATED audit log entry is written with the correct actor.
     """
-    resp = client.post("/guests/mazmo", json={"username": "cindydark"}, headers=staff_headers)
+    resp = client.post(
+        f"/organizations/{org.id}/guests/mazmo", json={"username": "cindydark"}, headers=org_staff_headers
+    )
     guest_id = resp.json()["id"]
 
     event = session.exec(
@@ -179,7 +191,7 @@ def test_create_guest_by_mazmo_writes_guest_created_event_log(
 
 
 def test_create_guest_by_mazmo_returns_404_when_mazmo_says_user_not_found(
-    client: TestClient, staff_headers: dict, mock_mazmo_for_guests
+    client: TestClient, org_staff_headers: dict, mock_mazmo_for_guests, org: Organization
 ):
     """Verify that a 404 from Mazmo surfaces as a 404 to the caller."""
     fake_request = httpx.Request("GET", "https://api.mazmo.net/users/nobody")
@@ -188,54 +200,60 @@ def test_create_guest_by_mazmo_returns_404_when_mazmo_says_user_not_found(
     exc.__cause__ = httpx.HTTPStatusError("404", request=fake_request, response=fake_response)
     mock_mazmo_for_guests.fetch_user_by_username.side_effect = exc
 
-    resp = client.post("/guests/mazmo", json={"username": "nobody"}, headers=staff_headers)
+    resp = client.post(f"/organizations/{org.id}/guests/mazmo", json={"username": "nobody"}, headers=org_staff_headers)
 
     assert resp.status_code == status.HTTP_404_NOT_FOUND
     assert "nobody" in resp.json()["detail"]
 
 
 def test_create_guest_by_mazmo_returns_409_when_guest_already_exists(
-    client: TestClient, staff_headers: dict, session: Session, mock_mazmo_for_guests
+    client: TestClient, org_staff_headers: dict, session: Session, mock_mazmo_for_guests, org: Organization
 ):
     """Verify that creating a duplicate returns 409."""
     make_guest(session, mazmo_user_id=39119, mazmo_handle="cindydark")
 
-    resp = client.post("/guests/mazmo", json={"username": "cindydark"}, headers=staff_headers)
+    resp = client.post(
+        f"/organizations/{org.id}/guests/mazmo", json={"username": "cindydark"}, headers=org_staff_headers
+    )
 
     assert resp.status_code == status.HTTP_409_CONFLICT
 
 
 def test_create_guest_by_mazmo_returns_504_when_mazmo_unreachable(
-    client: TestClient, staff_headers: dict, mock_mazmo_for_guests
+    client: TestClient, org_staff_headers: dict, mock_mazmo_for_guests, org: Organization
 ):
     """Verify that a network failure surfaces as 504."""
     mock_mazmo_for_guests.fetch_user_by_username.side_effect = MazmoNetworkError("Connection timed out")
 
-    resp = client.post("/guests/mazmo", json={"username": "cindydark"}, headers=staff_headers)
+    resp = client.post(
+        f"/organizations/{org.id}/guests/mazmo", json={"username": "cindydark"}, headers=org_staff_headers
+    )
 
     assert resp.status_code == status.HTTP_504_GATEWAY_TIMEOUT
 
 
-def test_create_guest_by_mazmo_returns_401_without_token(client: TestClient, mock_mazmo_for_guests):
+def test_create_guest_by_mazmo_returns_401_without_token(client: TestClient, mock_mazmo_for_guests, org: Organization):
     """Verify that unauthenticated requests are rejected."""
-    resp = client.post("/guests/mazmo", json={"username": "cindydark"})
+    resp = client.post(f"/organizations/{org.id}/guests/mazmo", json={"username": "cindydark"})
     assert resp.status_code == status.HTTP_401_UNAUTHORIZED
 
 
 def test_create_guest_by_mazmo_returns_422_when_username_is_empty(
-    client: TestClient, staff_headers: dict, mock_mazmo_for_guests
+    client: TestClient, org_staff_headers: dict, mock_mazmo_for_guests, org: Organization
 ):
     """Verify that an empty username string is rejected before hitting Mazmo."""
-    resp = client.post("/guests/mazmo", json={"username": ""}, headers=staff_headers)
+    resp = client.post(f"/organizations/{org.id}/guests/mazmo", json={"username": ""}, headers=org_staff_headers)
     assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
 
 # -- Create guest without a Mazmo account -----------------------------------------
 
 
-def test_create_manual_guest_returns_201(client: TestClient, staff_headers: dict):
+def test_create_manual_guest_returns_201(client: TestClient, org_staff_headers: dict, org: Organization):
     """Verify that a guest can be created with just a displayname."""
-    resp = client.post("/guests/manual", json={"displayname": "Sin Mazmo"}, headers=staff_headers)
+    resp = client.post(
+        f"/organizations/{org.id}/guests/manual", json={"displayname": "Sin Mazmo"}, headers=org_staff_headers
+    )
     assert resp.status_code == status.HTTP_201_CREATED
     data = resp.json()
     assert data["displayname"] == "Sin Mazmo"
@@ -243,36 +261,44 @@ def test_create_manual_guest_returns_201(client: TestClient, staff_headers: dict
     assert data["mazmo_handle"] is None
 
 
-def test_create_manual_guest_stores_instagram_username(client: TestClient, staff_headers: dict):
+def test_create_manual_guest_stores_instagram_username(client: TestClient, org_staff_headers: dict, org: Organization):
     """Verify that instagram_username is stored when provided."""
     resp = client.post(
-        "/guests/manual",
+        f"/organizations/{org.id}/guests/manual",
         json={"displayname": "Sin Mazmo", "instagram_username": "@sin.mazmo"},
-        headers=staff_headers,
+        headers=org_staff_headers,
     )
     assert resp.status_code == status.HTTP_201_CREATED
     assert resp.json()["instagram_username"] == "sin.mazmo"
 
 
-def test_create_manual_guest_allows_duplicate_displaynames(client: TestClient, staff_headers: dict):
+def test_create_manual_guest_allows_duplicate_displaynames(
+    client: TestClient, org_staff_headers: dict, org: Organization
+):
     """
     Verify that two manual guests can share a displayname.
 
     WHY: There is no external identifier to deduplicate against for
     manual guests - dedup/merge is explicitly out of scope.
     """
-    first = client.post("/guests/manual", json={"displayname": "Same Name"}, headers=staff_headers)
-    second = client.post("/guests/manual", json={"displayname": "Same Name"}, headers=staff_headers)
+    first = client.post(
+        f"/organizations/{org.id}/guests/manual", json={"displayname": "Same Name"}, headers=org_staff_headers
+    )
+    second = client.post(
+        f"/organizations/{org.id}/guests/manual", json={"displayname": "Same Name"}, headers=org_staff_headers
+    )
     assert first.status_code == status.HTTP_201_CREATED
     assert second.status_code == status.HTTP_201_CREATED
     assert first.json()["id"] != second.json()["id"]
 
 
 def test_create_manual_guest_writes_guest_created_event_log(
-    client: TestClient, staff_headers: dict, session: Session, staff_user
+    client: TestClient, org_staff_headers: dict, session: Session, staff_user, org: Organization
 ):
     """Verify that a GUEST_CREATED audit log entry is written."""
-    resp = client.post("/guests/manual", json={"displayname": "Sin Mazmo"}, headers=staff_headers)
+    resp = client.post(
+        f"/organizations/{org.id}/guests/manual", json={"displayname": "Sin Mazmo"}, headers=org_staff_headers
+    )
     guest_id = resp.json()["id"]
 
     event = session.exec(
@@ -282,15 +308,17 @@ def test_create_manual_guest_writes_guest_created_event_log(
     assert event.actor_id == staff_user.id
 
 
-def test_create_manual_guest_returns_401_without_token(client: TestClient):
+def test_create_manual_guest_returns_401_without_token(client: TestClient, org: Organization):
     """Verify that unauthenticated requests are rejected."""
-    resp = client.post("/guests/manual", json={"displayname": "Sin Mazmo"})
+    resp = client.post(f"/organizations/{org.id}/guests/manual", json={"displayname": "Sin Mazmo"})
     assert resp.status_code == status.HTTP_401_UNAUTHORIZED
 
 
-def test_create_manual_guest_returns_422_when_displayname_is_empty(client: TestClient, staff_headers: dict):
+def test_create_manual_guest_returns_422_when_displayname_is_empty(
+    client: TestClient, org_staff_headers: dict, org: Organization
+):
     """Verify that an empty displayname is rejected."""
-    resp = client.post("/guests/manual", json={"displayname": ""}, headers=staff_headers)
+    resp = client.post(f"/organizations/{org.id}/guests/manual", json={"displayname": ""}, headers=org_staff_headers)
     assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
 
@@ -298,12 +326,16 @@ def test_create_manual_guest_returns_422_when_displayname_is_empty(client: TestC
 
 
 def test_link_mazmo_returns_200_and_updates_identity(
-    client: TestClient, staff_headers: dict, session: Session, mock_mazmo_for_guests
+    client: TestClient, org_staff_headers: dict, session: Session, mock_mazmo_for_guests, org: Organization
 ):
     """Verify that linking sets mazmo_user_id/mazmo_handle/displayname from Mazmo."""
     guest = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Nombre Manual")
 
-    resp = client.patch(f"/guests/{guest.id}/link-mazmo", json={"username": "cindydark"}, headers=staff_headers)
+    resp = client.patch(
+        f"/organizations/{org.id}/guests/{guest.id}/link-mazmo",
+        json={"username": "cindydark"},
+        headers=org_staff_headers,
+    )
 
     assert resp.status_code == status.HTTP_200_OK
     data = resp.json()
@@ -313,23 +345,31 @@ def test_link_mazmo_returns_200_and_updates_identity(
 
 
 def test_link_mazmo_preserves_instagram_username(
-    client: TestClient, staff_headers: dict, session: Session, mock_mazmo_for_guests
+    client: TestClient, org_staff_headers: dict, session: Session, mock_mazmo_for_guests, org: Organization
 ):
     """Verify that linking does not touch instagram_username."""
     guest = make_guest(
         session, mazmo_user_id=None, mazmo_handle=None, displayname="Nombre Manual", instagram_username="handle"
     )
-    resp = client.patch(f"/guests/{guest.id}/link-mazmo", json={"username": "cindydark"}, headers=staff_headers)
+    resp = client.patch(
+        f"/organizations/{org.id}/guests/{guest.id}/link-mazmo",
+        json={"username": "cindydark"},
+        headers=org_staff_headers,
+    )
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["instagram_username"] == "handle"
 
 
 def test_link_mazmo_writes_guest_mazmo_linked_event(
-    client: TestClient, staff_headers: dict, session: Session, staff_user, mock_mazmo_for_guests
+    client: TestClient, org_staff_headers: dict, session: Session, staff_user, mock_mazmo_for_guests, org: Organization
 ):
     """Verify the GUEST_MAZMO_LINKED audit log entry."""
     guest = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Nombre Manual")
-    client.patch(f"/guests/{guest.id}/link-mazmo", json={"username": "cindydark"}, headers=staff_headers)
+    client.patch(
+        f"/organizations/{org.id}/guests/{guest.id}/link-mazmo",
+        json={"username": "cindydark"},
+        headers=org_staff_headers,
+    )
 
     event = session.exec(
         select(EventLog).where(EventLog.guest_id == guest.id).where(EventLog.event_type == EventType.GUEST_MAZMO_LINKED)
@@ -339,51 +379,65 @@ def test_link_mazmo_writes_guest_mazmo_linked_event(
 
 
 def test_link_mazmo_returns_409_when_already_linked(
-    client: TestClient, staff_headers: dict, session: Session, mock_mazmo_for_guests
+    client: TestClient, org_staff_headers: dict, session: Session, mock_mazmo_for_guests, org: Organization
 ):
     """Verify that linking an already-linked guest returns 409."""
     guest = make_guest(session, mazmo_user_id=1, mazmo_handle="already_linked")
-    resp = client.patch(f"/guests/{guest.id}/link-mazmo", json={"username": "cindydark"}, headers=staff_headers)
+    resp = client.patch(
+        f"/organizations/{org.id}/guests/{guest.id}/link-mazmo",
+        json={"username": "cindydark"},
+        headers=org_staff_headers,
+    )
     assert resp.status_code == status.HTTP_409_CONFLICT
 
 
 def test_link_mazmo_returns_409_when_mazmo_user_id_belongs_to_another_guest(
-    client: TestClient, staff_headers: dict, session: Session, mock_mazmo_for_guests
+    client: TestClient, org_staff_headers: dict, session: Session, mock_mazmo_for_guests, org: Organization
 ):
     """Verify that linking to an already-claimed mazmo_user_id returns 409, no merge."""
     make_guest(session, mazmo_user_id=39119, mazmo_handle="cindydark")
     manual = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Otro Guest")
 
-    resp = client.patch(f"/guests/{manual.id}/link-mazmo", json={"username": "cindydark"}, headers=staff_headers)
+    resp = client.patch(
+        f"/organizations/{org.id}/guests/{manual.id}/link-mazmo",
+        json={"username": "cindydark"},
+        headers=org_staff_headers,
+    )
 
     assert resp.status_code == status.HTTP_409_CONFLICT
 
 
-def test_link_mazmo_returns_404_for_nonexistent_guest(client: TestClient, staff_headers: dict, mock_mazmo_for_guests):
+def test_link_mazmo_returns_404_for_nonexistent_guest(
+    client: TestClient, org_staff_headers: dict, mock_mazmo_for_guests, org: Organization
+):
     """Verify that linking a nonexistent guest returns 404."""
     resp = client.patch(
-        "/guests/00000000-0000-0000-0000-000000000000/link-mazmo",
+        f"/organizations/{org.id}/guests/00000000-0000-0000-0000-000000000000/link-mazmo",
         json={"username": "cindydark"},
-        headers=staff_headers,
+        headers=org_staff_headers,
     )
     assert resp.status_code == status.HTTP_404_NOT_FOUND
 
 
-def test_link_mazmo_without_token_returns_401(client: TestClient, session: Session, mock_mazmo_for_guests):
+def test_link_mazmo_without_token_returns_401(
+    client: TestClient, session: Session, mock_mazmo_for_guests, org: Organization
+):
     """Verify that unauthenticated requests are rejected."""
     guest = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Nombre Manual")
-    resp = client.patch(f"/guests/{guest.id}/link-mazmo", json={"username": "cindydark"})
+    resp = client.patch(f"/organizations/{org.id}/guests/{guest.id}/link-mazmo", json={"username": "cindydark"})
     assert resp.status_code == status.HTTP_401_UNAUTHORIZED
 
 
 # -- Unlink a guest's Mazmo account ------------------------------------------------
 
 
-def test_unlink_mazmo_returns_200_and_clears_identity(client: TestClient, staff_headers: dict, session: Session):
+def test_unlink_mazmo_returns_200_and_clears_identity(
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+):
     """Verify that unlinking clears mazmo_user_id and mazmo_handle."""
     guest = make_guest(session, mazmo_user_id=39119, mazmo_handle="cindydark", displayname="Cindy")
 
-    resp = client.patch(f"/guests/{guest.id}/unlink-mazmo", headers=staff_headers)
+    resp = client.patch(f"/organizations/{org.id}/guests/{guest.id}/unlink-mazmo", headers=org_staff_headers)
 
     assert resp.status_code == status.HTTP_200_OK
     data = resp.json()
@@ -393,11 +447,11 @@ def test_unlink_mazmo_returns_200_and_clears_identity(client: TestClient, staff_
 
 
 def test_unlink_mazmo_writes_guest_mazmo_unlinked_event(
-    client: TestClient, staff_headers: dict, session: Session, staff_user
+    client: TestClient, org_staff_headers: dict, session: Session, staff_user, org: Organization
 ):
     """Verify the GUEST_MAZMO_UNLINKED audit log entry."""
     guest = make_guest(session, mazmo_user_id=39119, mazmo_handle="cindydark")
-    client.patch(f"/guests/{guest.id}/unlink-mazmo", headers=staff_headers)
+    client.patch(f"/organizations/{org.id}/guests/{guest.id}/unlink-mazmo", headers=org_staff_headers)
 
     event = session.exec(
         select(EventLog)
@@ -408,14 +462,18 @@ def test_unlink_mazmo_writes_guest_mazmo_unlinked_event(
     assert event.actor_id == staff_user.id
 
 
-def test_unlink_mazmo_returns_409_when_not_linked(client: TestClient, staff_headers: dict, session: Session):
+def test_unlink_mazmo_returns_409_when_not_linked(
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+):
     """Verify that unlinking an already-unlinked guest returns 409."""
     guest = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Sin Mazmo")
-    resp = client.patch(f"/guests/{guest.id}/unlink-mazmo", headers=staff_headers)
+    resp = client.patch(f"/organizations/{org.id}/guests/{guest.id}/unlink-mazmo", headers=org_staff_headers)
     assert resp.status_code == status.HTTP_409_CONFLICT
 
 
-def test_unlink_then_relink_succeeds(client: TestClient, staff_headers: dict, session: Session, mock_mazmo_for_guests):
+def test_unlink_then_relink_succeeds(
+    client: TestClient, org_staff_headers: dict, session: Session, mock_mazmo_for_guests, org: Organization
+):
     """
     Verify that a freed mazmo_user_id can be linked again.
 
@@ -423,35 +481,41 @@ def test_unlink_then_relink_succeeds(client: TestClient, staff_headers: dict, se
     on the UNIQUE constraint.
     """
     guest = make_guest(session, mazmo_user_id=39119, mazmo_handle="cindydark")
-    client.patch(f"/guests/{guest.id}/unlink-mazmo", headers=staff_headers)
+    client.patch(f"/organizations/{org.id}/guests/{guest.id}/unlink-mazmo", headers=org_staff_headers)
 
-    resp = client.patch(f"/guests/{guest.id}/link-mazmo", json={"username": "cindydark"}, headers=staff_headers)
+    resp = client.patch(
+        f"/organizations/{org.id}/guests/{guest.id}/link-mazmo",
+        json={"username": "cindydark"},
+        headers=org_staff_headers,
+    )
 
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["mazmo_user_id"] == 39119
 
 
-def test_unlink_mazmo_returns_404_for_nonexistent_guest(client: TestClient, staff_headers: dict):
+def test_unlink_mazmo_returns_404_for_nonexistent_guest(client: TestClient, org_staff_headers: dict, org: Organization):
     """Verify that unlinking a nonexistent guest returns 404."""
-    resp = client.patch("/guests/00000000-0000-0000-0000-000000000000/unlink-mazmo", headers=staff_headers)
+    resp = client.patch(
+        f"/organizations/{org.id}/guests/00000000-0000-0000-0000-000000000000/unlink-mazmo", headers=org_staff_headers
+    )
     assert resp.status_code == status.HTTP_404_NOT_FOUND
 
 
-def test_unlink_mazmo_without_token_returns_401(client: TestClient, session: Session):
+def test_unlink_mazmo_without_token_returns_401(client: TestClient, session: Session, org: Organization):
     """Verify that unauthenticated requests are rejected."""
     guest = make_guest(session, mazmo_user_id=39119, mazmo_handle="cindydark")
-    resp = client.patch(f"/guests/{guest.id}/unlink-mazmo")
+    resp = client.patch(f"/organizations/{org.id}/guests/{guest.id}/unlink-mazmo")
     assert resp.status_code == status.HTTP_401_UNAUTHORIZED
 
 
 def test_unlink_mazmo_returns_409_when_guest_has_active_ban(
-    client: TestClient, staff_headers: dict, session: Session, admin_user
+    client: TestClient, org_staff_headers: dict, session: Session, admin_user
 ):
     """
     Verify that unlinking a banned guest's Mazmo account returns 409.
 
     WHY: Unlinking a banned guest would free their Mazmo handle for
-    POST /guests/mazmo to re-register as a brand-new, unbanned guest -
+    POST /organizations/{org_id}/guests/mazmo to re-register as a brand-new, unbanned guest -
     a ban evasion vector. This must be blocked regardless of which
     organization issued the ban.
     """
@@ -459,7 +523,7 @@ def test_unlink_mazmo_returns_409_when_guest_has_active_ban(
     guest = make_guest(session, mazmo_user_id=39119, mazmo_handle="cindydark", displayname="Cindy")
     make_ban(session, org=org, guest=guest, banned_by=admin_user, reason="Violated community guidelines")
 
-    resp = client.patch(f"/guests/{guest.id}/unlink-mazmo", headers=staff_headers)
+    resp = client.patch(f"/organizations/{org.id}/guests/{guest.id}/unlink-mazmo", headers=org_staff_headers)
 
     assert resp.status_code == status.HTTP_409_CONFLICT
 
@@ -473,24 +537,34 @@ def test_unlink_mazmo_returns_409_when_guest_has_active_ban(
 # -- Edit guest -------------------------------------------------------------------
 
 
-def test_update_guest_changes_displayname(client: TestClient, staff_headers: dict, session: Session):
+def test_update_guest_changes_displayname(
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+):
     """Verify that displayname can be edited."""
     guest = make_guest(session, mazmo_user_id=1, mazmo_handle="typo_name", displayname="Typo Nmae")
-    resp = client.patch(f"/guests/{guest.id}", json={"displayname": "Typo Name"}, headers=staff_headers)
+    resp = client.patch(
+        f"/organizations/{org.id}/guests/{guest.id}", json={"displayname": "Typo Name"}, headers=org_staff_headers
+    )
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["displayname"] == "Typo Name"
 
 
-def test_update_guest_changes_instagram_username(client: TestClient, staff_headers: dict, session: Session):
+def test_update_guest_changes_instagram_username(
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+):
     """Verify that instagram_username can be edited."""
     guest = make_guest(session, mazmo_user_id=1, mazmo_handle="someone")
-    resp = client.patch(f"/guests/{guest.id}", json={"instagram_username": "@new.handle"}, headers=staff_headers)
+    resp = client.patch(
+        f"/organizations/{org.id}/guests/{guest.id}",
+        json={"instagram_username": "@new.handle"},
+        headers=org_staff_headers,
+    )
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["instagram_username"] == "new.handle"
 
 
 def test_update_guest_can_clear_instagram_username_with_explicit_null(
-    client: TestClient, staff_headers: dict, session: Session
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
 ):
     """
     Verify that sending instagram_username: null clears it.
@@ -499,13 +573,15 @@ def test_update_guest_can_clear_instagram_username_with_explicit_null(
     being set - staff need a way to remove it, not just overwrite it.
     """
     guest = make_guest(session, mazmo_user_id=1, mazmo_handle="someone", instagram_username="old.handle")
-    resp = client.patch(f"/guests/{guest.id}", json={"instagram_username": None}, headers=staff_headers)
+    resp = client.patch(
+        f"/organizations/{org.id}/guests/{guest.id}", json={"instagram_username": None}, headers=org_staff_headers
+    )
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["instagram_username"] is None
 
 
 def test_update_guest_omitting_instagram_username_leaves_it_unchanged(
-    client: TestClient, staff_headers: dict, session: Session
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
 ):
     """
     Verify that NOT sending instagram_username at all leaves it untouched.
@@ -514,13 +590,15 @@ def test_update_guest_omitting_instagram_username_leaves_it_unchanged(
     "don't touch", explicit null means "clear it".
     """
     guest = make_guest(session, mazmo_user_id=1, mazmo_handle="someone", instagram_username="keep.this")
-    resp = client.patch(f"/guests/{guest.id}", json={"displayname": "New Name"}, headers=staff_headers)
+    resp = client.patch(
+        f"/organizations/{org.id}/guests/{guest.id}", json={"displayname": "New Name"}, headers=org_staff_headers
+    )
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["instagram_username"] == "keep.this"
 
 
 def test_update_guest_with_explicit_null_displayname_leaves_it_unchanged(
-    client: TestClient, staff_headers: dict, session: Session
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
 ):
     """
     Verify that {"displayname": null} is accepted (200), not rejected (422).
@@ -531,37 +609,43 @@ def test_update_guest_with_explicit_null_displayname_leaves_it_unchanged(
     Guest.displayname is non-nullable and cannot actually be cleared.
     """
     guest = make_guest(session, mazmo_user_id=1, mazmo_handle="someone", displayname="Original Name")
-    resp = client.patch(f"/guests/{guest.id}", json={"displayname": None}, headers=staff_headers)
+    resp = client.patch(
+        f"/organizations/{org.id}/guests/{guest.id}", json={"displayname": None}, headers=org_staff_headers
+    )
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["displayname"] == "Original Name"
 
 
-def test_update_guest_cannot_change_mazmo_fields(client: TestClient, staff_headers: dict, session: Session):
+def test_update_guest_cannot_change_mazmo_fields(
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+):
     """
     Verify that mazmo_user_id/mazmo_handle are not part of the update schema.
 
     WHY: Those fields only change via link-mazmo/unlink-mazmo/sync.
     """
     guest = make_guest(session, mazmo_user_id=1, mazmo_handle="original")
-    resp = client.patch(f"/guests/{guest.id}", json={"displayname": "New Name"}, headers=staff_headers)
+    resp = client.patch(
+        f"/organizations/{org.id}/guests/{guest.id}", json={"displayname": "New Name"}, headers=org_staff_headers
+    )
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["mazmo_handle"] == "original"
 
 
-def test_update_guest_returns_404_for_nonexistent_guest(client: TestClient, staff_headers: dict):
+def test_update_guest_returns_404_for_nonexistent_guest(client: TestClient, org_staff_headers: dict, org: Organization):
     """Verify that editing a nonexistent guest returns 404."""
     resp = client.patch(
-        "/guests/00000000-0000-0000-0000-000000000000",
+        f"/organizations/{org.id}/guests/00000000-0000-0000-0000-000000000000",
         json={"displayname": "Doesn't Matter"},
-        headers=staff_headers,
+        headers=org_staff_headers,
     )
     assert resp.status_code == status.HTTP_404_NOT_FOUND
 
 
-def test_update_guest_without_token_returns_401(client: TestClient, session: Session):
+def test_update_guest_without_token_returns_401(client: TestClient, session: Session, org: Organization):
     """Verify that unauthenticated requests are rejected."""
     guest = make_guest(session, mazmo_user_id=1, mazmo_handle="someone")
-    resp = client.patch(f"/guests/{guest.id}", json={"displayname": "New Name"})
+    resp = client.patch(f"/organizations/{org.id}/guests/{guest.id}", json={"displayname": "New Name"})
     assert resp.status_code == status.HTTP_401_UNAUTHORIZED
 
 
@@ -971,7 +1055,7 @@ class TestListBannedGuests:
         """
         org_a = make_org(session, name="Org A", slug="org-a")
         org_b = make_org(session, name="Org B", slug="org-b")
-        guest = make_guest(session, mazmo_user_id=1, mazmo_handle="banned_in_a")
+        guest = make_guest(session, org=org_a, mazmo_user_id=1, mazmo_handle="banned_in_a")
 
         client.patch(
             f"/organizations/{org_a.id}/guests/{guest.id}/ban",

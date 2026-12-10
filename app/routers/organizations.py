@@ -60,6 +60,7 @@ from app.openapi_examples.organizations_examples import (
     UPDATE_ORG_REQUEST_EXAMPLES,
     UPDATE_ORG_RESPONSES,
 )
+from app.routers.guest_access import get_org_or_404
 from app.schemas import (
     AddOrgMemberRequest,
     BanGuestRequest,
@@ -189,7 +190,7 @@ async def update_organization(
     admin: User = Depends(get_site_admin),
 ) -> Organization:
     """Update name and/or slug of an organization. Only SITE_ADMIN can do this."""
-    org = _get_org_or_404(session, org_id)
+    org = get_org_or_404(session, org_id)
 
     if payload.name is not None and payload.name != org.name:
         existing = session.exec(select(Organization).where(Organization.name == payload.name)).first()
@@ -232,7 +233,7 @@ async def list_org_members(
     _admin: User = Depends(get_org_admin),
 ) -> OrgMemberListResponse:
     """List all members of an organization with their org roles."""
-    _get_org_or_404(session, org_id)
+    get_org_or_404(session, org_id)
     memberships = session.exec(
         select(UserOrganization).where(UserOrganization.org_id == org_id).options(selectinload(UserOrganization.user))  # type: ignore[arg-type]
     ).all()
@@ -263,7 +264,7 @@ async def add_org_member(
     admin: User = Depends(get_org_admin),
 ) -> OrgMemberPublic:
     """Add a user to an organization with a specified role (STAFF or ADMIN)."""
-    _get_org_or_404(session, org_id)
+    get_org_or_404(session, org_id)
 
     target = session.get(User, user_id)
     if not target:
@@ -395,7 +396,7 @@ async def list_banned_guests(
     _member: User = Depends(get_org_member),
 ) -> BannedGuestListResponse:
     """List all guests currently banned in this organization."""
-    _get_org_or_404(session, org_id)
+    get_org_or_404(session, org_id)
 
     bans = session.exec(
         select(OrganizationBan)
@@ -438,7 +439,7 @@ async def list_guest_meetups(
     Returns 404 if the organization or the guest doesn't exist. A guest
     with no RSVPs in this organization gets an empty list.
     """
-    _get_org_or_404(session, org_id)
+    get_org_or_404(session, org_id)
     if not session.get(Guest, guest_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -491,7 +492,7 @@ async def ban_guest(
     Returns 404 if the guest doesn't exist.
     Returns 409 if the guest is already banned in this organization.
     """
-    _get_org_or_404(session, org_id)
+    get_org_or_404(session, org_id)
 
     guest = session.get(Guest, guest_id)
     if not guest:
@@ -571,7 +572,7 @@ async def unban_guest(
     Returns 404 if the guest doesn't exist.
     Returns 409 if the guest is not currently banned in this organization.
     """
-    _get_org_or_404(session, org_id)
+    get_org_or_404(session, org_id)
 
     guest = session.get(Guest, guest_id)
     if not guest:
@@ -650,7 +651,7 @@ async def geocode_address(
     time and 502 if it fails or answers with something unreadable; setting
     a location by hand is unaffected.
     """
-    _get_org_or_404(session, org_id)
+    get_org_or_404(session, org_id)
     # The session (one pooled connection) stays checked out during the limiter
     # wait and the Photon call. Acceptable: org admins only, the UI debounces
     # searches, and the call is bounded by the 5 s timeout. Releasing it early
@@ -686,15 +687,5 @@ def _to_banned_guest_public(guest: Guest, ban: OrganizationBan) -> BannedGuestPu
     )
 
 
-def _get_org_or_404(session: Session, org_id: uuid.UUID) -> Organization:
-    org = session.get(Organization, org_id)
-    if not org:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Organization {org_id} not found.",
-        )
-    return org
-
-
 # Re-export for use in other routers
-__all__ = ["OrgRole", "_get_org_or_404"]
+__all__ = ["OrgRole"]

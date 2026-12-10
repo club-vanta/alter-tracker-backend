@@ -600,7 +600,7 @@ Cada bullet costó tiempo una vez. Cada sesión suma acá lo que el código no e
 - La base de tests se arma con `SQLModel.metadata.create_all`, no con las migraciones: lo que solo está en una migración (`ondelete`, `server_default`, triggers) no existe en los tests. Declararlo también en el modelo, o hacerlo explícito en el SQL (un `DELETE` en vez de confiar en `CASCADE`, un `now()` en vez del default).
 - Un test que espera `IntegrityError` en un `flush()` deja rota la transaccion del fixture `session` (warning "transaction already deassociated" al final). Hacer el flush dentro de `with pytest.raises(IntegrityError), session.begin_nested():`, que solo deshace el savepoint. El nombre de la constraint esta en `exc.orig.diag.constraint_name`.
 - Los mappers ya estan configurados (y sus warnings ya salieron) cuando corre un test: un test de `configure_mappers()` sin warnings tiene que correr en un subprocess (ver `tests/test_guest_org_integrity.py`).
-- El fixture `staff_user` no es miembro de ninguna org: contra una ruta con `get_org_member` da 403. Sumarlo a la org con `make_org_member` antes de usar sus headers.
+- El fixture `staff_user` no es miembro de ninguna org: contra una ruta con `get_org_member` da 403. Usar el fixture `org_staff_headers` (lo suma como STAFF a `org`), o sumarlo con `make_org_member` antes de usar sus headers.
 
 **Migraciones**
 

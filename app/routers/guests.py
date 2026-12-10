@@ -1,17 +1,22 @@
 """
-Guests router - global guest identity management.
+Guests router - guest identity management within an organization.
 
-POST  /guests/mazmo                          -> create a guest by Mazmo username (approved user)
-POST  /guests/manual                         -> create a guest without a Mazmo account (approved user)
-GET   /guests/                               -> list all known guests, optional ?q= search (approved user)
-POST  /guests/refresh-mazmo                  -> refresh every Mazmo-linked guest from Mazmo (approved user)
-GET   /guests/{guest_id}                     -> get a single guest by internal id (approved user)
-GET   /guests/by-mazmo-handle/{mazmo_handle} -> get a single guest by Mazmo handle (approved user)
-PATCH /guests/{guest_id}/link-mazmo          -> link an existing guest to a Mazmo account (approved user)
-PATCH /guests/{guest_id}/unlink-mazmo        -> unlink a guest's Mazmo account (approved user)
-PATCH /guests/{guest_id}                     -> edit displayname/instagram_username (approved user)
+A guest belongs to one organization. Every route requires membership in
+that organization (get_org_member; SITE_ADMIN passes for any org). A guest
+of another organization answers 404, the same as one that does not exist.
 
-Ban management is org-scoped and lives under /organizations/{org_id}/guests/...
+POST  /organizations/{org_id}/guests/mazmo                          -> create a guest by Mazmo username
+POST  /organizations/{org_id}/guests/manual                         -> create a guest without a Mazmo account
+GET   /organizations/{org_id}/guests/                               -> list the org's guests, optional ?q= search
+POST  /organizations/{org_id}/guests/refresh-mazmo                  -> refresh the org's Mazmo-linked guests
+GET   /organizations/{org_id}/guests/{guest_id}                     -> get a single guest by internal id
+GET   /organizations/{org_id}/guests/by-mazmo-handle/{mazmo_handle} -> get a single guest by Mazmo handle
+PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo          -> link an existing guest to a Mazmo account
+PATCH /organizations/{org_id}/guests/{guest_id}/unlink-mazmo        -> unlink a guest's Mazmo account
+PATCH /organizations/{org_id}/guests/{guest_id}                     -> edit displayname/instagram_username
+GET   /organizations/{org_id}/guests/{guest_id}/displayname-history -> get a guest's displayname history
+
+Ban management lives in the organizations router, under the same prefix.
 """
 
 import uuid
@@ -21,14 +26,16 @@ from typing import Annotated
 import httpx
 import structlog
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from psycopg.errors import UniqueViolation
 from sqlalchemy import or_
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from sqlmodel import Session, select
 
 from app.core.config import Settings, get_settings
 from app.core.database import get_session
-from app.core.deps import get_approved_user
+from app.core.deps import get_org_member
 from app.models.models import (
     EventLog,
     EventType,
@@ -55,6 +62,7 @@ from app.openapi_examples.guests_examples import (
     UPDATE_GUEST_REQUEST_EXAMPLES,
     UPDATE_GUEST_RESPONSES,
 )
+from app.routers.guest_access import get_guest_in_org_or_404, get_org_or_404
 from app.schemas import (
     CreateGuestRequest,
     CreateManualGuestRequest,
@@ -67,27 +75,67 @@ from app.schemas import (
     UpdateGuestRequest,
 )
 from app.schemas.events import EventActorPublic
-from app.services.mazmo import MazmoAPIError, MazmoClient, MazmoNetworkError
+from app.services.mazmo import MazmoAPIError, MazmoClient, MazmoNetworkError, MazmoUserWithId
 from app.services.sync import refresh_mazmo_guests
 
 log = structlog.get_logger(__name__)
-router = APIRouter(prefix="/guests", tags=["guests"])
+router = APIRouter(prefix="/organizations/{org_id}/guests", tags=["guests"])
+
+GUEST_ORG_MAZMO_UNIQUE_CONSTRAINT = "uq_guests_org_mazmo_user_id"
 
 
-def _get_guest_or_404(session: Session, guest_id: uuid.UUID) -> Guest:
-    guest = session.exec(
-        select(Guest).where(Guest.id == guest_id).options(selectinload(Guest.mazmo_profile))  # type: ignore[arg-type]
-    ).first()
-    if not guest:
+def _upsert_mazmo_profile(session: Session, mazmo_user: MazmoUserWithId, now: datetime) -> None:
+    """
+    Write the Mazmo profile of this account from a lookup already in memory.
+
+    The profile is global by account: another org's guest with the same
+    mazmo_user_id may have created the row already, so this is an upsert
+    keyed on mazmo_user_id. Runs in the caller's transaction.
+    """
+    values = {
+        "mazmo_user_id": mazmo_user.mazmo_user_id,
+        "avatar_url": mazmo_user.avatar.default if mazmo_user.avatar else None,
+        "age": mazmo_user.age,
+        "gender": mazmo_user.gender[:32] if mazmo_user.gender else None,
+        "pronoun": mazmo_user.pronoun[:32] if mazmo_user.pronoun else None,
+        "mazmo_suspended": mazmo_user.suspended,
+        "mazmo_banned": mazmo_user.banned,
+        "mazmo_deleted": mazmo_user.deleted,
+        "synced_at": now,
+    }
+    stmt = pg_insert(MazmoProfile).values(values)
+    stmt = stmt.on_conflict_do_update(
+        index_elements=["mazmo_user_id"],
+        set_={column: stmt.excluded[column] for column in values if column != "mazmo_user_id"},
+    )
+    session.exec(stmt)  # type: ignore[arg-type]
+
+
+async def _lookup_mazmo_user(settings: Settings, username: str, action: str) -> MazmoUserWithId:
+    """Look up a Mazmo user by handle, converting Mazmo errors to HTTP errors. `action` leads the 504 text."""
+    try:
+        async with MazmoClient(settings) as client:
+            return await client.fetch_user_by_username(username)
+    except MazmoNetworkError as exc:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=(
-                f"Guest with id={guest_id} does not exist in our database. "
-                f"Guests are added when they RSVP to a meetup and we sync from Mazmo, "
-                f"or when registered manually via POST /guests/mazmo or POST /guests/manual."
-            ),
-        )
-    return guest
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=(f"Cannot {action}: failed to connect to Mazmo API. Error: {exc}. Try again in a few moments."),
+        ) from exc
+    except MazmoAPIError as exc:
+        if isinstance(exc.__cause__, httpx.HTTPStatusError) and exc.__cause__.response.status_code == 404:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=(f"Username '{username}' was not found on Mazmo. Check the spelling and try again."),
+            ) from exc
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Mazmo API returned an error: {exc}",
+        ) from exc
+
+
+def _find_guest_by_mazmo_user_id(session: Session, org_id: uuid.UUID, mazmo_user_id: int) -> Guest | None:
+    """The guest of this org linked to this Mazmo account, if any. Other orgs are never consulted."""
+    return session.exec(select(Guest).where(Guest.org_id == org_id, Guest.mazmo_user_id == mazmo_user_id)).first()
 
 
 # -- Create guest by Mazmo username --------------------------------------------
@@ -101,58 +149,46 @@ def _get_guest_or_404(session: Session, guest_id: uuid.UUID) -> Guest:
     responses=CREATE_MAZMO_GUEST_RESPONSES,
 )
 async def create_guest_from_mazmo(
+    org_id: uuid.UUID,
     request: Annotated[CreateGuestRequest, Body(openapi_examples=CREATE_MAZMO_GUEST_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(get_approved_user),
+    staff: User = Depends(get_org_member),
     settings: Settings = Depends(get_settings),
 ) -> Guest:
     """
-    Register a guest using their Mazmo username handle.
+    Register a guest in this organization using their Mazmo username handle.
 
     Looks up the canonical Mazmo user ID and profile data automatically,
     so staff at the door only need to know the handle (e.g. "cindydark").
 
-    Also creates the guest's MazmoProfile (avatar, age, gender,
+    Also upserts the account's MazmoProfile (avatar, age, gender,
     pronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup
     response - same commit as the Guest and EventLog(GUEST_CREATED, ...)
-    rows, no extra call to Mazmo.
+    rows, no extra call to Mazmo. The profile may already exist when
+    another organization has a guest with the same Mazmo account.
 
-    Returns 404 if the username doesn't exist on Mazmo.
-    Returns 409 if that mazmo_user_id is already registered.
+    Returns 404 if the organization does not exist or the username doesn't exist on Mazmo.
+    Returns 409 if that mazmo_user_id is already registered in this organization.
     Returns 504 if Mazmo is unreachable.
     """
-    try:
-        async with MazmoClient(settings) as client:
-            mazmo_user = await client.fetch_user_by_username(request.username)
-    except MazmoNetworkError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail=(f"Cannot create guest: failed to connect to Mazmo API. Error: {exc}. Try again in a few moments."),
-        ) from exc
-    except MazmoAPIError as exc:
-        if isinstance(exc.__cause__, httpx.HTTPStatusError) and exc.__cause__.response.status_code == 404:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=(f"Username '{request.username}' was not found on Mazmo. Check the spelling and try again."),
-            ) from exc
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Mazmo API returned an error: {exc}",
-        ) from exc
+    get_org_or_404(session, org_id)
+    mazmo_user = await _lookup_mazmo_user(settings, request.username, "create guest")
 
-    existing = session.exec(select(Guest).where(Guest.mazmo_user_id == mazmo_user.mazmo_user_id)).first()
+    existing = _find_guest_by_mazmo_user_id(session, org_id, mazmo_user.mazmo_user_id)
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 f"Cannot create guest: mazmo_user_id={mazmo_user.mazmo_user_id} already exists "
-                f"in the system as '{existing.displayname}' (id={existing.id}). "
+                f"in this organization as '{existing.displayname}' (id={existing.id}). "
                 f"If you want to add them to a meetup, use "
-                f"POST /organizations/{{org_id}}/meetups/{{meetup_id}}/guests/{existing.id}/add-walkin."
+                f"POST /organizations/{org_id}/meetups/{{meetup_id}}/guests/{existing.id}/add-walkin."
             ),
         )
 
+    now = datetime.now(UTC)
     guest = Guest(
+        org_id=org_id,
         mazmo_user_id=mazmo_user.mazmo_user_id,
         mazmo_handle=mazmo_user.username,
         displayname=mazmo_user.displayname,
@@ -160,43 +196,30 @@ async def create_guest_from_mazmo(
     )
     event = EventLog(
         event_type=EventType.GUEST_CREATED,
+        org_id=org_id,
         actor_id=staff.id,
         guest_id=guest.id,
+        timestamp=now,
     )
     history = GuestDisplaynameHistory(
         guest_id=guest.id,
         displayname=guest.displayname,
         source=GuestDisplaynameSource.MAZMO_LINK,
         actor_id=staff.id,
+        recorded_at=now,
     )
 
-    # Populate MazmoProfile from the same lookup response already in
-    # memory - no extra Mazmo call. Always a fresh insert here (never an
-    # update): guest.id was just generated above, so no MazmoProfile
-    # row can already exist for it - unlike link_guest_to_mazmo, which
-    # attaches Mazmo to a guest that may have been linked (and unlinked)
-    # before.
-    profile = MazmoProfile(
-        guest_id=guest.id,
-        avatar_url=mazmo_user.avatar.default if mazmo_user.avatar else None,
-        age=mazmo_user.age,
-        gender=mazmo_user.gender[:32] if mazmo_user.gender else None,
-        pronoun=mazmo_user.pronoun[:32] if mazmo_user.pronoun else None,
-        mazmo_suspended=mazmo_user.suspended,
-        mazmo_banned=mazmo_user.banned,
-        mazmo_deleted=mazmo_user.deleted,
-    )
-
+    _upsert_mazmo_profile(session, mazmo_user, now)
     session.add(guest)
     session.add(event)
     session.add(history)
-    session.add(profile)
     session.commit()
     session.refresh(guest)
 
     log.info(
         "Guest created by Mazmo username lookup",
         staff=staff.username,
+        org_id=str(org_id),
         guest_id=str(guest.id),
         mazmo_handle=guest.mazmo_handle,
     )
@@ -215,32 +238,42 @@ async def create_guest_from_mazmo(
     responses=CREATE_MANUAL_GUEST_RESPONSES,
 )
 async def create_manual_guest(
+    org_id: uuid.UUID,
     request: Annotated[CreateManualGuestRequest, Body(openapi_examples=CREATE_MANUAL_GUEST_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(get_approved_user),
+    staff: User = Depends(get_org_member),
 ) -> Guest:
     """
-    Register a guest who does not have a Mazmo account.
+    Register a guest in this organization who does not have a Mazmo account.
 
     No dedup check is performed: there is no external identifier to
     deduplicate against, so two guests with the same displayname can
-    coexist. Use PATCH /guests/{guest_id}/link-mazmo later if this guest
-    turns out to have (or creates) a Mazmo account.
+    coexist. Use PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo
+    later if this guest turns out to have (or creates) a Mazmo account.
+
+    Returns 404 if the organization does not exist.
     """
+    get_org_or_404(session, org_id)
+
+    now = datetime.now(UTC)
     guest = Guest(
+        org_id=org_id,
         displayname=request.displayname,
         instagram_username=request.instagram_username,
     )
     event = EventLog(
         event_type=EventType.GUEST_CREATED,
+        org_id=org_id,
         actor_id=staff.id,
         guest_id=guest.id,
+        timestamp=now,
     )
     history = GuestDisplaynameHistory(
         guest_id=guest.id,
         displayname=guest.displayname,
         source=GuestDisplaynameSource.MANUAL_EDIT,
         actor_id=staff.id,
+        recorded_at=now,
     )
 
     session.add(guest)
@@ -252,6 +285,7 @@ async def create_manual_guest(
     log.info(
         "Manual guest created",
         staff=staff.username,
+        org_id=str(org_id),
         guest_id=str(guest.id),
         displayname=guest.displayname,
     )
@@ -265,19 +299,22 @@ async def create_manual_guest(
 @router.get(
     "/",
     response_model=GuestListResponse,
-    summary="List all known guests (identity only)",
+    summary="List the organization's guests (identity only)",
     responses=LIST_GUESTS_RESPONSES,
 )
 async def list_guests(
+    org_id: uuid.UUID,
     q: str | None = Query(
         default=None,
         description="Filter by displayname or mazmo_handle (case-insensitive substring)",
     ),
     session: Session = Depends(get_session),
-    _staff: User = Depends(get_approved_user),
+    _staff: User = Depends(get_org_member),
 ) -> GuestListResponse:
-    """List all guests in the system (identity only, no RSVP state)."""
-    query = select(Guest).options(selectinload(Guest.mazmo_profile))  # type: ignore[arg-type]
+    """List this organization's guests (identity only, no RSVP state)."""
+    get_org_or_404(session, org_id)
+
+    query = select(Guest).where(Guest.org_id == org_id).options(selectinload(Guest.mazmo_profile))  # type: ignore[arg-type]
     if q:
         pattern = f"%{q}%"
         query = query.where(or_(Guest.displayname.ilike(pattern), Guest.mazmo_handle.ilike(pattern)))  # type: ignore[union-attr]
@@ -289,31 +326,37 @@ async def list_guests(
     )
 
 
-# -- Refresh every Mazmo-linked guest -----------------------------------------------
+# -- Refresh the org's Mazmo-linked guests -------------------------------------------
 
 
 @router.post(
     "/refresh-mazmo",
     response_model=GuestMazmoRefreshResponse,
-    summary="Refresh every Mazmo-linked guest from Mazmo",
+    summary="Refresh the organization's Mazmo-linked guests from Mazmo",
     responses=REFRESH_MAZMO_GUESTS_RESPONSES,
 )
 async def refresh_guests_from_mazmo(
+    org_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(get_approved_user),
+    staff: User = Depends(get_org_member),
     settings: Settings = Depends(get_settings),
 ) -> GuestMazmoRefreshResponse:
     """
     Re-fetch displayname and Mazmo profile (avatar, age, gender, pronoun,
-    suspended, banned) for every guest linked to a Mazmo account.
+    suspended, banned) for every guest of this organization linked to a
+    Mazmo account. Guests of other organizations are not touched.
 
     Useful for guests synced before the Mazmo profile existed, or who
     haven't RSVPed to a recently synced meetup. RSVPs, check-ins, and
     payments are never touched. Mazmo is queried before anything is
     written, so a Mazmo failure leaves every guest as it was.
+
+    Returns 404 if the organization does not exist.
     """
+    get_org_or_404(session, org_id)
+
     try:
-        result = await refresh_mazmo_guests(session, settings)
+        result = await refresh_mazmo_guests(session, settings, org_id)
     except httpx.HTTPStatusError as exc:
         log.error("Mazmo HTTP error during guest refresh", status_code=exc.response.status_code)
         raise HTTPException(
@@ -333,7 +376,7 @@ async def refresh_guests_from_mazmo(
             ),
         ) from exc
 
-    log.info("Guests refreshed from Mazmo", staff=staff.username, **result.model_dump())
+    log.info("Guests refreshed from Mazmo", staff=staff.username, org_id=str(org_id), **result.model_dump())
     return result
 
 
@@ -347,12 +390,13 @@ async def refresh_guests_from_mazmo(
     responses=GET_GUEST_RESPONSES,
 )
 async def get_guest(
+    org_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _staff: User = Depends(get_approved_user),
+    _staff: User = Depends(get_org_member),
 ) -> Guest:
-    """Get a single guest by their internal id."""
-    return _get_guest_or_404(session, guest_id)
+    """Get a single guest of this organization by their internal id."""
+    return get_guest_in_org_or_404(session, org_id, guest_id, load_profile=True)
 
 
 # -- Get guest by Mazmo handle ----------------------------------------------------
@@ -365,22 +409,25 @@ async def get_guest(
     responses=GET_GUEST_BY_MAZMO_HANDLE_RESPONSES,
 )
 async def get_guest_by_mazmo_handle(
+    org_id: uuid.UUID,
     mazmo_handle: str,
     session: Session = Depends(get_session),
-    _staff: User = Depends(get_approved_user),
+    _staff: User = Depends(get_org_member),
 ) -> Guest:
-    """Get a single guest by their Mazmo handle. Guests without Mazmo never match."""
+    """Get a single guest of this organization by their Mazmo handle. Guests without Mazmo never match."""
     guest = session.exec(
-        select(Guest).where(Guest.mazmo_handle == mazmo_handle).options(selectinload(Guest.mazmo_profile))  # type: ignore[arg-type]
+        select(Guest)
+        .where(Guest.org_id == org_id, Guest.mazmo_handle == mazmo_handle)
+        .options(selectinload(Guest.mazmo_profile))  # type: ignore[arg-type]
     ).first()
     if not guest:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=(
-                f"No guest with Mazmo handle '{mazmo_handle}' found in the system. "
-                f"They may not have RSVPed to any meetup yet, or may not have a Mazmo "
-                f"account at all. Use POST /guests/mazmo to register them by handle, "
-                f"or POST /guests/manual if they don't use Mazmo."
+                f"No guest with Mazmo handle '{mazmo_handle}' found in this organization. "
+                f"They may not have RSVPed to any of its meetups yet, or may not have a Mazmo "
+                f"account at all. Use POST /organizations/{org_id}/guests/mazmo to register them by handle, "
+                f"or POST /organizations/{org_id}/guests/manual if they don't use Mazmo."
             ),
         )
     return guest
@@ -396,10 +443,11 @@ async def get_guest_by_mazmo_handle(
     responses=LINK_MAZMO_RESPONSES,
 )
 async def link_guest_to_mazmo(
+    org_id: uuid.UUID,
     guest_id: uuid.UUID,
     request: Annotated[LinkMazmoRequest, Body(openapi_examples=LINK_MAZMO_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(get_approved_user),
+    staff: User = Depends(get_org_member),
     settings: Settings = Depends(get_settings),
 ) -> Guest:
     """
@@ -413,16 +461,17 @@ async def link_guest_to_mazmo(
     an EventLog(GUEST_DISPLAYNAME_CHANGED) entry, alongside the existing
     EventLog(GUEST_MAZMO_LINKED) - same commit, same timestamp.
 
-    Also upserts MazmoProfile (avatar, age, gender, pronoun,
-    mazmo_suspended, mazmo_banned) from the same Mazmo lookup response -
-    unconditionally, not just when the displayname changed, and without
-    any extra call to Mazmo. Same commit as everything else here.
+    Also upserts the account's MazmoProfile (avatar, age, gender,
+    pronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup
+    response - unconditionally, not just when the displayname changed,
+    and without any extra call to Mazmo. Same commit as everything else.
 
-    Returns 404 if the guest doesn't exist.
+    Returns 404 if the guest doesn't exist in this organization.
     Returns 409 if the guest is already linked, or if the Mazmo account
-    is already linked to a different guest (no automatic merge).
+    is already linked to a different guest of this organization (no
+    automatic merge). Guests of other organizations never conflict.
     """
-    guest = _get_guest_or_404(session, guest_id)
+    guest = get_guest_in_org_or_404(session, org_id, guest_id)
 
     if guest.mazmo_user_id is not None:
         raise HTTPException(
@@ -430,37 +479,20 @@ async def link_guest_to_mazmo(
             detail=(
                 f"Cannot link: guest '{guest.displayname}' (id={guest_id}) is already "
                 f"linked to Mazmo handle '@{guest.mazmo_handle}'. Unlink first via "
-                f"PATCH /guests/{guest_id}/unlink-mazmo if you need to change it."
+                f"PATCH /organizations/{org_id}/guests/{guest_id}/unlink-mazmo if you need to change it."
             ),
         )
 
-    try:
-        async with MazmoClient(settings) as client:
-            mazmo_user = await client.fetch_user_by_username(request.username)
-    except MazmoNetworkError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail=(f"Cannot link: failed to connect to Mazmo API. Error: {exc}. Try again in a few moments."),
-        ) from exc
-    except MazmoAPIError as exc:
-        if isinstance(exc.__cause__, httpx.HTTPStatusError) and exc.__cause__.response.status_code == 404:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=(f"Username '{request.username}' was not found on Mazmo. Check the spelling and try again."),
-            ) from exc
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Mazmo API returned an error: {exc}",
-        ) from exc
+    mazmo_user = await _lookup_mazmo_user(settings, request.username, "link")
 
-    existing = session.exec(select(Guest).where(Guest.mazmo_user_id == mazmo_user.mazmo_user_id)).first()
+    existing = _find_guest_by_mazmo_user_id(session, org_id, mazmo_user.mazmo_user_id)
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 f"Cannot link: mazmo_user_id={mazmo_user.mazmo_user_id} already belongs to "
-                f"guest '{existing.displayname}' (id={existing.id}). Merging two guests is not "
-                f"supported; pick the correct guest or fix the Mazmo handle."
+                f"guest '{existing.displayname}' (id={existing.id}) in this organization. Merging two "
+                f"guests is not supported; pick the correct guest or fix the Mazmo handle."
             ),
         )
 
@@ -472,6 +504,7 @@ async def link_guest_to_mazmo(
     now = datetime.now(UTC)
     event = EventLog(
         event_type=EventType.GUEST_MAZMO_LINKED,
+        org_id=org_id,
         actor_id=staff.id,
         guest_id=guest.id,
         timestamp=now,
@@ -493,7 +526,7 @@ async def link_guest_to_mazmo(
         session.add(
             EventLog(
                 event_type=EventType.GUEST_DISPLAYNAME_CHANGED,
-                org_id=None,
+                org_id=org_id,
                 actor_id=staff.id,
                 guest_id=guest.id,
                 timestamp=now,
@@ -501,36 +534,25 @@ async def link_guest_to_mazmo(
             )
         )
 
-    # Populate MazmoProfile from the same lookup response already in
-    # memory - no extra Mazmo call. Get-or-create against guest.id: a
-    # guest that was previously linked then unlinked (which deletes its
-    # profile row - see unlink_guest_mazmo below) has no existing row
-    # here, but this stays correct even if one somehow already existed.
-    profile = session.get(MazmoProfile, guest.id)
-    if profile is None:
-        profile = MazmoProfile(guest_id=guest.id)
-    profile.avatar_url = mazmo_user.avatar.default if mazmo_user.avatar else None
-    profile.age = mazmo_user.age
-    profile.gender = mazmo_user.gender[:32] if mazmo_user.gender else None
-    profile.pronoun = mazmo_user.pronoun[:32] if mazmo_user.pronoun else None
-    profile.mazmo_suspended = mazmo_user.suspended
-    profile.mazmo_banned = mazmo_user.banned
-    profile.mazmo_deleted = mazmo_user.deleted
-    profile.synced_at = now
-    session.add(profile)
-
     try:
+        # The upsert autoflushes the guest change, so it is inside the try too.
+        _upsert_mazmo_profile(session, mazmo_user, now)
         session.commit()
-    except IntegrityError:
-        # Race: another request linked the same mazmo_user_id first,
-        # between our pre-check SELECT above and this commit.
+    except IntegrityError as exc:
+        # Race: another request linked the same mazmo_user_id to a guest of
+        # this org between the pre-check SELECT above and this flush. Any
+        # other integrity error is a bug, not a conflict to report.
         session.rollback()
+        if not (
+            isinstance(exc.orig, UniqueViolation) and exc.orig.diag.constraint_name == GUEST_ORG_MAZMO_UNIQUE_CONSTRAINT
+        ):
+            raise
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 f"Cannot link: mazmo_user_id={mazmo_user.mazmo_user_id} was linked to "
-                f"another guest by a concurrent request. Look it up via "
-                f"GET /guests/by-mazmo-handle/{mazmo_user.username} to see who has it now."
+                f"another guest of this organization by a concurrent request. Look it up via "
+                f"GET /organizations/{org_id}/guests/by-mazmo-handle/{mazmo_user.username} to see who has it now."
             ),
         ) from None
     session.refresh(guest)
@@ -538,6 +560,7 @@ async def link_guest_to_mazmo(
     log.info(
         "Guest linked to Mazmo",
         staff=staff.username,
+        org_id=str(org_id),
         guest_id=str(guest.id),
         mazmo_handle=guest.mazmo_handle,
     )
@@ -555,28 +578,29 @@ async def link_guest_to_mazmo(
     responses=UNLINK_MAZMO_RESPONSES,
 )
 async def unlink_guest_mazmo(
+    org_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(get_approved_user),
+    staff: User = Depends(get_org_member),
 ) -> Guest:
     """
     Detach a guest's Mazmo account, e.g. to undo a link made by mistake.
 
-    displayname is NOT reverted to any prior value (no name history is
-    kept) - it stays as whatever it was, and can be corrected afterward
-    via PATCH /guests/{guest_id}. The freed mazmo_user_id can be linked
-    to this guest again, or to a different one.
+    displayname is NOT reverted to any prior value - it stays as whatever
+    it was, and can be corrected afterward via
+    PATCH /organizations/{org_id}/guests/{guest_id}. The freed
+    mazmo_user_id can be linked to this guest again, or to a different
+    guest of this organization.
 
-    Also deletes the guest's MazmoProfile row, if one exists.
-    Keeping stale age/gender/avatar data around for an account that is
-    no longer linked could be shown as if it were still valid.
+    The account's MazmoProfile is kept: it belongs to the Mazmo account,
+    and guests of other organizations may use it.
 
-    Returns 404 if the guest doesn't exist.
+    Returns 404 if the guest doesn't exist in this organization.
     Returns 409 if the guest is not currently linked.
-    Returns 409 if the guest has an active ban in any organization - see
+    Returns 409 if the guest has an active ban in this organization - see
     the ban-evasion guard below for why this is blocked.
     """
-    guest = _get_guest_or_404(session, guest_id)
+    guest = get_guest_in_org_or_404(session, org_id, guest_id)
 
     if guest.mazmo_user_id is None:
         raise HTTPException(
@@ -586,36 +610,33 @@ async def unlink_guest_mazmo(
 
     # Ban-evasion guard.
     #
-    # Bans live on OrganizationBan, keyed to this guest's internal id, so an
-    # active ban would survive the unlink itself - the OrganizationBan row
-    # is untouched by this endpoint. The actual danger is what unlinking
-    # enables next: once mazmo_user_id/mazmo_handle are cleared here, that
-    # Mazmo handle is no longer claimed by anyone in our database, so
-    # POST /guests/mazmo with the SAME Mazmo handle creates a brand-new
-    # Guest row - fresh UUID, zero OrganizationBan rows, no dedup check
-    # against this (banned) guest. That new guest can then check in at the
-    # door as if nothing happened, even though it is controlled by the same
-    # banned person's Mazmo account. Banning requires org ADMIN (see
-    # PATCH /organizations/{org_id}/guests/{guest_id}/ban), but this
-    # unlink-mazmo endpoint only requires an approved user - so without
-    # this check, any approved staff member could silently undo an admin's
-    # ban decision without ever touching the ban record. We deliberately
-    # query across ALL organizations (no org_id filter): bans are per-org,
-    # but re-registering as a fresh identity would let the guest walk back
-    # into EVERY org they were banned from, not just the one an admin
-    # happened to ban them in.
-    active_ban = session.exec(select(OrganizationBan).where(OrganizationBan.guest_id == guest_id)).first()
+    # An active ban survives the unlink itself - the OrganizationBan row is
+    # untouched by this endpoint. The danger is what unlinking enables next:
+    # once mazmo_user_id/mazmo_handle are cleared, that Mazmo account is no
+    # longer claimed by any guest of this org, so
+    # POST /organizations/{org_id}/guests/mazmo with the SAME handle creates
+    # a brand-new guest with no ban, who can check in at the door. Banning
+    # requires org ADMIN, but this endpoint only requires membership, so
+    # without this check any staff member could undo an admin's ban.
+    #
+    # Only this org's ban matters: a guest of another org with the same
+    # Mazmo account is a separate row that keeps its own link and its own
+    # ban, so unlinking here frees nothing there. Checking other orgs would
+    # also tell this org that the person is banned elsewhere.
+    active_ban = session.exec(
+        select(OrganizationBan).where(OrganizationBan.org_id == org_id, OrganizationBan.guest_id == guest_id)
+    ).first()
     if active_ban:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 f"Cannot unlink: guest '{guest.displayname}' (id={guest_id}) has an active ban "
-                f"in organization id={active_ban.org_id} (reason: '{active_ban.reason}'). "
-                f"Unlinking is blocked specifically because it would free Mazmo handle "
-                f"'@{guest.mazmo_handle}' to be re-registered via POST /guests/mazmo as a brand-new, "
-                f"unbanned guest - letting a banned person re-enter as if they were never banned. "
+                f"in this organization (reason: '{active_ban.reason}'). "
+                f"Unlinking is blocked because it would free Mazmo handle "
+                f"'@{guest.mazmo_handle}' to be re-registered via POST /organizations/{org_id}/guests/mazmo "
+                f"as a brand-new, unbanned guest. "
                 f"If you genuinely need to unlink, first unban them via "
-                f"PATCH /organizations/{active_ban.org_id}/guests/{guest_id}/unban, then retry."
+                f"PATCH /organizations/{org_id}/guests/{guest_id}/unban, then retry."
             ),
         )
 
@@ -625,15 +646,10 @@ async def unlink_guest_mazmo(
 
     event = EventLog(
         event_type=EventType.GUEST_MAZMO_UNLINKED,
+        org_id=org_id,
         actor_id=staff.id,
         guest_id=guest.id,
     )
-
-    # Delete-if-exists: a guest linked but never synced/re-linked has no
-    # profile row yet, and that is not an error here.
-    profile = session.get(MazmoProfile, guest.id)
-    if profile is not None:
-        session.delete(profile)
 
     session.add(guest)
     session.add(event)
@@ -643,6 +659,7 @@ async def unlink_guest_mazmo(
     log.info(
         "Guest unlinked from Mazmo",
         staff=staff.username,
+        org_id=str(org_id),
         guest_id=str(guest.id),
         previous_mazmo_user_id=previous_mazmo_user_id,
     )
@@ -660,10 +677,11 @@ async def unlink_guest_mazmo(
     responses=UPDATE_GUEST_RESPONSES,
 )
 async def update_guest(
+    org_id: uuid.UUID,
     guest_id: uuid.UUID,
     payload: Annotated[UpdateGuestRequest, Body(openapi_examples=UPDATE_GUEST_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(get_approved_user),
+    staff: User = Depends(get_org_member),
 ) -> Guest:
     """
     Edit a guest's displayname and/or instagram_username.
@@ -688,7 +706,7 @@ async def update_guest(
     guest update. Omitting displayname, or "changing" it to its current
     value, writes neither - only a real change is audited.
     """
-    guest = _get_guest_or_404(session, guest_id)
+    guest = get_guest_in_org_or_404(session, org_id, guest_id)
 
     if "displayname" in payload.model_fields_set and payload.displayname is not None:
         if payload.displayname != guest.displayname:
@@ -707,7 +725,7 @@ async def update_guest(
             session.add(
                 EventLog(
                     event_type=EventType.GUEST_DISPLAYNAME_CHANGED,
-                    org_id=None,
+                    org_id=org_id,
                     actor_id=staff.id,
                     guest_id=guest.id,
                     timestamp=now,
@@ -734,22 +752,20 @@ async def update_guest(
     responses=GET_DISPLAYNAME_HISTORY_RESPONSES,
 )
 async def get_guest_displayname_history(
+    org_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _staff: User = Depends(get_approved_user),
+    _staff: User = Depends(get_org_member),
 ) -> GuestDisplaynameHistoryListResponse:
     """
-    Get the full displayname history for a guest, newest first.
+    Get the full displayname history for a guest of this organization, newest first.
 
     Not paginated: a displayname changes rarely over a guest's lifetime,
     so the complete list is always returned. A guest with no changes
     since creation still has exactly one row (its initial value) - never
     an empty list, since every guest creation path writes one.
-
-    Global guest endpoint, same as GET /guests/{guest_id} - not scoped
-    to an organization.
     """
-    _get_guest_or_404(session, guest_id)
+    get_guest_in_org_or_404(session, org_id, guest_id)
 
     rows = session.exec(
         select(GuestDisplaynameHistory)

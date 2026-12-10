@@ -33,6 +33,9 @@ class GuestMazmoProfilePublic(BaseModel):
     is_banned field on GuestWithBanPublic). Prefixed even here to avoid
     that confusion once this is flattened into JSON. mazmo_deleted means
     the account no longer exists on Mazmo (its mazmo.net link 404s).
+
+    The profile is shared by every org with a guest on this account, so
+    synced_at is left out: it would tell one org when another synced.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -44,7 +47,6 @@ class GuestMazmoProfilePublic(BaseModel):
     mazmo_suspended: bool
     mazmo_banned: bool
     mazmo_deleted: bool
-    synced_at: datetime
 
 
 class GuestPublic(BaseModel):
