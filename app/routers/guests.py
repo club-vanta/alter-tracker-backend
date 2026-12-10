@@ -111,6 +111,31 @@ def _upsert_mazmo_profile(session: Session, mazmo_user: MazmoUserWithId, now: da
     session.exec(stmt)  # type: ignore[arg-type]
 
 
+def _upsert_profile_and_commit(
+    session: Session, mazmo_user: MazmoUserWithId, now: datetime, *, conflict_detail: str
+) -> None:
+    """
+    Upsert the Mazmo profile and commit the caller's pending guest changes.
+
+    The upsert autoflushes the pending guest insert or update, so both
+    statements are inside the try. A violation of
+    uq_guests_org_mazmo_user_id means a concurrent request gave this
+    Mazmo account to another guest of the org after the caller's
+    pre-check: that becomes a 409 with conflict_detail. Any other
+    integrity error is a bug, not a conflict to report, and is re-raised.
+    """
+    try:
+        _upsert_mazmo_profile(session, mazmo_user, now)
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        if not (
+            isinstance(exc.orig, UniqueViolation) and exc.orig.diag.constraint_name == GUEST_ORG_MAZMO_UNIQUE_CONSTRAINT
+        ):
+            raise
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=conflict_detail) from None
+
+
 async def _lookup_mazmo_user(settings: Settings, username: str, action: str) -> MazmoUserWithId:
     """Look up a Mazmo user by handle, converting Mazmo errors to HTTP errors. `action` leads the 504 text."""
     try:
@@ -209,11 +234,19 @@ async def create_guest_from_mazmo(
         recorded_at=now,
     )
 
-    _upsert_mazmo_profile(session, mazmo_user, now)
     session.add(guest)
     session.add(event)
     session.add(history)
-    session.commit()
+    _upsert_profile_and_commit(
+        session,
+        mazmo_user,
+        now,
+        conflict_detail=(
+            f"Cannot create guest: mazmo_user_id={mazmo_user.mazmo_user_id} was registered in this "
+            f"organization by a concurrent request. Look it up via "
+            f"GET /organizations/{org_id}/guests/by-mazmo-handle/{mazmo_user.username}."
+        ),
+    )
     session.refresh(guest)
 
     log.info(
@@ -534,27 +567,16 @@ async def link_guest_to_mazmo(
             )
         )
 
-    try:
-        # The upsert autoflushes the guest change, so it is inside the try too.
-        _upsert_mazmo_profile(session, mazmo_user, now)
-        session.commit()
-    except IntegrityError as exc:
-        # Race: another request linked the same mazmo_user_id to a guest of
-        # this org between the pre-check SELECT above and this flush. Any
-        # other integrity error is a bug, not a conflict to report.
-        session.rollback()
-        if not (
-            isinstance(exc.orig, UniqueViolation) and exc.orig.diag.constraint_name == GUEST_ORG_MAZMO_UNIQUE_CONSTRAINT
-        ):
-            raise
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Cannot link: mazmo_user_id={mazmo_user.mazmo_user_id} was linked to "
-                f"another guest of this organization by a concurrent request. Look it up via "
-                f"GET /organizations/{org_id}/guests/by-mazmo-handle/{mazmo_user.username} to see who has it now."
-            ),
-        ) from None
+    _upsert_profile_and_commit(
+        session,
+        mazmo_user,
+        now,
+        conflict_detail=(
+            f"Cannot link: mazmo_user_id={mazmo_user.mazmo_user_id} was linked to "
+            f"another guest of this organization by a concurrent request. Look it up via "
+            f"GET /organizations/{org_id}/guests/by-mazmo-handle/{mazmo_user.username} to see who has it now."
+        ),
+    )
     session.refresh(guest)
 
     log.info(
@@ -738,6 +760,14 @@ async def update_guest(
     session.add(guest)
     session.commit()
     session.refresh(guest)
+
+    log.info(
+        "Guest updated",
+        staff=staff.username,
+        org_id=str(org_id),
+        guest_id=str(guest.id),
+        fields=sorted(payload.model_fields_set),
+    )
 
     return guest
 

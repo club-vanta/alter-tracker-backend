@@ -8,10 +8,14 @@ and /organizations/{org_id}/guests/banned.
 """
 
 import uuid
+from unittest.mock import patch
 
 import httpx
+import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.models.models import EventLog, EventType, Guest, Organization, OrgRole
@@ -1072,3 +1076,96 @@ class TestListBannedGuests:
         org = make_org(session)
         resp = client.get(f"/organizations/{org.id}/guests/banned")
         assert resp.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+# -- Concurrent claims of the same Mazmo account ------------------------------------
+#
+# The pre-check SELECT is patched to miss the existing guest, as if a
+# concurrent request had committed it in between. The route's rollback
+# also ends the test transaction, so these tests assert on the response only,
+# and the fixture's own rollback then warns "transaction already
+# deassociated": expected here, so it is filtered for these tests only.
+
+ROUTE_ROLLED_BACK = pytest.mark.filterwarnings("ignore:transaction already deassociated from connection")
+
+
+@ROUTE_ROLLED_BACK
+def test_link_mazmo_returns_409_when_concurrent_request_linked_the_account(
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, mock_mazmo_for_guests
+):
+    """
+    Verify link-mazmo turns a violation of uq_guests_org_mazmo_user_id at commit into a 409.
+
+    WHY: the pre-check and the commit are not atomic; a double click must not give a 500.
+    """
+    make_guest(session, mazmo_user_id=39119, mazmo_handle="cindydark", displayname="First Claim")
+    manual = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Second Claim")
+
+    with patch("app.routers.guests._find_guest_by_mazmo_user_id", return_value=None):
+        resp = client.patch(
+            f"/organizations/{org.id}/guests/{manual.id}/link-mazmo",
+            json={"username": "cindydark"},
+            headers=org_staff_headers,
+        )
+
+    assert resp.status_code == status.HTTP_409_CONFLICT
+    assert resp.json()["detail"] == (
+        "Cannot link: mazmo_user_id=39119 was linked to another guest of this organization by a "
+        f"concurrent request. Look it up via GET /organizations/{org.id}/guests/by-mazmo-handle/cindydark "
+        "to see who has it now."
+    )
+
+
+@ROUTE_ROLLED_BACK
+def test_create_guest_by_mazmo_returns_409_when_concurrent_request_created_the_account(
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, mock_mazmo_for_guests
+):
+    """
+    Verify POST .../guests/mazmo turns a violation of uq_guests_org_mazmo_user_id at commit into a 409.
+
+    WHY: two staff registering the same person at once must not give a 500.
+    """
+    make_guest(session, mazmo_user_id=39119, mazmo_handle="cindydark", displayname="First Claim")
+
+    with patch("app.routers.guests._find_guest_by_mazmo_user_id", return_value=None):
+        resp = client.post(
+            f"/organizations/{org.id}/guests/mazmo", json={"username": "cindydark"}, headers=org_staff_headers
+        )
+
+    assert resp.status_code == status.HTTP_409_CONFLICT
+    assert resp.json()["detail"] == (
+        "Cannot create guest: mazmo_user_id=39119 was registered in this organization by a concurrent "
+        f"request. Look it up via GET /organizations/{org.id}/guests/by-mazmo-handle/cindydark."
+    )
+
+
+@ROUTE_ROLLED_BACK
+def test_link_mazmo_reraises_integrity_error_of_other_constraints(
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, mock_mazmo_for_guests
+):
+    """
+    Verify an integrity error that is not the org/account uniqueness is re-raised, not turned into a 409.
+
+    WHY: a 409 "concurrent request" message would hide a real bug.
+    """
+    manual = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Manual")
+
+    def _violate_mazmo_profiles_pkey(session: Session, *_args: object) -> None:
+        insert = text(
+            "INSERT INTO mazmo_profiles (mazmo_user_id, mazmo_suspended, mazmo_banned, mazmo_deleted, synced_at) "
+            "VALUES (424242, false, false, false, now())"
+        )
+        session.exec(insert)  # type: ignore[call-overload]
+        session.exec(insert)  # type: ignore[call-overload]
+
+    with (
+        patch("app.routers.guests._upsert_mazmo_profile", side_effect=_violate_mazmo_profiles_pkey),
+        pytest.raises(IntegrityError) as exc_info,
+    ):
+        client.patch(
+            f"/organizations/{org.id}/guests/{manual.id}/link-mazmo",
+            json={"username": "cindydark"},
+            headers=org_staff_headers,
+        )
+
+    assert "mazmo_profiles_pkey" in str(exc_info.value)
