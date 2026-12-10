@@ -142,7 +142,7 @@ ORDER BY o.name;
 
 \echo
 \echo '== 6b. Actors that decision 10 clears (actor_id becomes NULL) =='
-\echo 'Only for guests of several orgs. An actor is cleared when he is a member of another org of the guest and not of the original org.'
+\echo 'Only for guests of several orgs. An actor is cleared when they are a member of another org of the guest and not of the original org.'
 \echo 'null_org_events_to_original: events that had no org_id and end up in the original org.'
 \echo 'events_actor_cleared: of those, the ones whose actor is cleared. Events that already had an org keep their actor.'
 \echo 'history_actor_cleared: MANUAL_EDIT / MAZMO_LINK history rows of the original guest whose actor is cleared.'

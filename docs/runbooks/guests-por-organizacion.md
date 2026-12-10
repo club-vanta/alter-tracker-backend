@@ -2,7 +2,7 @@
 
 Pasa los guests de globales a uno por organizacion: la migracion `alembic/versions/0027_guests_per_organization.py` parte en copias a los guests que aparecen en mas de una org, borra los huerfanos y mueve el perfil de mazmo a `mazmo_profiles`. El diseno y sus razones estan en `docs/superpowers/specs/2026-12-09-guests-por-organizacion-design.md` (secciones "Despliegue" y "Migracion de datos"); aca solo esta que hacer.
 
-Todos los comandos se corren desde la raiz del repo, en la maquina del mantenedor, en el checkout de la rama con la migracion y dentro de `devenv shell`. Los de "en el servidor" pasan por `infra/oci/scripts/admin-ssh.sh` (Bastion, entra como `opc`). Los valores de ejemplo (nombres de contenedor, rutas) son los de produccion hoy: si algo cambio, corregilo antes de copiar. Lo que no pudimos confirmar leyendo el repo dice "a confirmar en el ensayo".
+Todos los comandos se corren desde la raiz del repo, en la maquina del mantenedor, en el checkout de la rama con la migracion y dentro de `devenv shell`. Los de "en el servidor" pasan por `infra/oci/scripts/admin-ssh.sh` (Bastion, entra como `opc`). Los valores de ejemplo (nombres de contenedor, rutas) son los de produccion hoy: si algo cambio, corregilo antes de copiar. Lo que antes decia "a confirmar en el ensayo" se confirmo en el ensayo del 2026-12-10 contra un backup real.
 
 El corte NO se hace el dia de un alter ni en las horas previas. Hasta que se haga, la filtracion entre orgs sigue abierta: no lo dejes para siempre.
 
@@ -36,7 +36,7 @@ infra/oci/scripts/admin-ssh.sh "sudo docker exec alter-tracker-backup-1 sh -c 'r
 sha256sum "/tmp/$BACKUP"
 ```
 
-`gzip -t` tiene que dar `OK` y los dos `sha256sum` tienen que coincidir. A confirmar en el ensayo: que `admin-ssh.sh` deje pasar un binario por stdout sin corromperlo (si el hash no coincide, es eso: bajalo con tu perfil `DEFAULT` de OCI, `oci os object get --namespace ax7nqesq2qs0 --bucket-name alter-tracker-backend-db-backups --name "$BACKUP" --file "/tmp/$BACKUP"`).
+`gzip -t` tiene que dar `OK` y los dos `sha256sum` tienen que coincidir. En el ensayo del 2026-12-10 coincidieron: `admin-ssh.sh` pasa el binario por stdout sin corromperlo. Si alguna vez no coinciden, bajalo con tu perfil `DEFAULT` de OCI: `oci os object get --namespace ax7nqesq2qs0 --bucket-name alter-tracker-backend-db-backups --name "$BACKUP" --file "/tmp/$BACKUP"`.
 
 Es un dump de produccion con datos de personas: bajalo solo a tu maquina y borralo al terminar el paso 7.
 
@@ -83,8 +83,10 @@ Guarda lo que dice el reporte de la copia en el PR (conteos, no nombres).
 
 ```bash
 env DATABASE_URL="postgresql+psycopg://$DBUSER:rehearsal@127.0.0.1:55432/alter_event_tracker" \
-  JWT_SIGNING_KEY=ensayo alembic upgrade head
+  JWT_SIGNING_KEY=ensayo uv run alembic upgrade head
 ```
+
+Va con `uv run`, como `db-migrate`: `alembic` no esta en el `PATH` de `devenv shell`.
 
 Esperado: alembic imprime antes `Context impl PostgresqlImpl` y `Will assume transactional DDL`, y la ultima linea es `Running upgrade 0026 -> 0027, guests per organization`. Si en cambio ves `RAISE EXCEPTION` con `Migration 0027 cannot continue` o `Migration 0027 verification failed`, es el fallo que describe la Parte 2: la migracion corre en una sola transaccion, asi que la copia queda como estaba. Resolve la causa y repeti desde el paso 3 (el restore pisa la copia).
 
@@ -108,7 +110,32 @@ Si `diff` muestra algo que no podes explicar con esa lista, no hay corte.
 
 ### 6. Prueba la app contra la copia
 
-A confirmar en el ensayo: levanta la API con `DATABASE_URL` apuntando a la copia (`dev-backend` sirve) y entra con un usuario de cada org: la lista de guests de cada una tiene que mostrar solo los suyos. El comando exacto depende de que usuarios haya en la copia.
+Levanta la API contra la copia en otra terminal, en un puerto libre:
+
+```bash
+env DATABASE_URL="postgresql+psycopg://$DBUSER:rehearsal@127.0.0.1:55432/alter_event_tracker" \
+  JWT_SIGNING_KEY=ensayo uv run uvicorn app.main:app --host 127.0.0.1 --port 8765
+```
+
+No hace falta la password de nadie: con la misma `JWT_SIGNING_KEY` se firma un token para cualquier usuario de la copia. Elegi un miembro de cada org que no sea `SITE_ADMIN` (la consulta da uno por org, con su cantidad de guests):
+
+```bash
+docker exec guests-rehearsal psql -U "$DBUSER" -d alter_event_tracker -At -c "
+  select distinct on (o.id) o.id, o.slug, u.username, (select count(*) from guests g where g.org_id = o.id)
+  from organizations o join user_organizations uo on uo.org_id = o.id join users u on u.id = uo.user_id
+  left join user_roles ur on ur.id = u.role_id
+  where not u.is_disabled and coalesce(ur.name, 'USER') <> 'SITE_ADMIN' order by o.id, u.id"
+```
+
+Para cada fila (`ORG` es el id, `NAME` el username):
+
+```bash
+TOKEN=$(JWT_SIGNING_KEY=ensayo DATABASE_URL=unused uv run python -c \
+  "from app.core.security import create_access_token as c; print(c({'sub': '$NAME', 'role': 'USER'}))")
+curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8765/organizations/$ORG/guests/" | jq .total
+```
+
+Bien: `total` igual a la cantidad de guests de esa org en la consulta, la suma de todas igual a `guests` en `counts-after.txt`, un `GET /organizations/$ORG/guests/<id de un guest de otra org>` da 404 y la lista de otra org con ese token da 403. Corta la API (Ctrl-C) antes del paso 7.
 
 ### 7. Borra la copia
 
