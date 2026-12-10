@@ -194,6 +194,7 @@ MEETUP_EXAMPLE = {
     "location_label": None,
     "latitude": None,
     "longitude": None,
+    "pending_requests_count": 2,
 }
 
 MEETUP_EXAMPLE_2 = {
@@ -207,6 +208,7 @@ MEETUP_EXAMPLE_2 = {
     "location_label": None,
     "latitude": None,
     "longitude": None,
+    "pending_requests_count": 0,
 }
 
 MEETUP_EXAMPLE_FINALIZED = {
@@ -220,6 +222,7 @@ MEETUP_EXAMPLE_FINALIZED = {
     "location_label": None,
     "latitude": None,
     "longitude": None,
+    "pending_requests_count": 0,
 }
 
 MEETUP_EXAMPLE_PAID = {
@@ -233,6 +236,7 @@ MEETUP_EXAMPLE_PAID = {
     "location_label": None,
     "latitude": None,
     "longitude": None,
+    "pending_requests_count": 0,
 }
 
 MEETUP_EXAMPLE_WITH_LOCATION = {

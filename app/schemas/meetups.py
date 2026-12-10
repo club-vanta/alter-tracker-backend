@@ -29,6 +29,8 @@ class MeetupPublic(BaseModel):
 
     Returned when fetching meetup details. The mazmo_meetup_url is the
     source URL used for syncing RSVPs from the Mazmo platform.
+    pending_requests_count is how many registration requests from the
+    website wait for staff.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -45,6 +47,7 @@ class MeetupPublic(BaseModel):
     location_label: str | None
     latitude: float | None
     longitude: float | None
+    pending_requests_count: int
 
 
 class MeetupLocationUpdate(BaseModel):

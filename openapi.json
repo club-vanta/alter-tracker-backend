@@ -4954,7 +4954,8 @@
                       "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-cordoba-4217",
                       "date": "2024-03-23T19:00:00Z",
                       "is_finalized": false,
-                      "requires_payment": false
+                      "requires_payment": false,
+                      "pending_requests_count": 2
                     }
                   }
                 }
@@ -5120,7 +5121,8 @@
                           "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-bsas-4320",
                           "date": "2024-04-15T20:00:00Z",
                           "is_finalized": false,
-                          "requires_payment": false
+                          "requires_payment": false,
+                          "pending_requests_count": 0
                         },
                         {
                           "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
@@ -5128,7 +5130,8 @@
                           "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-cordoba-4217",
                           "date": "2024-03-23T19:00:00Z",
                           "is_finalized": false,
-                          "requires_payment": false
+                          "requires_payment": false,
+                          "pending_requests_count": 2
                         }
                       ]
                     }
@@ -5251,7 +5254,8 @@
                       "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-cordoba-4217",
                       "date": "2024-03-23T19:00:00Z",
                       "is_finalized": false,
-                      "requires_payment": false
+                      "requires_payment": false,
+                      "pending_requests_count": 2
                     }
                   }
                 }
@@ -7038,7 +7042,8 @@
                       "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-bsas-paid-4321",
                       "date": "2024-04-15T20:00:00Z",
                       "is_finalized": false,
-                      "requires_payment": true
+                      "requires_payment": true,
+                      "pending_requests_count": 0
                     }
                   }
                 }
@@ -7211,7 +7216,8 @@
                       "requires_payment": false,
                       "location_label": "Club Vanta, Palermo, Buenos Aires",
                       "latitude": -34.5875,
-                      "longitude": -58.4306
+                      "longitude": -58.4306,
+                      "pending_requests_count": 2
                     }
                   },
                   "cleared": {
@@ -7222,7 +7228,8 @@
                       "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-cordoba-4217",
                       "date": "2024-03-23T19:00:00Z",
                       "is_finalized": false,
-                      "requires_payment": false
+                      "requires_payment": false,
+                      "pending_requests_count": 2
                     }
                   }
                 }
@@ -7381,7 +7388,8 @@
                       "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-cordoba-4217",
                       "date": "2024-03-23T19:00:00Z",
                       "is_finalized": false,
-                      "requires_payment": false
+                      "requires_payment": false,
+                      "pending_requests_count": 2
                     }
                   }
                 }
@@ -7527,7 +7535,8 @@
                       "date": "2024-03-23T19:00:00Z",
                       "is_finalized": true,
                       "finalized_at": "2024-03-23T23:59:00Z",
-                      "requires_payment": false
+                      "requires_payment": false,
+                      "pending_requests_count": 0
                     }
                   }
                 }
@@ -7672,7 +7681,8 @@
                       "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-cordoba-4217",
                       "date": "2024-03-23T19:00:00Z",
                       "is_finalized": false,
-                      "requires_payment": false
+                      "requires_payment": false,
+                      "pending_requests_count": 2
                     }
                   }
                 }
@@ -13010,6 +13020,434 @@
           }
         ]
       }
+    },
+    "/organizations/{org_id}/meetups/{meetup_id}/registration-requests": {
+      "get": {
+        "tags": [
+          "registration-requests"
+        ],
+        "summary": "List a meetup's registration requests, with signals",
+        "description": "The meetup's requests, newest first; ?status= keeps one status.\n\nEach comes with signals about its phone: the org's guest with that\nnumber (if any), whether they are banned or already going, and how many\ntimes the number asked before (and was rejected). 404 if the meetup is\nnot of this org.",
+        "operationId": "list_registration_requests_organizations__org_id__meetups__meetup_id__registration_requests_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "meetup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Meetup Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RegistrationStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Requests, newest first, with signals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RegistrationRequestOut"
+                  },
+                  "title": "Response List Registration Requests Organizations  Org Id  Meetups  Meetup Id  Registration Requests Get"
+                },
+                "examples": {
+                  "requests": {
+                    "summary": "One pending request",
+                    "value": [
+                      {
+                        "id": "aa11bb22-cc33-4d44-8e55-ff6677889900",
+                        "alias": "Lu",
+                        "phone": "+5491144445555",
+                        "referred_by": "Caro",
+                        "status": "pending",
+                        "created_at": "2026-12-08T21:15:00Z",
+                        "signals": {
+                          "guest_banned": false,
+                          "already_rsvped": false,
+                          "previous_requests": 1,
+                          "previous_rejected": 0
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_credentials": {
+                    "summary": "Missing or invalid JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meetup or request not found in this organization",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_found": {
+                    "summary": "Same answer for another org, another meetup or a missing id",
+                    "value": {
+                      "detail": "Cannot find meetup f1e2d3c4-b5a6-4789-9abc-def012345678 in this organization. List the meetup's requests via GET /organizations/{org_id}/meetups/f1e2d3c4-b5a6-4789-9abc-def012345678/registration-requests."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/meetups/{meetup_id}/registration-requests/{request_id}/approve": {
+      "post": {
+        "tags": [
+          "registration-requests"
+        ],
+        "summary": "Approve a registration request: the person goes on the list",
+        "description": "Approve a pending request, under the org lock: the guest with that\nphone (created from the alias if none) gets a WEB RSVP to the meetup.\n\n409 \"already_decided\" if another staff member decided it first,\n\"meetup_finalized\" after the night, \"guest_banned\" if the phone's\nguest is banned (lift the ban first). 404 if the request is not of\nthis org and meetup.",
+        "operationId": "approve_registration_request_organizations__org_id__meetups__meetup_id__registration_requests__request_id__approve_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "meetup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Meetup Id"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request decided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationRequestOut"
+                },
+                "examples": {
+                  "approved": {
+                    "summary": "Approved: the guest is on the list",
+                    "value": {
+                      "id": "aa11bb22-cc33-4d44-8e55-ff6677889900",
+                      "alias": "Lu",
+                      "phone": "+5491144445555",
+                      "referred_by": "Caro",
+                      "status": "approved",
+                      "created_at": "2026-12-08T21:15:00Z",
+                      "decided_at": "2026-12-09T10:00:00Z",
+                      "decided_by_id": 2,
+                      "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
+                      "signals": {
+                        "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
+                        "guest_banned": false,
+                        "already_rsvped": true,
+                        "previous_requests": 1,
+                        "previous_rejected": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_credentials": {
+                    "summary": "Missing or invalid JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meetup or request not found in this organization",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_found": {
+                    "summary": "Same answer for another org, another meetup or a missing id",
+                    "value": {
+                      "detail": "Cannot find meetup f1e2d3c4-b5a6-4789-9abc-def012345678 in this organization. List the meetup's requests via GET /organizations/{org_id}/meetups/f1e2d3c4-b5a6-4789-9abc-def012345678/registration-requests."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot decide",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "already_decided": {
+                    "summary": "Another staff member decided first",
+                    "value": {
+                      "detail": "already_decided"
+                    }
+                  },
+                  "meetup_finalized": {
+                    "summary": "The meetup is finalized",
+                    "value": {
+                      "detail": "meetup_finalized"
+                    }
+                  },
+                  "guest_banned": {
+                    "summary": "The phone's guest is banned; lift the ban first",
+                    "value": {
+                      "detail": "guest_banned"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/meetups/{meetup_id}/registration-requests/{request_id}/reject": {
+      "post": {
+        "tags": [
+          "registration-requests"
+        ],
+        "summary": "Reject a registration request",
+        "description": "Reject a pending request. Only its status changes; nobody is told. 409 \"already_decided\", 404 as approve.",
+        "operationId": "reject_registration_request_organizations__org_id__meetups__meetup_id__registration_requests__request_id__reject_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "meetup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Meetup Id"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request decided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationRequestOut"
+                },
+                "examples": {
+                  "approved": {
+                    "summary": "Approved: the guest is on the list",
+                    "value": {
+                      "id": "aa11bb22-cc33-4d44-8e55-ff6677889900",
+                      "alias": "Lu",
+                      "phone": "+5491144445555",
+                      "referred_by": "Caro",
+                      "status": "approved",
+                      "created_at": "2026-12-08T21:15:00Z",
+                      "decided_at": "2026-12-09T10:00:00Z",
+                      "decided_by_id": 2,
+                      "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
+                      "signals": {
+                        "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
+                        "guest_banned": false,
+                        "already_rsvped": true,
+                        "previous_requests": 1,
+                        "previous_rejected": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_credentials": {
+                    "summary": "Missing or invalid JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meetup or request not found in this organization",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_found": {
+                    "summary": "Same answer for another org, another meetup or a missing id",
+                    "value": {
+                      "detail": "Cannot find meetup f1e2d3c4-b5a6-4789-9abc-def012345678 in this organization. List the meetup's requests via GET /organizations/{org_id}/meetups/f1e2d3c4-b5a6-4789-9abc-def012345678/registration-requests."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot decide",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "already_decided": {
+                    "summary": "Another staff member decided first",
+                    "value": {
+                      "detail": "already_decided"
+                    }
+                  },
+                  "meetup_finalized": {
+                    "summary": "The meetup is finalized",
+                    "value": {
+                      "detail": "meetup_finalized"
+                    }
+                  },
+                  "guest_banned": {
+                    "summary": "The phone's guest is banned; lift the ban first",
+                    "value": {
+                      "detail": "guest_banned"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -15678,6 +16116,10 @@
               }
             ],
             "title": "Longitude"
+          },
+          "pending_requests_count": {
+            "type": "integer",
+            "title": "Pending Requests Count"
           }
         },
         "type": "object",
@@ -15693,10 +16135,11 @@
           "excerpt",
           "location_label",
           "latitude",
-          "longitude"
+          "longitude",
+          "pending_requests_count"
         ],
         "title": "MeetupPublic",
-        "description": "Public representation of a meetup.\n\nReturned when fetching meetup details. The mazmo_meetup_url is the\nsource URL used for syncing RSVPs from the Mazmo platform."
+        "description": "Public representation of a meetup.\n\nReturned when fetching meetup details. The mazmo_meetup_url is the\nsource URL used for syncing RSVPs from the Mazmo platform.\npending_requests_count is how many registration requests from the\nwebsite wait for staff."
       },
       "MeetupStatsPublic": {
         "properties": {
@@ -16790,6 +17233,148 @@
         ],
         "title": "RegistrationCreateRequest",
         "description": "Body of POST /integrations/registrations, sent by the website's Worker.\n\nphone is taken as the person wrote it; the backend normalizes it to\nE.164. Both consents must be true. An empty referred_by is null."
+      },
+      "RegistrationRequestOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "alias": {
+            "type": "string",
+            "title": "Alias"
+          },
+          "phone": {
+            "type": "string",
+            "title": "Phone"
+          },
+          "referred_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referred By"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RegistrationStatus"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Id"
+          },
+          "guest_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Id"
+          },
+          "signals": {
+            "$ref": "#/components/schemas/RegistrationSignalsPublic"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "alias",
+          "phone",
+          "referred_by",
+          "status",
+          "created_at",
+          "decided_at",
+          "decided_by_id",
+          "guest_id",
+          "signals"
+        ],
+        "title": "RegistrationRequestOut",
+        "description": "A registration request as staff see it in Velvet, with its signals."
+      },
+      "RegistrationSignalsPublic": {
+        "properties": {
+          "guest_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Id"
+          },
+          "guest_banned": {
+            "type": "boolean",
+            "title": "Guest Banned"
+          },
+          "already_rsvped": {
+            "type": "boolean",
+            "title": "Already Rsvped"
+          },
+          "previous_requests": {
+            "type": "integer",
+            "title": "Previous Requests"
+          },
+          "previous_rejected": {
+            "type": "integer",
+            "title": "Previous Rejected"
+          }
+        },
+        "type": "object",
+        "required": [
+          "guest_id",
+          "guest_banned",
+          "already_rsvped",
+          "previous_requests",
+          "previous_rejected"
+        ],
+        "title": "RegistrationSignalsPublic",
+        "description": "What staff should know about the request's phone before deciding."
+      },
+      "RegistrationStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected",
+          "expired"
+        ],
+        "title": "RegistrationStatus",
+        "description": "State of a registration request from the website. EXPIRED: still pending when the meetup was finalized."
       },
       "ResetPasswordRequest": {
         "properties": {

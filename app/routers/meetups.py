@@ -105,7 +105,7 @@ from app.schemas import (
 )
 from app.services.mazmo import MazmoAPIError, MazmoClient, MazmoNetworkError
 from app.services.payment import PaymentStanding, payment_standing
-from app.services.registrations import expire_pending_requests
+from app.services.registrations import expire_pending_requests, pending_requests_counts
 from app.services.sync import sync_guests
 from app.services.visits import prior_visits_by_guest
 from app.services.weather import (
@@ -156,6 +156,14 @@ def _get_meetup_or_404_in_org(
             ),
         )
     return meetup
+
+
+def _meetup_public(session: Session, meetup: Meetup, *, pending_requests_count: int | None = None) -> MeetupPublic:
+    """A meetup as every meetup route returns it, with its pending registration requests counted."""
+    if pending_requests_count is None:
+        pending_requests_count = pending_requests_counts(session, [meetup.id])[meetup.id]
+    fields = {name: getattr(meetup, name) for name in MeetupPublic.model_fields if name != "pending_requests_count"}
+    return MeetupPublic(**fields, pending_requests_count=pending_requests_count)
 
 
 def _raise_if_finalized(meetup: Meetup) -> None:
@@ -237,7 +245,7 @@ async def create_meetup(
     session: Session = Depends(get_session),
     staff: User = Depends(get_org_member),
     settings: Settings = Depends(get_settings),
-) -> Meetup:
+) -> MeetupPublic:
     """
     Create a new meetup linked to a Mazmo event thread.
 
@@ -305,7 +313,7 @@ async def create_meetup(
         requires_payment=meetup.requires_payment,
     )
 
-    return meetup
+    return _meetup_public(session, meetup)
 
 
 # -- List meetups -------------------------------------------------------------
@@ -326,9 +334,10 @@ async def list_meetups(
     meetups = session.exec(
         select(Meetup).where(Meetup.org_id == org_id).order_by(Meetup.date.desc())  # type: ignore[attr-defined]
     ).all()
+    pending = pending_requests_counts(session, [m.id for m in meetups])
     return MeetupListResponse(
         total=len(meetups),
-        meetups=[MeetupPublic.model_validate(m) for m in meetups],
+        meetups=[_meetup_public(session, m, pending_requests_count=pending[m.id]) for m in meetups],
     )
 
 
@@ -346,9 +355,9 @@ async def get_meetup(
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
     _staff: User = Depends(get_org_member),
-) -> Meetup:
+) -> MeetupPublic:
     """Get a single meetup by ID."""
-    return _get_meetup_or_404_in_org(session, meetup_id, org_id)
+    return _meetup_public(session, _get_meetup_or_404_in_org(session, meetup_id, org_id))
 
 
 # -- Sync guests --------------------------------------------------------------
@@ -1176,7 +1185,7 @@ async def enable_payment_requirement(
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
     staff: User = Depends(get_org_admin),
-) -> Meetup:
+) -> MeetupPublic:
     """
     Mark a meetup as requiring payment. Check-in will be blocked for any
     guest without has_paid=True from this point forward.
@@ -1221,7 +1230,7 @@ async def enable_payment_requirement(
         meetup_name=meetup.name,
         org_id=str(org_id),
     )
-    return meetup
+    return _meetup_public(session, meetup)
 
 
 # -- Set or clear the meetup location -------------------------------------------
@@ -1268,7 +1277,7 @@ async def update_meetup_location(
     admin: User = Depends(get_org_admin),
     settings: Settings = Depends(get_settings),
     session_factory: SessionFactory = Depends(get_session_factory),
-) -> Meetup:
+) -> MeetupPublic:
     """
     Set the venue of a meetup (label, latitude and longitude together) or
     clear it by sending all three as null.
@@ -1312,7 +1321,7 @@ async def update_meetup_location(
         org_id=str(org_id),
         cleared=meetup.location_label is None,
     )
-    return meetup
+    return _meetup_public(session, meetup)
 
 
 # -- Disable payment requirement ------------------------------------------------
@@ -1329,7 +1338,7 @@ async def disable_payment_requirement(
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
     staff: User = Depends(get_org_admin),
-) -> Meetup:
+) -> MeetupPublic:
     """
     Mark a meetup as no longer requiring payment. Check-in is no longer
     blocked by has_paid for this meetup.
@@ -1372,7 +1381,7 @@ async def disable_payment_requirement(
         meetup_name=meetup.name,
         org_id=str(org_id),
     )
-    return meetup
+    return _meetup_public(session, meetup)
 
 
 # -- Finalize meetup ----------------------------------------------------------
@@ -1389,7 +1398,7 @@ async def finalize_meetup(
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
     staff: User = Depends(get_org_admin),
-) -> Meetup:
+) -> MeetupPublic:
     """
     Mark a meetup as finalized. No further check-ins or syncs will be allowed.
 
@@ -1434,7 +1443,7 @@ async def finalize_meetup(
         org_id=str(org_id),
         expired_requests=expired,
     )
-    return meetup
+    return _meetup_public(session, meetup)
 
 
 # -- Un-finalize meetup -------------------------------------------------------
@@ -1451,7 +1460,7 @@ async def unfinalize_meetup(
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
     staff: User = Depends(get_org_admin),
-) -> Meetup:
+) -> MeetupPublic:
     """
     Revert a meetup's finalized status (for example, finalized by accident).
 
@@ -1490,7 +1499,7 @@ async def unfinalize_meetup(
         meetup_name=meetup.name,
         org_id=str(org_id),
     )
-    return meetup
+    return _meetup_public(session, meetup)
 
 
 # -- Weather ------------------------------------------------------------------

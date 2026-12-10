@@ -30,7 +30,14 @@ from app.models.models import (
 )
 from app.services.mazmo import MazmoAPIError, MazmoNetworkError
 from app.services.mazmo_event import MazmoEventDetails
-from tests.conftest import make_guest, make_meetup, make_org_member, make_rsvp
+from tests.conftest import (
+    make_api_token,
+    make_guest,
+    make_meetup,
+    make_org_member,
+    make_registration_request,
+    make_rsvp,
+)
 
 # -- Shared fixture -----------------------------------------------------------
 
@@ -2448,3 +2455,37 @@ def test_add_walkin_returns_prior_visits(
 
     assert resp.status_code == status.HTTP_201_CREATED
     assert resp.json()["prior_visits"] == 2
+
+
+def test_meetup_detail_and_list_include_pending_requests_count(
+    client: TestClient, admin_headers: dict, session: Session, org: Organization, admin_user: User
+):
+    """WHY: Velvet shows a badge with the pending requests of each meetup."""
+    token, _ = make_api_token(session, org=org, created_by=admin_user)
+    busy = make_meetup(session, org=org, name="Busy", mazmo_meetup_url="https://mazmo.net/c/busy-1")
+    quiet = make_meetup(session, org=org, name="Quiet", mazmo_meetup_url="https://mazmo.net/c/quiet-2")
+    make_registration_request(session, meetup=busy, token=token, phone="+5491144445555")
+    make_registration_request(session, meetup=busy, token=token, phone="+5491155556666")
+    make_registration_request(session, meetup=busy, token=token, phone="+5491166667777", status="rejected")
+
+    detail = client.get(f"/organizations/{org.id}/meetups/{busy.id}", headers=admin_headers).json()
+    listed = {
+        m["id"]: m for m in client.get(f"/organizations/{org.id}/meetups/", headers=admin_headers).json()["meetups"]
+    }
+
+    assert detail["pending_requests_count"] == 2
+    assert listed[str(busy.id)]["pending_requests_count"] == 2
+    assert listed[str(quiet.id)]["pending_requests_count"] == 0
+
+
+def test_finalize_response_has_zero_pending_after_expiring(
+    client: TestClient, admin_headers: dict, session: Session, org: Organization, meetup: Meetup, admin_user: User
+):
+    """WHY: Velvet writes the finalize response to its cache; the count must already reflect the expiry."""
+    token, _ = make_api_token(session, org=org, created_by=admin_user)
+    make_registration_request(session, meetup=meetup, token=token, phone="+5491144445555")
+
+    resp = client.patch(f"/organizations/{org.id}/meetups/{meetup.id}/finalize", headers=admin_headers)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json()["pending_requests_count"] == 0

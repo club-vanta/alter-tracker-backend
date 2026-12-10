@@ -60,3 +60,90 @@ CREATE_REGISTRATION_RESPONSES: dict[int | str, dict[str, Any]] = {
     ),
     **_single(422, "Invalid field", "invalid_phone", "Not a usable phone number", {"detail": "invalid_phone"}),
 }
+
+REQUEST_EXAMPLE = {
+    "id": "aa11bb22-cc33-4d44-8e55-ff6677889900",
+    "alias": "Lu",
+    "phone": "+5491144445555",
+    "referred_by": "Caro",
+    "status": "pending",
+    "created_at": "2026-12-08T21:15:00Z",
+    "decided_at": None,
+    "decided_by_id": None,
+    "guest_id": None,
+    "signals": {
+        "guest_id": None,
+        "guest_banned": False,
+        "already_rsvped": False,
+        "previous_requests": 1,
+        "previous_rejected": 0,
+    },
+}
+
+_401_JWT = _single(
+    401,
+    "Not authenticated",
+    "invalid_credentials",
+    "Missing or invalid JWT",
+    {"detail": "Could not validate credentials"},
+)
+_404_REQUEST = _single(
+    404,
+    "Meetup or request not found in this organization",
+    "not_found",
+    "Same answer for another org, another meetup or a missing id",
+    {
+        "detail": (
+            "Cannot find meetup f1e2d3c4-b5a6-4789-9abc-def012345678 in this organization. List the meetup's "
+            "requests via GET /organizations/{org_id}/meetups/"
+            "f1e2d3c4-b5a6-4789-9abc-def012345678/registration-requests."
+        )
+    },
+)
+
+LIST_REGISTRATION_REQUESTS_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **_single(200, "Requests, newest first, with signals", "requests", "One pending request", [REQUEST_EXAMPLE]),
+    **_401_JWT,
+    **_404_REQUEST,
+}
+
+DECIDE_REGISTRATION_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **_single(
+        200,
+        "Request decided",
+        "approved",
+        "Approved: the guest is on the list",
+        {
+            **REQUEST_EXAMPLE,
+            "status": "approved",
+            "decided_at": "2026-12-09T10:00:00Z",
+            "decided_by_id": 2,
+            "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
+            "signals": {
+                **REQUEST_EXAMPLE["signals"],
+                "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
+                "already_rsvped": True,
+            },
+        },
+    ),
+    **_401_JWT,
+    **_404_REQUEST,
+    409: {
+        "description": "Cannot decide",
+        "content": {
+            "application/json": {
+                "examples": {
+                    "already_decided": {
+                        "summary": "Another staff member decided first",
+                        "value": {"detail": "already_decided"},
+                    },
+                    "meetup_finalized": {"summary": "The meetup is finalized", "value": {"detail": "meetup_finalized"}},
+                    "guest_banned": {
+                        "summary": "The phone's guest is banned; lift the ban first",
+                        "value": {"detail": "guest_banned"},
+                    },
+                }
+            }
+        },
+    },
+}

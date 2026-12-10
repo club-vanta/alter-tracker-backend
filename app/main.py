@@ -17,6 +17,7 @@ from app.routers import (
     meta,
     organizations,
     public,
+    registration_requests,
     staff,
     stats,
     users,
@@ -161,3 +162,4 @@ app.include_router(meta.router)
 app.include_router(public.router)
 app.include_router(api_tokens.router)
 app.include_router(integrations.router)
+app.include_router(registration_requests.router)
