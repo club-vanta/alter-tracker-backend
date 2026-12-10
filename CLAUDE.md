@@ -134,6 +134,12 @@ Un guest pertenece a una sola org (`Guest.org_id`). Toda ruta que recibe un `gue
 guest = get_guest_in_org_or_404(session, org_id, guest_id)
 ```
 
+### Telefonos, lock por org e integraciones
+
+- Un telefono se normaliza solo con `normalize_phone` (`app/services/phone.py`: E.164, moviles argentinos siempre `+549...`) y se loguea o se escribe en un `reason` solo con `mask_phone`.
+- Toda escritura que puede chocar con una fusion o una sincronizacion de la misma org (`_sync_rsvps`, la fusion de guests, la aprobacion de una solicitud, un cambio de telefono) empieza con `lock_org(session, org_id)` (`app/services/org_lock.py`, advisory lock de transaccion) y hace un solo commit, que lo suelta.
+- Las rutas de integraciones (`/integrations/...`, `/api-tokens/verify`) se autentican con `require_token_permission(...)` o `get_token_principal`, nunca con `get_current_user`. Un API token no pasa por ninguna ruta con JWT.
+
 ### HTTP status codes
 
 | Situación | Status |
@@ -568,7 +574,7 @@ infra/oci/scripts/admin-ssh.sh 'sudo docker exec -e PYTHONPATH=/app alter-tracke
 ## Reglas importantes
 
 1. **Soft delete siempre**: nunca `DELETE` de `users`, usar `is_disabled`.
-2. **Sync idempotente**: el upsert NUNCA sobrescribe `has_arrived`, `arrival_time`, `arrival_order`, `checked_in_by_id`, ni `guest_type`.
+2. **Sync idempotente**: el upsert NUNCA sobrescribe `has_arrived`, `arrival_time`, `arrival_order`, `checked_in_by_id`, ni `guest_type`. Solo cancela RSVPs con `source = MAZMO`; un RSVP `WEB` que mazmo lista pasa a `MAZMO`, y un `WALKIN` nunca cambia.
 3. **Audit trail atómico**: EventLog en el mismo commit que el cambio de estado.
 4. **Row locking en check-in**: `.with_for_update()` para prevenir check-ins duplicados concurrentes.
 5. **Domain types**: `MazmoUserId` para IDs de Mazmo, `int` para IDs internos.
@@ -608,16 +614,19 @@ Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no expli
 **Tests**
 
 - La base de tests se arma con `SQLModel.metadata.create_all`, no con las migraciones: lo que solo esta en una migracion (`ondelete`, `server_default`, triggers) no existe en los tests. Declararlo tambien en el modelo, o hacerlo explicito en el SQL (un `DELETE` en vez de confiar en `CASCADE`, un `now()` en vez del default).
-- Un test que espera `IntegrityError` en un `flush()` deja rota la transaccion del fixture `session` (warning "transaction already deassociated" al final). Hacer el flush dentro de `with pytest.raises(IntegrityError), session.begin_nested():`, que solo deshace el savepoint. El nombre de la constraint esta en `exc.orig.diag.constraint_name`.
+- Un test que espera `IntegrityError` en un `flush()` deja rota la transaccion del fixture `session` (warning "transaction already deassociated" al final). Hacer el flush dentro de `with pytest.raises(IntegrityError), session.begin_nested():`, que solo deshace el savepoint. El nombre de la constraint esta en `exc.orig.diag.constraint_name`. Que la fila sea nueva (`_violated_constraint` de `tests/test_guest_org_integrity.py`): modificar dentro del savepoint un objeto ya flusheado lo deja sucio y vuelve el warning.
 - Los mappers ya estan configurados (y sus warnings ya salieron) cuando corre un test: un test de `configure_mappers()` sin warnings tiene que correr en un subprocess (ver `tests/test_guest_org_integrity.py`).
 - Un guest es de una sola org. Un RSVP o EventLog de otra org necesita un guest de esa org: `make_guest(session, org=...)`. Sin `org=`, `make_guest` usa "test-org" y el FK compuesto `fk_meetup_rsvps_guest_org` falla con `ForeignKeyViolation`.
 - El fixture `staff_user` no es miembro de ninguna org: contra una ruta con `get_org_member` da 403. Usar el fixture `org_staff_headers` (lo suma como STAFF a `org`), o sumarlo con `make_org_member` antes de usar sus headers.
-- Para probar una rama `except IntegrityError` que llama `session.rollback()`, hacer `monkeypatch` de `session.commit` (que lance el error) y de `session.rollback` (no-op): el rollback real cierra la transaccion del test y deja el SAWarning "transaction already deassociated". El `orig` puede ser un `SimpleNamespace(diag=SimpleNamespace(constraint_name=...))`.
+- Para probar una rama `except IntegrityError` que llama `session.rollback()`, hacer `monkeypatch` de `session.commit` (que lance el error) y de `session.rollback` (no-op): el rollback real cierra la transaccion del test y deja el SAWarning "transaction already deassociated". El `orig` puede ser un `SimpleNamespace(diag=SimpleNamespace(constraint_name=...))`. Con el rollback no-op el cambio pendiente sigue en la sesion: si la rama `except` hace una consulta, el autoflush lo vuelve a escribir y falla otra vez. Esa consulta va dentro de `with session.no_autoflush:` (ver `_phone_owner_id` en `app/routers/guests.py`).
+- Un advisory lock de transaccion en tests queda tomado hasta el final del test (el `commit` de la app no cierra la transaccion del fixture). Para probar que una operacion lo respeta, tomarlo desde una segunda conexion de `test_engine` y usar `SET LOCAL lock_timeout` con `session.begin_nested()` (ver `test_merge_waits_for_org_lock`); las filas del test no son visibles desde esa conexion, asi que los locks de fila se prueban mirando el SQL (`FOR SHARE`, `FOR UPDATE`) con un listener `before_cursor_execute`.
+- Algunos tests comparan el body exacto de una respuesta (por ejemplo `test_set_location_returns_200_with_the_saved_body_when_the_inline_fetch_hits_a_database_error` en `tests/test_meetup_weather.py`): un campo nuevo en `MeetupPublic` u otro schema los rompe. Correr la suite completa, no solo los tests de la tarea, antes de commitear.
 - Un test de "no toca la otra org" puede pasar sin el filtro por `org_id`: un dict por `mazmo_user_id` se queda con la ultima fila, que suele ser la de la org correcta. Crear el guest de la otra org despues del propio, o darle a la otra org una cuenta que la propia no tiene, y comprobar que el test falla al sacar el filtro.
 - Los fakes de `MazmoClient.fetch_user_by_username` tienen que ser `MazmoUserWithId` reales (con `MazmoAvatarEntry`), no `SimpleNamespace`: el router llama `as_entry()` para escribir el perfil con `write_mazmo_profiles`.
 
 **Migraciones**
 
-- Una base armada con las migraciones no es igual a los modelos: `compare_metadata` sobre `alembic upgrade head` muestra drift viejo (`ondelete` de las FKs a `users`, las FKs con `CASCADE` a `organizations` en `user_organizations` y `organization_bans`, `ix_event_log_guest_meetup`, `ix_guest_displayname_history_guest_recorded`, `ix_user_organizations_org_id`, `uq_organization_bans_org_guest`). Revisar cada op de un `--autogenerate` y borrar las que no son del cambio. Para probar una migracion contra el esquema de produccion, correr la cadena real en una base descartable (`alembic upgrade <rev anterior>`, sembrar, `alembic upgrade head`), no solo el test con `create_all`.
+- Una base armada con las migraciones no es igual a los modelos: `compare_metadata` sobre `alembic upgrade head` muestra drift viejo (`ondelete` de las FKs a `users`, las FKs con `CASCADE` a `organizations` en `user_organizations` y `organization_bans`, `ix_event_log_guest_meetup`, `ix_guest_displayname_history_guest_recorded`, `ix_user_organizations_org_id`). Por eso `alembic check` sale con error aunque el cambio no tenga drift: para ver lo propio, imprimir las ops de `compare_metadata` contra la base migrada y descartar esa lista. Revisar cada op de un `--autogenerate` y borrar las que no son del cambio. Para probar una migracion contra el esquema de produccion, correr la cadena real en una base descartable (`alembic upgrade <rev anterior>`, sembrar, `alembic upgrade head`), no solo el test con `create_all`.
+- Los tests de una migracion vieja (`test_migration_0027.py`) bajan primero las posteriores con `run_downgrades_after` (`tests/migration_helpers.py`): si no, su `downgrade()` corre sobre un esquema mas nuevo (columnas que ya no existen, FKs que dependen de `uq_guests_id_org_id`). Cada migracion nueva solo tiene que tener un `downgrade()` que funcione.
 - `alembic` no esta en el `PATH` de `devenv shell` (y `devenv shell -- alembic` intenta ejecutar el directorio `alembic/`). Contra otra base: `env DATABASE_URL=... uv run alembic upgrade head`, como hace `db-migrate`.
 - En un bloque `DO $$ ... $$`, una variable con el mismo nombre que una columna de una tabla consultada (por ejemplo `n`) da `column reference is ambiguous`. Usar nombres que no choquen.
