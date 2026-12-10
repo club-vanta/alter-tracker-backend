@@ -149,6 +149,20 @@ class MazmoUserWithId(NamedTuple):
     banned: bool
     deleted: bool
 
+    def as_entry(self) -> MazmoUserEntry:
+        """This lookup without mazmo_user_id, in the shape the batch endpoint returns."""
+        return MazmoUserEntry(
+            username=self.username,
+            displayname=self.displayname,
+            avatar=self.avatar,
+            age=self.age,
+            gender=self.gender,
+            pronoun=self.pronoun,
+            suspended=self.suspended,
+            banned=self.banned,
+            deleted=self.deleted,
+        )
+
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 

@@ -6,9 +6,10 @@ GET /organizations/{org_id}/events/meetups/{id}    -> events at a meetup (org me
 GET /organizations/{org_id}/events/guests/{id}     -> events for a guest (org member; staff: bans only)
 GET /organizations/{org_id}/events/staff/{id}      -> events by a staff member (org member; staff: own only)
 
-Global guest events (org_id NULL: GUEST_CREATED, GUEST_MAZMO_LINKED,
-GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED) are included for guests
-related to the org - those with an RSVP to one of its meetups or a ban in it.
+Every event carries the org_id of the organization it happened in, and an
+org's log shows only its own events. Guest events (GUEST_CREATED,
+GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED)
+belong to the org of the guest.
 
 All endpoints support filtering by:
   - type: Event type(s) comma-separated (see EventType in app/models/models.py for the full list)
@@ -22,17 +23,14 @@ from datetime import datetime
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import selectinload
-from sqlmodel import Session, and_, col, or_, select
+from sqlmodel import Session, col, select
 
 from app.core.database import get_session
 from app.core.deps import get_org_admin, get_org_member
 from app.models.models import (
     EventLog,
     EventType,
-    Guest,
     Meetup,
-    MeetupRsvp,
-    OrganizationBan,
     OrgRole,
     PossibleRoles,
     User,
@@ -44,6 +42,7 @@ from app.openapi_examples.events_examples import (
     LIST_MEETUP_EVENTS_RESPONSES,
     LIST_STAFF_EVENTS_RESPONSES,
 )
+from app.routers.guest_access import get_guest_in_org_or_404
 from app.schemas.events import (
     EventActorPublic,
     EventGuestPublic,
@@ -92,24 +91,10 @@ def _org_scope(org_id: uuid.UUID):
     """
     WHERE clause for "events visible in this org's audit log".
 
-    Org-scoped events match on org_id. Global guest events (org_id NULL)
-    match when the guest is related to the org: RSVPed to one of its
-    meetups, or currently banned in it. Without this, global events like
-    GUEST_DISPLAYNAME_CHANGED could never show up in any org's audit log.
+    Every event carries the org_id of the organization it happened in, so
+    the scope is that column and nothing else.
     """
-    related_guest_ids = (
-        select(MeetupRsvp.guest_id)
-        .join(Meetup, col(Meetup.id) == col(MeetupRsvp.meetup_id))
-        .where(Meetup.org_id == org_id)
-        .union(select(OrganizationBan.guest_id).where(OrganizationBan.org_id == org_id))
-    )
-    return or_(
-        col(EventLog.org_id) == org_id,
-        and_(
-            col(EventLog.org_id).is_(None),
-            col(EventLog.guest_id).in_(related_guest_ids),
-        ),
-    )
+    return col(EventLog.org_id) == org_id
 
 
 def _build_event_query(
@@ -342,16 +327,7 @@ async def list_guest_events(
       - Staff (org member): Can only see BAN/UNBAN events (need to know who's banned)
       - Org admin / SITE_ADMIN: Can see all events for this guest in this org
     """
-    guest = session.get(Guest, guest_id)
-    if not guest:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=(
-                f"Guest with id={guest_id} not found. "
-                f"They may not have RSVPed to any meetup yet. "
-                f"List all guests via GET /guests/ to find valid IDs."
-            ),
-        )
+    get_guest_in_org_or_404(session, org_id, guest_id)
 
     if not _is_org_admin(current_user, org_id, session):
         if type:

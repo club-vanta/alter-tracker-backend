@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import JSON, Column, DateTime, Integer
+from sqlalchemy import DDL, JSON, Column, DateTime, ForeignKeyConstraint, Integer, UniqueConstraint, event
 from sqlmodel import Field, Relationship, SQLModel
 
 if TYPE_CHECKING:
@@ -230,11 +230,11 @@ class GuestDisplaynameSource(StrEnum):
     SYNC: the Mazmo sync detected a different displayname than what we
     had stored, or inserted a brand new guest with this as its first
     value. MANUAL_EDIT: a staff/admin actively set it - either by
-    editing an existing guest via PATCH /guests/{id}, or by registering
-    a new one via POST /guests/mazmo or POST /guests/manual (there is no
+    editing an existing guest via PATCH /organizations/{org_id}/guests/{id}, or by registering
+    a new one via POST /organizations/{org_id}/guests/mazmo or /organizations/{org_id}/guests/manual (there is no
     better-fitting source for "a human set this value directly").
     MAZMO_LINK: the value was set/overwritten by linking a Mazmo profile
-    to a guest via PATCH /guests/{id}/link-mazmo. BACKFILL: historical
+    to a guest via PATCH /organizations/{org_id}/guests/{id}/link-mazmo. BACKFILL: historical
     entry created by the migration that introduced this table, for
     guests that already existed at that point; recorded_at is the
     migration's run time, not the guest's real creation time, because
@@ -313,14 +313,16 @@ class User(SQLModel, table=True):
 
 class Organization(SQLModel, table=True):
     """
-    An organization scopes meetups, events, and bans.
+    An organization scopes guests, meetups, events, and bans.
 
-    Each org has its own guest list (via meetup RSVPs), its own ban list,
-    and its own event log. Users access orgs via user_organizations with
-    a per-org role (STAFF or ADMIN).
+    Each org has its own guest list, its own ban list, and its own event
+    log. Users access orgs via user_organizations with a per-org role
+    (STAFF or ADMIN).
 
-    Guests themselves are global - the same guest identity can appear in
-    multiple organizations.
+    Guests belong to exactly one org: the same person in two orgs is two
+    Guest rows, which may share a Mazmo account (and so a MazmoProfile).
+    Composite foreign keys on (id, org_id) keep RSVPs, bans and events
+    from pointing to a guest or meetup of another org.
     """
 
     __tablename__ = "organizations"  # type: ignore[assignment]
@@ -386,11 +388,28 @@ class MeetupRsvp(SQLModel, table=True):
     """
 
     __tablename__ = "meetup_rsvps"  # type: ignore[assignment]
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["meetup_id", "org_id"],
+            ["meetups.id", "meetups.org_id"],
+            name="fk_meetup_rsvps_meetup_org",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["guest_id", "org_id"],
+            ["guests.id", "guests.org_id"],
+            name="fk_meetup_rsvps_guest_org",
+            ondelete="CASCADE",
+        ),
+    )
 
-    meetup_id: uuid.UUID = Field(foreign_key="meetups.id", primary_key=True)
+    meetup_id: uuid.UUID = Field(primary_key=True)
     # Indexed on its own: the PK leads with meetup_id, so "all RSVPs of one
     # guest" (the guest profile attendance list) could not use it.
-    guest_id: uuid.UUID = Field(foreign_key="guests.id", primary_key=True, index=True)
+    guest_id: uuid.UUID = Field(primary_key=True, index=True)
+    # Copy of the meetup's org. Both composite FKs include it, so the
+    # meetup and the guest of an RSVP always belong to the same org.
+    org_id: uuid.UUID = Field(index=True)
 
     rsvp_time: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     cancelled_rsvp: bool = Field(default=False)
@@ -413,8 +432,9 @@ class MeetupRsvp(SQLModel, table=True):
     # payment gate. Set manually by an org admin, never by Mazmo sync.
     guest_type: str = Field(default=GuestType.NORMAL.value, max_length=16, index=True)
 
-    guest: "Guest" = Relationship(back_populates="rsvps")
-    meetup: "Meetup" = Relationship(back_populates="rsvps")
+    # Both relationships write org_id (it is in both composite FKs).
+    guest: "Guest" = Relationship(back_populates="rsvps", sa_relationship_kwargs={"overlaps": "meetup,rsvps"})
+    meetup: "Meetup" = Relationship(back_populates="rsvps", sa_relationship_kwargs={"overlaps": "guest,rsvps"})
     # Two FKs to users.id on this table now (checked_in_by_id, paid_by_id),
     # so each relationship must explicitly pick its own FK column or
     # SQLAlchemy can't tell them apart.
@@ -426,42 +446,54 @@ class MeetupRsvp(SQLModel, table=True):
 
 class Guest(SQLModel, table=True):
     """
-    Core identity of a guest, optionally linked to a Mazmo account.
+    A guest of one organization, optionally linked to a Mazmo account.
 
     PK is an internal UUID, independent of Mazmo - it never changes even
     if a guest is linked, unlinked, or re-linked to a different Mazmo
-    account over time. mazmo_user_id/mazmo_handle are nullable: a guest
-    created via POST /guests/manual has neither until someone links one
-    via PATCH /guests/{id}/link-mazmo.
+    account over time. mazmo_user_id/mazmo_handle are nullable: a manual
+    guest has neither until someone links one via link-mazmo.
+
+    Each org has its own guests: the same Mazmo account can be a guest of
+    several orgs (one row per org, unique on (org_id, mazmo_user_id)).
+    displayname, instagram_username and mazmo_handle are the org's data.
+    The Mazmo profile is shared by account (see MazmoProfile).
 
     displayname is highly mutable; mazmo_handle is effectively constant
     while a guest is linked.
     """
 
     __tablename__ = "guests"  # type: ignore[assignment]
+    __table_args__ = (
+        UniqueConstraint("org_id", "mazmo_user_id", name="uq_guests_org_mazmo_user_id"),
+        # Target of the composite FKs from meetup_rsvps, organization_bans
+        # and event_log.
+        UniqueConstraint("id", "org_id", name="uq_guests_id_org_id"),
+    )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    mazmo_user_id: MazmoUserId | None = Field(default=None, unique=True, index=True, sa_type=Integer)
+    org_id: uuid.UUID = Field(foreign_key="organizations.id", index=True)
+    mazmo_user_id: MazmoUserId | None = Field(default=None, index=True, sa_type=Integer)
     mazmo_handle: str | None = Field(default=None, index=True)
     displayname: str
     instagram_username: str | None = Field(default=None, max_length=64)
 
-    # See Guest/Meetup comment in models - both rsvps and meetups relationships
-    # are intentional (different use cases, same underlying data).
+    # rsvps and org_bans write org_id, which other relationships write too.
     rsvps: list["MeetupRsvp"] = Relationship(
-        back_populates="guest",
-        sa_relationship_kwargs={"overlaps": "meetups,guests"},
+        back_populates="guest", sa_relationship_kwargs={"overlaps": "meetup,rsvps"}
     )
-
-    meetups: list["Meetup"] = Relationship(
-        back_populates="guests",
-        link_model=MeetupRsvp,
-        sa_relationship_kwargs={"overlaps": "guest,rsvps,meetup"},
+    org_bans: list["OrganizationBan"] = Relationship(
+        back_populates="guest", sa_relationship_kwargs={"overlaps": "bans,org"}
     )
-
-    org_bans: list["OrganizationBan"] = Relationship(back_populates="guest")
     displayname_history: list["GuestDisplaynameHistory"] = Relationship(back_populates="guest")
-    mazmo_profile: Optional["GuestMazmoProfile"] = Relationship(back_populates="guest")
+    # Joined by Mazmo account, not by guest: guests of several orgs with the
+    # same account share one profile. Read-only, written via MazmoProfile.
+    mazmo_profile: Optional["MazmoProfile"] = Relationship(
+        sa_relationship_kwargs={
+            "primaryjoin": "foreign(Guest.mazmo_user_id) == MazmoProfile.mazmo_user_id",
+            "uselist": False,
+            "viewonly": True,
+        }
+    )
 
 
 class Meetup(SQLModel, table=True):
@@ -473,6 +505,8 @@ class Meetup(SQLModel, table=True):
     """
 
     __tablename__ = "meetups"  # type: ignore[assignment]
+    # Target of the composite FKs from meetup_rsvps and event_log.
+    __table_args__ = (UniqueConstraint("id", "org_id", name="uq_meetups_id_org_id"),)
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     org_id: uuid.UUID = Field(foreign_key="organizations.id", index=True)
@@ -496,15 +530,9 @@ class Meetup(SQLModel, table=True):
 
     org: Organization = Relationship(back_populates="meetups")
 
+    # Writes org_id, which MeetupRsvp.guest and Guest.rsvps write too.
     rsvps: list["MeetupRsvp"] = Relationship(
-        back_populates="meetup",
-        sa_relationship_kwargs={"overlaps": "guests,meetups"},
-    )
-
-    guests: list["Guest"] = Relationship(
-        back_populates="meetups",
-        link_model=MeetupRsvp,
-        sa_relationship_kwargs={"overlaps": "guest,rsvps,meetup"},
+        back_populates="meetup", sa_relationship_kwargs={"overlaps": "guest,rsvps"}
     )
 
 
@@ -520,18 +548,28 @@ class OrganizationBan(SQLModel, table=True):
     """
 
     __tablename__ = "organization_bans"  # type: ignore[assignment]
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["guest_id", "org_id"],
+            ["guests.id", "guests.org_id"],
+            name="fk_organization_bans_guest_org",
+            ondelete="CASCADE",
+        ),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     org_id: uuid.UUID = Field(foreign_key="organizations.id", index=True)
-    guest_id: uuid.UUID = Field(foreign_key="guests.id", index=True)
+    # The composite FK above makes the guest a guest of this org.
+    guest_id: uuid.UUID = Field(index=True)
     banned_by_id: int | None = Field(default=None, foreign_key="users.id")
     banned_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
     )
     reason: str = Field(max_length=500)
 
-    org: Organization = Relationship(back_populates="bans")
-    guest: Guest = Relationship(back_populates="org_bans")
+    # Both relationships write org_id (guest through the composite FK).
+    org: Organization = Relationship(back_populates="bans", sa_relationship_kwargs={"overlaps": "guest,org_bans"})
+    guest: Guest = Relationship(back_populates="org_bans", sa_relationship_kwargs={"overlaps": "bans,org"})
     banned_by: Optional["User"] = Relationship()
 
 
@@ -560,7 +598,7 @@ class GuestDisplaynameHistory(SQLModel, table=True):
     __tablename__ = "guest_displayname_history"  # type: ignore[assignment]
 
     id: int | None = Field(default=None, primary_key=True)
-    guest_id: uuid.UUID = Field(foreign_key="guests.id", index=True)
+    guest_id: uuid.UUID = Field(foreign_key="guests.id", index=True, ondelete="CASCADE")
     displayname: str
     source: str = Field(max_length=16)
     actor_id: int | None = Field(default=None, foreign_key="users.id")
@@ -572,19 +610,18 @@ class GuestDisplaynameHistory(SQLModel, table=True):
     actor: Optional["User"] = Relationship()
 
 
-# ── Guest Mazmo Profile ──────────────────────────────────────────────────────
+# -- Mazmo Profile ------------------------------------------------------------
 
 
-class GuestMazmoProfile(SQLModel, table=True):
+class MazmoProfile(SQLModel, table=True):
     """
-    Snapshot of extended Mazmo profile data for a linked guest.
+    Snapshot of the public Mazmo profile of one Mazmo account.
 
-    1:1 with Guest - guest_id IS the primary key directly, not a
-    surrogate id. This is a new pattern in this codebase: the other
-    2-entity association tables (UserOrganization, MeetupRsvp) use a
-    composite PK of 2 FKs instead, but this is a genuine 1:1
-    relationship where guest_id already identifies the row without
-    ambiguity.
+    Global by account, not per org: the data is public on Mazmo, and
+    guests of several orgs with the same mazmo_user_id share this row
+    (Guest.mazmo_profile joins by mazmo_user_id). mazmo_user_id is the
+    primary key and is not a foreign key: a profile can exist while no
+    guest is linked to the account, and unlink-mazmo does not delete it.
 
     No history/versioning - unlike GuestDisplaynameHistory, this is a
     plain snapshot that gets overwritten on every sync or link-mazmo.
@@ -606,17 +643,19 @@ class GuestMazmoProfile(SQLModel, table=True):
     for a single admin-page image, no responsive-image use case exists
     yet.
 
-    synced_at records when this snapshot was last refreshed - this data
-    can drift from Mazmo's live state between syncs.
+    synced_at records when this snapshot was last refreshed. It is
+    internal and never leaves through the API: with a shared profile, it
+    would tell one org when another org synced a meetup with this person.
 
     mazmo_deleted marks an account removed from Mazmo. Once set, the
     sync stops overwriting avatar/age/gender/pronoun (Mazmo clears them
     for deleted accounts), so the last known values stay visible.
     """
 
-    __tablename__ = "guest_mazmo_profile"  # type: ignore[assignment]
+    __tablename__ = "mazmo_profiles"  # type: ignore[assignment]
 
-    guest_id: uuid.UUID = Field(foreign_key="guests.id", primary_key=True)
+    # An external id: no sequence, as in migration 0027.
+    mazmo_user_id: MazmoUserId = Field(primary_key=True, sa_type=Integer, sa_column_kwargs={"autoincrement": False})
     avatar_url: str | None = Field(default=None)
     age: int | None = Field(default=None)
     gender: str | None = Field(default=None, max_length=32)
@@ -628,8 +667,6 @@ class GuestMazmoProfile(SQLModel, table=True):
         default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
     )
 
-    guest: Guest = Relationship(back_populates="mazmo_profile")
-
 
 # -- Meetup Weather -----------------------------------------------------------
 
@@ -638,7 +675,7 @@ class MeetupWeather(SQLModel, table=True):
     """
     Weather of a meetup from 3 hours before its start through its first 6 hours, from Open-Meteo.
 
-    1:1 with Meetup - meetup_id IS the primary key, like GuestMazmoProfile.
+    1:1 with Meetup - meetup_id IS the primary key.
     A row is a snapshot that gets overwritten on refresh and deleted when the
     meetup's coordinates change (it no longer describes that place).
 
@@ -685,9 +722,15 @@ class EventLog(SQLModel, table=True):
     """
     Audit log entry for trackable events, scoped to an organization.
 
-    org_id is NULL only for global events: GUEST_CREATED, GUEST_MAZMO_LINKED,
-    GUEST_MAZMO_UNLINKED, and GUEST_DISPLAYNAME_CHANGED. All other event
-    types have an org_id.
+    Every event has an org_id, guest events included (the guest's org).
+
+    guest_id and meetup_id reference guests (id, org_id) and meetups
+    (id, org_id) through composite FKs, so an event never names a guest or
+    meetup of another org. Those FKs use ON DELETE SET NULL (guest_id) and
+    SET NULL (meetup_id): deleting a guest or meetup keeps the event and
+    its org_id. SQLAlchemy cannot express that column list, so the FKs are
+    created as raw DDL after create_all (see below) and the guest/meetup
+    relationships spell out their join.
     """
 
     __tablename__ = "event_log"  # type: ignore[assignment]
@@ -698,13 +741,48 @@ class EventLog(SQLModel, table=True):
         default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), index=True, nullable=False)
     )
 
-    org_id: uuid.UUID | None = Field(default=None, foreign_key="organizations.id", index=True)
+    org_id: uuid.UUID = Field(foreign_key="organizations.id", index=True)
     actor_id: int | None = Field(default=None, foreign_key="users.id")
-    guest_id: uuid.UUID | None = Field(default=None, foreign_key="guests.id", index=True)
-    meetup_id: uuid.UUID | None = Field(default=None, foreign_key="meetups.id", index=True)
+    guest_id: uuid.UUID | None = Field(default=None, index=True)
+    meetup_id: uuid.UUID | None = Field(default=None, index=True)
     reason: str | None = Field(default=None, max_length=500)
 
-    org: Optional["Organization"] = Relationship()
+    org: Organization = Relationship()
     actor: Optional["User"] = Relationship()
-    guest: Optional["Guest"] = Relationship()
-    meetup: Optional["Meetup"] = Relationship()
+    guest: Optional["Guest"] = Relationship(
+        sa_relationship_kwargs={"primaryjoin": "EventLog.guest_id == Guest.id", "foreign_keys": "[EventLog.guest_id]"}
+    )
+    meetup: Optional["Meetup"] = Relationship(
+        sa_relationship_kwargs={
+            "primaryjoin": "EventLog.meetup_id == Meetup.id",
+            "foreign_keys": "[EventLog.meetup_id]",
+        }
+    )
+
+
+# Composite FKs of event_log with a per-column ON DELETE SET NULL (PostgreSQL
+# 15+), which SQLAlchemy rejects in ForeignKeyConstraint. Hooked to the
+# metadata, not the table, so guests and meetups (and their (id, org_id)
+# unique constraints) already exist. Production gets them from migration
+# 0027. The constraints are dropped before drop_all: the metadata does not
+# know event_log depends on guests and meetups, so it may drop those first.
+event.listen(
+    SQLModel.metadata,
+    "after_create",
+    DDL(
+        "ALTER TABLE event_log "
+        "ADD CONSTRAINT fk_event_log_guest_org FOREIGN KEY (guest_id, org_id) "
+        "REFERENCES guests (id, org_id) ON DELETE SET NULL (guest_id), "
+        "ADD CONSTRAINT fk_event_log_meetup_org FOREIGN KEY (meetup_id, org_id) "
+        "REFERENCES meetups (id, org_id) ON DELETE SET NULL (meetup_id)"
+    ),
+)
+event.listen(
+    SQLModel.metadata,
+    "before_drop",
+    DDL(
+        "ALTER TABLE IF EXISTS event_log "
+        "DROP CONSTRAINT IF EXISTS fk_event_log_guest_org, "
+        "DROP CONSTRAINT IF EXISTS fk_event_log_meetup_org"
+    ),
+)

@@ -16,7 +16,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlmodel import Session, select
 
-from app.models.models import EventLog, EventType, GuestMazmoProfile, Meetup, MeetupRsvp, Organization, OrgRole, User
+from app.domain_types import MazmoUserId
+from app.models.models import EventLog, EventType, MazmoProfile, Meetup, MeetupRsvp, Organization, OrgRole, User
 from app.services.mazmo import MazmoAPIError, MazmoNetworkError
 from app.services.mazmo_event import MazmoEventDetails
 from tests.conftest import make_guest, make_meetup, make_org_member, make_rsvp
@@ -2169,8 +2170,8 @@ def test_meetup_guest_list_includes_mazmo_profile_when_linked_and_synced(
     """
     guest = make_guest(session, mazmo_user_id=801, mazmo_handle="synced_meetup_guest")
     session.add(
-        GuestMazmoProfile(
-            guest_id=guest.id,
+        MazmoProfile(
+            mazmo_user_id=MazmoUserId(801),
             avatar_url="https://cdn.mazmo.net/avatars/801/default.jpg",
             age=27,
             gender="female",
@@ -2205,7 +2206,7 @@ def test_meetup_guest_list_mazmo_profile_null_when_not_linked(
     meetup,
     org_staff_member,
 ):
-    """Verify mazmo_profile is null in the meetup guest list for a guest with no GuestMazmoProfile row."""
+    """Verify mazmo_profile is null in the meetup guest list for a guest with no MazmoProfile row."""
     guest = make_guest(session, mazmo_user_id=802, mazmo_handle="unsynced_meetup_guest")
     make_rsvp(session, meetup=meetup, guest=guest)
 
@@ -2233,7 +2234,7 @@ def test_walkin_guest_response_includes_mazmo_profile_when_linked_and_synced(
     hand-assembled way as list_meetup_guests - same gap, same fix.
     """
     guest = make_guest(session, mazmo_user_id=803, mazmo_handle="walkin_with_profile")
-    session.add(GuestMazmoProfile(guest_id=guest.id, age=45, mazmo_suspended=True))
+    session.add(MazmoProfile(mazmo_user_id=MazmoUserId(803), age=45, mazmo_suspended=True))
     session.flush()
 
     resp = client.post(
@@ -2262,7 +2263,7 @@ def test_meetup_guest_list_does_not_trigger_n_plus_1_for_mazmo_profile(
     """
     for i in range(810, 816):
         guest = make_guest(session, mazmo_user_id=i, mazmo_handle=f"meetup_guest{i}")
-        session.add(GuestMazmoProfile(guest_id=guest.id, age=i - 800))
+        session.add(MazmoProfile(mazmo_user_id=MazmoUserId(i), age=i - 800))
         make_rsvp(session, meetup=meetup, guest=guest)
     session.flush()
 
@@ -2282,7 +2283,7 @@ def test_meetup_guest_list_does_not_trigger_n_plus_1_for_mazmo_profile(
         event.remove(engine, "before_cursor_execute", _listener)
 
     assert resp.status_code == status.HTTP_200_OK
-    profile_statements = [s for s in statements if "guest_mazmo_profile" in s.lower()]
+    profile_statements = [s for s in statements if "mazmo_profiles" in s.lower()]
     assert len(profile_statements) == 1
 
 

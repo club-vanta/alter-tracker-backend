@@ -33,6 +33,9 @@ class GuestMazmoProfilePublic(BaseModel):
     is_banned field on GuestWithBanPublic). Prefixed even here to avoid
     that confusion once this is flattened into JSON. mazmo_deleted means
     the account no longer exists on Mazmo (its mazmo.net link 404s).
+
+    The profile is shared by every org with a guest on this account, so
+    the last-sync time is left out: it would tell one org when another synced.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -44,7 +47,6 @@ class GuestMazmoProfilePublic(BaseModel):
     mazmo_suspended: bool
     mazmo_banned: bool
     mazmo_deleted: bool
-    synced_at: datetime
 
 
 class GuestPublic(BaseModel):
@@ -82,7 +84,7 @@ class GuestWithBanPublic(GuestPublic):
 
 class GuestListResponse(BaseModel):
     """
-    Response for listing all known guests (global, no org context).
+    Response for listing the guests of one organization.
 
     Returns identity-only data. For RSVP state at a specific meetup,
     use the /organizations/{org_id}/meetups/{id}/guests endpoint instead.
@@ -177,7 +179,7 @@ class PaymentResponse(BaseModel):
 
 
 class CreateGuestRequest(BaseModel):
-    """Request body for creating a guest by Mazmo username (POST /guests/mazmo)."""
+    """Request body for creating a guest by Mazmo username (POST /organizations/{org_id}/guests/mazmo)."""
 
     username: str = Field(
         min_length=1,
@@ -190,7 +192,7 @@ class CreateGuestRequest(BaseModel):
 
 
 class CreateManualGuestRequest(BaseModel):
-    """Request body for creating a guest without a Mazmo account (POST /guests/manual)."""
+    """Request body for creating a guest without a Mazmo account (POST /organizations/{org_id}/guests/manual)."""
 
     displayname: str = Field(min_length=1, max_length=255)
     instagram_username: str | None = Field(default=None, max_length=64)

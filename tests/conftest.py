@@ -22,7 +22,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
-from sqlmodel import Session, SQLModel
+from sqlmodel import Session, SQLModel, select
 
 from app.core.config import get_settings
 from app.core.database import UTC_SESSION, get_session, get_session_factory
@@ -41,6 +41,8 @@ from app.models.models import (
     User,
     UserOrganization,
 )
+from app.schemas import MazmoAvatarEntry
+from app.services.mazmo import MazmoUserWithId
 from app.services.mazmo_event import MazmoEventDetails
 
 settings = get_settings()
@@ -250,7 +252,15 @@ def make_org(
     slug: str = "test-org",
     created_by_id: int | None = None,
 ) -> Organization:
-    """Helper to create an Organization directly in the test session."""
+    """
+    Helper to get or create an Organization by slug in the test session.
+
+    Returns the existing org when one with this slug exists, so make_guest
+    without an org and the `org` fixture share the same "test-org".
+    """
+    existing = session.exec(select(Organization).where(Organization.slug == slug)).first()
+    if existing is not None:
+        return existing
     org = Organization(
         id=uuid.uuid4(),
         name=name,
@@ -285,6 +295,7 @@ def make_org_member(
 def make_guest(
     session: Session,
     *,
+    org: Organization | None = None,
     mazmo_user_id: int | None = 1,
     mazmo_handle: str | None = "guestuser",
     displayname: str = "Guest User",
@@ -295,8 +306,13 @@ def make_guest(
 
     Defaults to a Mazmo-linked guest (matches most existing tests). Pass
     mazmo_user_id=None, mazmo_handle=None for a manual (no-Mazmo) guest.
+    Without org, the guest belongs to the default "test-org" (the same org
+    as the `org` fixture).
     """
+    if org is None:
+        org = make_org(session)
     guest = Guest(
+        org_id=org.id,
         mazmo_user_id=MazmoUserId(mazmo_user_id) if mazmo_user_id is not None else None,
         mazmo_handle=mazmo_handle,
         displayname=displayname,
@@ -357,6 +373,7 @@ def make_rsvp(
     rsvp = MeetupRsvp(
         meetup_id=meetup.id,
         guest_id=guest.id,
+        org_id=meetup.org_id,
         rsvp_time=rsvp_time or datetime.now(UTC),
         cancelled_rsvp=cancelled_rsvp,
         is_walkin=is_walkin,
@@ -458,6 +475,13 @@ def staff_headers(client: TestClient, staff_user: User) -> dict:
 
 
 @pytest.fixture()
+def org_staff_headers(client: TestClient, session: Session, staff_user: User, org: Organization) -> dict:
+    """Headers of `staff_user` as a STAFF member of the default `org`, for routes behind get_org_member."""
+    make_org_member(session, org=org, user=staff_user)
+    return get_auth_headers(client, "staff", "a-very-secure-passphrase")
+
+
+@pytest.fixture()
 def meetup(session: Session, org: Organization) -> Meetup:
     """Create a default test meetup in the default test org."""
     return make_meetup(session, org=org)
@@ -541,11 +565,11 @@ def mock_mazmo_for_guests():
         mock_instance = AsyncMock()
 
         # Default happy-path: cindydark found on Mazmo, full profile
-        mock_instance.fetch_user_by_username.return_value = SimpleNamespace(
-            mazmo_user_id=39119,
+        mock_instance.fetch_user_by_username.return_value = MazmoUserWithId(
+            mazmo_user_id=MazmoUserId(39119),
             username="cindydark",
             displayname="⚜️Lissandra⚜️",
-            avatar=SimpleNamespace(default="https://cdn.mazmo.net/avatars/39119/default.jpg"),
+            avatar=MazmoAvatarEntry(default="https://cdn.mazmo.net/avatars/39119/default.jpg"),
             age=29,
             gender="female",
             pronoun="she/her",

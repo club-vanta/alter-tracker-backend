@@ -7,7 +7,7 @@ covering edge cases in the data pipeline that are hard to trigger via the router
 from datetime import UTC, datetime
 
 import pytest
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.core.config import get_settings
 from app.domain_types import MazmoUserId
@@ -78,7 +78,7 @@ def test_build_rsvps_skips_entries_without_user_details(session: Session):
     settings = get_settings()
     syncer = GuestSyncer(session, settings, meetup)
 
-    alice = make_guest(session, mazmo_user_id=111, mazmo_handle="alice")
+    alice = make_guest(session, org=org, mazmo_user_id=111, mazmo_handle="alice")
 
     now = datetime.now(UTC)
     rsvps = {
@@ -107,8 +107,8 @@ def test_update_cancelled_rsvps_marks_missing_guests_as_cancelled(session: Sessi
     """
     org = make_org(session, name="Org 4", slug="org-4")
     meetup = make_meetup(session, org=org)
-    alice = make_guest(session, mazmo_user_id=501, mazmo_handle="alice_cancel")
-    bob = make_guest(session, mazmo_user_id=502, mazmo_handle="bob_cancel")
+    alice = make_guest(session, org=org, mazmo_user_id=501, mazmo_handle="alice_cancel")
+    bob = make_guest(session, org=org, mazmo_user_id=502, mazmo_handle="bob_cancel")
     alice_rsvp = make_rsvp(session, meetup=meetup, guest=alice)
     bob_rsvp = make_rsvp(session, meetup=meetup, guest=bob)
 
@@ -134,7 +134,7 @@ def test_update_cancelled_rsvps_reinstates_returning_guests(session: Session):
     """
     org = make_org(session, name="Org 5", slug="org-5")
     meetup = make_meetup(session, org=org)
-    alice = make_guest(session, mazmo_user_id=503, mazmo_handle="alice_return")
+    alice = make_guest(session, org=org, mazmo_user_id=503, mazmo_handle="alice_return")
     rsvp = make_rsvp(session, meetup=meetup, guest=alice)
     rsvp.cancelled_rsvp = True
     session.add(rsvp)
@@ -160,7 +160,7 @@ def test_update_cancelled_rsvps_only_affects_current_meetup(session: Session):
     org = make_org(session, name="Org 6", slug="org-6")
     meetup_a = make_meetup(session, org=org, name="Meetup A", mazmo_meetup_url="https://mazmo.net/test/meetup-a-601")
     meetup_b = make_meetup(session, org=org, name="Meetup B", mazmo_meetup_url="https://mazmo.net/test/meetup-b-601")
-    alice = make_guest(session, mazmo_user_id=601, mazmo_handle="alice_scope")
+    alice = make_guest(session, org=org, mazmo_user_id=601, mazmo_handle="alice_scope")
     rsvp_a = make_rsvp(session, meetup=meetup_a, guest=alice)
     rsvp_b = make_rsvp(session, meetup=meetup_b, guest=alice)
 
@@ -186,7 +186,7 @@ def test_update_cancelled_rsvps_skips_walkins(session: Session):
     """
     org = make_org(session, name="Org 7", slug="org-7")
     meetup = make_meetup(session, org=org)
-    walkin = make_guest(session, mazmo_user_id=701, mazmo_handle="walkin_skip")
+    walkin = make_guest(session, org=org, mazmo_user_id=701, mazmo_handle="walkin_skip")
     rsvp = make_rsvp(session, meetup=meetup, guest=walkin)
     rsvp.is_walkin = True
     session.add(rsvp)
@@ -371,7 +371,9 @@ def test_new_guest_via_sync_creates_initial_history_row(session: Session):
     settings = get_settings()
     syncer = GuestSyncer(session, settings, meetup)
 
-    syncer._upsert_guests([Guest(mazmo_user_id=MazmoUserId(801), mazmo_handle="newguest", displayname="New Guest")])
+    syncer._upsert_guests(
+        [Guest(org_id=org.id, mazmo_user_id=MazmoUserId(801), mazmo_handle="newguest", displayname="New Guest")]
+    )
 
     guest = session.exec(select(Guest).where(Guest.mazmo_user_id == 801)).one()
     history = session.exec(select(GuestDisplaynameHistory).where(GuestDisplaynameHistory.guest_id == guest.id)).all()
@@ -381,13 +383,36 @@ def test_new_guest_via_sync_creates_initial_history_row(session: Session):
     assert history[0].actor_id is None
 
 
+def test_new_anonymized_guest_via_sync_creates_initial_history_row(session: Session):
+    """
+    Verify that an account Mazmo already anonymized, seen for the first time,
+    is inserted with one SYNC history row holding the name Mazmo sent.
+
+    WHY: anonymized accounts go through the insert-only branch of the upsert;
+    a first sighting there must still start the guest's history.
+    """
+    org = make_org(session, name="Org 8b", slug="org-8b")
+    meetup = make_meetup(session, org=org)
+    syncer = GuestSyncer(session, get_settings(), meetup)
+
+    syncer._upsert_guests(
+        [Guest(org_id=org.id, mazmo_user_id=MazmoUserId(802), mazmo_handle="gone", displayname="a1b2c3")],
+        frozenset({MazmoUserId(802)}),
+    )
+
+    guest = session.exec(select(Guest).where(Guest.mazmo_user_id == 802)).one()
+    history = session.exec(select(GuestDisplaynameHistory).where(GuestDisplaynameHistory.guest_id == guest.id)).all()
+    assert guest.displayname == "a1b2c3"
+    assert [(h.source, h.displayname) for h in history] == [(GuestDisplaynameSource.SYNC, "a1b2c3")]
+
+
 def test_sync_never_downgrades_manual_or_link_history(session: Session):
     """
     Verify sync always reflects Mazmo's value, even over a more recent
     manual edit.
 
     WHY: Sync has no awareness of GuestDisplaynameHistory rows created
-    by PATCH /guests/{id} or link-mazmo. If Mazmo reports a different
+    by PATCH /organizations/{org_id}/guests/{id} or link-mazmo. If Mazmo reports a different
     name than what we have, sync writes a new SYNC row regardless of who
     or what set the current value - it does not try to "protect" a
     manual edit. Placed here (service-level) rather than via HTTP so the
@@ -396,7 +421,7 @@ def test_sync_never_downgrades_manual_or_link_history(session: Session):
     """
     org = make_org(session, name="Org 10", slug="org-10")
     meetup = make_meetup(session, org=org)
-    guest = make_guest(session, mazmo_user_id=902, mazmo_handle="edited", displayname="Manually Set Name")
+    guest = make_guest(session, org=org, mazmo_user_id=902, mazmo_handle="edited", displayname="Manually Set Name")
     session.add(
         GuestDisplaynameHistory(
             guest_id=guest.id,
@@ -410,7 +435,7 @@ def test_sync_never_downgrades_manual_or_link_history(session: Session):
     settings = get_settings()
     syncer = GuestSyncer(session, settings, meetup)
     syncer._upsert_guests(
-        [Guest(mazmo_user_id=MazmoUserId(902), mazmo_handle="edited", displayname="Mazmo Reported Name")]
+        [Guest(org_id=org.id, mazmo_user_id=MazmoUserId(902), mazmo_handle="edited", displayname="Mazmo Reported Name")]
     )
 
     session.refresh(guest)
@@ -419,7 +444,7 @@ def test_sync_never_downgrades_manual_or_link_history(session: Session):
     history = session.exec(
         select(GuestDisplaynameHistory)
         .where(GuestDisplaynameHistory.guest_id == guest.id)
-        .order_by(GuestDisplaynameHistory.recorded_at)
+        .order_by(col(GuestDisplaynameHistory.recorded_at))
     ).all()
     assert len(history) == 2
     assert history[0].source == GuestDisplaynameSource.MANUAL_EDIT
@@ -432,8 +457,8 @@ def test_sync_concurrent_upserts_do_not_create_duplicate_history_rows(session: S
     Verify that two upserts proposing the same new displayname for the
     same guest only produce one history row, not two.
 
-    WHY: Guest is a global (not per-org) table, so two syncs of
-    different meetups that share a guest could run close together. True
+    WHY: two syncs of different meetups of the same org share that
+    org's guests and could run close together. True
     concurrent requests cannot be reproduced with a single test
     session/transaction (same limitation already noted for check-in
     concurrency in tests/test_meetups.py - see the comment block above
@@ -445,12 +470,16 @@ def test_sync_concurrent_upserts_do_not_create_duplicate_history_rows(session: S
     """
     org = make_org(session, name="Org 9", slug="org-9")
     meetup = make_meetup(session, org=org)
-    guest = make_guest(session, mazmo_user_id=901, mazmo_handle="racer", displayname="Old Name")
+    guest = make_guest(session, org=org, mazmo_user_id=901, mazmo_handle="racer", displayname="Old Name")
     settings = get_settings()
     syncer = GuestSyncer(session, settings, meetup)
 
-    syncer._upsert_guests([Guest(mazmo_user_id=MazmoUserId(901), mazmo_handle="racer", displayname="New Name")])
-    syncer._upsert_guests([Guest(mazmo_user_id=MazmoUserId(901), mazmo_handle="racer", displayname="New Name")])
+    syncer._upsert_guests(
+        [Guest(org_id=org.id, mazmo_user_id=MazmoUserId(901), mazmo_handle="racer", displayname="New Name")]
+    )
+    syncer._upsert_guests(
+        [Guest(org_id=org.id, mazmo_user_id=MazmoUserId(901), mazmo_handle="racer", displayname="New Name")]
+    )
 
     history = session.exec(select(GuestDisplaynameHistory).where(GuestDisplaynameHistory.guest_id == guest.id)).all()
     assert len(history) == 1

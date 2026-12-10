@@ -65,7 +65,11 @@ def _rsvp(
 ) -> MeetupRsvp:
     """An RSVP; minutes after the start makes it an arrival at that time."""
     n = next(_ids)
-    guest = make_guest(session, mazmo_user_id=n, mazmo_handle=f"guest{n}", displayname=displayname or f"Guest {n}")
+    org = session.get(Organization, meetup.org_id)
+    assert org is not None
+    guest = make_guest(
+        session, org=org, mazmo_user_id=n, mazmo_handle=f"guest{n}", displayname=displayname or f"Guest {n}"
+    )
     if minutes is not None:
         kwargs.update(has_arrived=True, arrival_time=meetup.date + timedelta(minutes=minutes))
     rsvp = make_rsvp(session, meetup=meetup, guest=guest, rsvp_time=meetup.date - timedelta(days=1), **kwargs)
@@ -87,7 +91,7 @@ def _ban(
     event_type: EventType = EventType.BAN,
 ) -> EventLog:
     n = next(_ids)
-    guest = make_guest(session, mazmo_user_id=n, mazmo_handle=f"banned{n}", displayname=displayname)
+    guest = make_guest(session, org=org, mazmo_user_id=n, mazmo_handle=f"banned{n}", displayname=displayname)
     event = EventLog(
         event_type=event_type,
         timestamp=when,

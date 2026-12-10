@@ -38,6 +38,7 @@ from sqlmodel import Session, col, delete, select
 
 from app.core.config import Settings, get_settings
 from app.core.database import SessionFactory, get_session, get_session_factory
+from app.core.db_errors import violated_constraint
 from app.core.deps import get_org_admin, get_org_member
 from app.models.models import (
     EventLog,
@@ -76,6 +77,7 @@ from app.openapi_examples.meetups_examples import (
     UPDATE_LOCATION_REQUEST_EXAMPLES,
     UPDATE_LOCATION_RESPONSES,
 )
+from app.routers.guest_access import get_guest_in_org_or_404
 from app.schemas import (
     AttendanceStats,
     CancellationStats,
@@ -120,6 +122,8 @@ from app.services.weather import (
     weather_status,
     weather_too_early_detail,
 )
+
+RSVP_PKEY_CONSTRAINT = "meetup_rsvps_pkey"
 
 log = structlog.get_logger(__name__)
 router = APIRouter(tags=["meetups"])
@@ -567,26 +571,18 @@ async def add_walkin_guest(
     Manually add a guest who has a Mazmo profile but didn't RSVP to this event.
 
     Creates a MeetupRsvp row with the current time as rsvp_time.
-    The guest must already exist in the system (fetched via a previous sync
-    for any meetup, or visible in GET /guests/).
+    The guest must already belong to this organization (fetched via a sync of
+    one of its meetups, or registered via POST /organizations/{org_id}/guests/mazmo
+    or /organizations/{org_id}/guests/manual).
 
-    Returns 404 if the guest doesn't exist in the system.
+    Returns 404 if the guest isn't in this organization.
     Returns 409 if the guest already has an RSVP for this meetup.
     Returns 409 if the meetup is finalized.
     """
     meetup = _get_meetup_or_404_in_org(session, meetup_id, org_id)
     _raise_if_finalized(meetup)
 
-    guest = session.get(Guest, guest_id)
-    if not guest:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=(
-                f"Cannot add walk-in: guest id={guest_id} does not exist in the system. "
-                f"Register them first via POST /guests/mazmo, POST /guests/manual, or sync "
-                f"a meetup they've RSVPed to."
-            ),
-        )
+    guest = get_guest_in_org_or_404(session, org_id, guest_id)
 
     existing = session.exec(
         select(MeetupRsvp).where(MeetupRsvp.meetup_id == meetup_id).where(MeetupRsvp.guest_id == guest_id)
@@ -602,6 +598,7 @@ async def add_walkin_guest(
         )
 
     rsvp = MeetupRsvp(
+        org_id=org_id,
         meetup_id=meetup_id,
         guest_id=guest_id,
         rsvp_time=datetime.now(UTC),
@@ -621,8 +618,12 @@ async def add_walkin_guest(
     session.add(event)
     try:
         session.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         session.rollback()
+        # Only the primary key means "already has an RSVP". Anything else, such
+        # as fk_meetup_rsvps_guest_org, is a bug and must not read as a duplicate.
+        if violated_constraint(exc) != RSVP_PKEY_CONSTRAINT:
+            raise
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
@@ -710,8 +711,7 @@ async def checkin_guest(
                 f"Cannot check in: guest '{rsvp.guest.displayname}' (id={guest_id}) "
                 f"is already checked in. They arrived at {rsvp.arrival_time} "
                 f"(arrival #{rsvp.arrival_order}). "
-                f"To undo this, use PATCH /organizations/{org_id}/meetups/{meetup_id}"
-                f"/guests/{guest_id}/undo-checkin."
+                f"To undo this, use PATCH /organizations/{org_id}/meetups/{meetup_id}/guests/{guest_id}/undo-checkin."
             ),
         )
 
@@ -721,9 +721,10 @@ async def checkin_guest(
             detail=(
                 f"Cannot check in: guest '{rsvp.guest.displayname}' (id={guest_id}) "
                 f"has not paid the entrance fee for '{meetup.name}'. "
-                f"Mark the payment first via PATCH /organizations/{org_id}/meetups/{meetup_id}"
-                f"/guests/{guest_id}/payment, or reclassify them via PATCH /organizations/{org_id}"
-                f"/meetups/{meetup_id}/guests/{guest_id}/type if they should be exempt."
+                f"Mark the payment first via PATCH "
+                f"/organizations/{org_id}/meetups/{meetup_id}/guests/{guest_id}/payment, "
+                f"or reclassify them via PATCH /organizations/{org_id}/meetups/{meetup_id}/guests/{guest_id}/type "
+                f"if they should be exempt."
             ),
         )
 
@@ -1011,8 +1012,7 @@ async def mark_guest_paid(
             detail=(
                 f"Cannot mark payment: guest '{rsvp.guest.displayname}' (id={guest_id}) "
                 f"already paid at {rsvp.paid_at}. "
-                f"To undo this, use PATCH /organizations/{org_id}/meetups/{meetup_id}"
-                f"/guests/{guest_id}/payment/undo."
+                f"To undo this, use PATCH /organizations/{org_id}/meetups/{meetup_id}/guests/{guest_id}/payment/undo."
             ),
         )
 

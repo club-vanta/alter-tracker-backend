@@ -107,13 +107,23 @@ def _reset_org_activity(session: Session, org: Organization) -> None:
     session.flush()
 
 
-def _upsert_guest(session: Session, key: str, displayname: str) -> Guest:
+def _upsert_guest(session: Session, org: Organization, key: str, displayname: str) -> Guest:
     handle = f"e2e.{key}"
     guest = session.exec(
-        select(Guest).where(Guest.instagram_username == handle, col(Guest.mazmo_user_id).is_(None))
+        select(Guest).where(
+            Guest.org_id == org.id,
+            Guest.instagram_username == handle,
+            col(Guest.mazmo_user_id).is_(None),
+        )
     ).first()
     if guest is None:
-        guest = Guest(mazmo_user_id=None, mazmo_handle=None, displayname=displayname, instagram_username=handle)
+        guest = Guest(
+            org_id=org.id,
+            mazmo_user_id=None,
+            mazmo_handle=None,
+            displayname=displayname,
+            instagram_username=handle,
+        )
     guest.displayname = displayname
     session.add(guest)
     session.flush()
@@ -138,7 +148,7 @@ def seed_e2e(session: Session, password: str, now: datetime | None = None) -> Se
         membership.role = org_role
         session.add(membership)
 
-    guests = {key: _upsert_guest(session, key, name) for key, name in GUESTS.items()}
+    guests = {key: _upsert_guest(session, org, key, name) for key, name in GUESTS.items()}
 
     meetups: dict[str, SeededMeetup] = {}
     for key, name, requires_payment in (("door", "E2E Door", True), ("closing", "E2E Closing", False)):
@@ -152,7 +162,14 @@ def seed_e2e(session: Session, password: str, now: datetime | None = None) -> Se
         session.add(meetup)
         session.flush()
         for guest in guests.values():
-            session.add(MeetupRsvp(meetup_id=meetup.id, guest_id=guest.id, rsvp_time=now - timedelta(days=2)))
+            session.add(
+                MeetupRsvp(
+                    meetup_id=meetup.id,
+                    guest_id=guest.id,
+                    org_id=org.id,
+                    rsvp_time=now - timedelta(days=2),
+                )
+            )
         meetups[key] = {
             "id": str(meetup.id),
             "name": name,

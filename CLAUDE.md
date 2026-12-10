@@ -126,6 +126,14 @@ staff: User = Depends(get_approved_user)
 admin: User = Depends(get_admin_user)
 ```
 
+### Guests por organizacion
+
+Un guest pertenece a una sola org (`Guest.org_id`). Toda ruta que recibe un `guest_id` lo busca con `get_guest_in_org_or_404` (`app/routers/guest_access.py`), nunca con `session.get(Guest, ...)`: un guest de otra org responde 404 igual que uno inexistente. Las rutas de guests viven bajo `/organizations/{org_id}/guests/...`.
+
+```python
+guest = get_guest_in_org_or_404(session, org_id, guest_id)
+```
+
 ### HTTP status codes
 
 | Situación | Status |
@@ -586,5 +594,29 @@ Cada punto fue un hallazgo real en un PR anterior. Revisarlos antes de pedir rev
 - **Cada fila de la tabla de reglas del spec tiene su test.** El caso walk-in sin check-in quedo sin test y aparecio como NO_SHOW incorrecto en el review.
 - **Tests de cada ruta nueva**: incluir `test_..._returns_401_without_auth`, y verificar valores concretos (timestamps, conteos), no solo `is not None`.
 - **Separadores de seccion en ASCII**: `# -- Seccion --`, no caracteres de dibujo de cajas.
+- **Path params UUID con converter (`{guest_id:uuid}`) cuando dos routers comparten prefijo.** Starlette prueba las rutas en orden de `include_router`: `organizations` va antes que `guests`, y `.../guests/{guest_id}/meetups` se comia `.../guests/by-mazmo-handle/meetups` (422).
 - **Regenerar `openapi.json` cuando cambia un schema o una ruta**: `PYTHONPATH=. uv run python scripts/generate_openapi.py`. Velvet genera sus tipos de ese archivo (`npm run generate:api`), asi que un `openapi.json` viejo rompe el PR del frontend.
 - **Estadisticas: reusar las reglas que ya existen en `app/services/stats/`** (`attendance_status_expr`, `age_bucket`, `frequency_bucket`, `lead_time_bucket`, `arrival_band`, `attendances_cte`) en vez de reescribirlas. Una pestania nueva o un segmento (`segments.py`) tiene que contar igual que las demas. Un RSVP hecho despues del inicio del meetup cuenta como 0 dias de anticipacion, tambien en medianas.
+
+---
+
+## Traps and practices
+
+Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no explica.
+
+**Tests**
+
+- La base de tests se arma con `SQLModel.metadata.create_all`, no con las migraciones: lo que solo esta en una migracion (`ondelete`, `server_default`, triggers) no existe en los tests. Declararlo tambien en el modelo, o hacerlo explicito en el SQL (un `DELETE` en vez de confiar en `CASCADE`, un `now()` en vez del default).
+- Un test que espera `IntegrityError` en un `flush()` deja rota la transaccion del fixture `session` (warning "transaction already deassociated" al final). Hacer el flush dentro de `with pytest.raises(IntegrityError), session.begin_nested():`, que solo deshace el savepoint. El nombre de la constraint esta en `exc.orig.diag.constraint_name`.
+- Los mappers ya estan configurados (y sus warnings ya salieron) cuando corre un test: un test de `configure_mappers()` sin warnings tiene que correr en un subprocess (ver `tests/test_guest_org_integrity.py`).
+- Un guest es de una sola org. Un RSVP o EventLog de otra org necesita un guest de esa org: `make_guest(session, org=...)`. Sin `org=`, `make_guest` usa "test-org" y el FK compuesto `fk_meetup_rsvps_guest_org` falla con `ForeignKeyViolation`.
+- El fixture `staff_user` no es miembro de ninguna org: contra una ruta con `get_org_member` da 403. Usar el fixture `org_staff_headers` (lo suma como STAFF a `org`), o sumarlo con `make_org_member` antes de usar sus headers.
+- Para probar una rama `except IntegrityError` que llama `session.rollback()`, hacer `monkeypatch` de `session.commit` (que lance el error) y de `session.rollback` (no-op): el rollback real cierra la transaccion del test y deja el SAWarning "transaction already deassociated". El `orig` puede ser un `SimpleNamespace(diag=SimpleNamespace(constraint_name=...))`.
+- Un test de "no toca la otra org" puede pasar sin el filtro por `org_id`: un dict por `mazmo_user_id` se queda con la ultima fila, que suele ser la de la org correcta. Crear el guest de la otra org despues del propio, o darle a la otra org una cuenta que la propia no tiene, y comprobar que el test falla al sacar el filtro.
+- Los fakes de `MazmoClient.fetch_user_by_username` tienen que ser `MazmoUserWithId` reales (con `MazmoAvatarEntry`), no `SimpleNamespace`: el router llama `as_entry()` para escribir el perfil con `write_mazmo_profiles`.
+
+**Migraciones**
+
+- Una base armada con las migraciones no es igual a los modelos: `compare_metadata` sobre `alembic upgrade head` muestra drift viejo (`ondelete` de las FKs a `users`, las FKs con `CASCADE` a `organizations` en `user_organizations` y `organization_bans`, `ix_event_log_guest_meetup`, `ix_guest_displayname_history_guest_recorded`, `ix_user_organizations_org_id`, `uq_organization_bans_org_guest`). Revisar cada op de un `--autogenerate` y borrar las que no son del cambio. Para probar una migracion contra el esquema de produccion, correr la cadena real en una base descartable (`alembic upgrade <rev anterior>`, sembrar, `alembic upgrade head`), no solo el test con `create_all`.
+- `alembic` no esta en el `PATH` de `devenv shell` (y `devenv shell -- alembic` intenta ejecutar el directorio `alembic/`). Contra otra base: `env DATABASE_URL=... uv run alembic upgrade head`, como hace `db-migrate`.
+- En un bloque `DO $$ ... $$`, una variable con el mismo nombre que una columna de una tabla consultada (por ejemplo `n`) da `column reference is ambiguous`. Usar nombres que no choquen.

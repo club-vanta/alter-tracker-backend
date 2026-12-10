@@ -31,7 +31,7 @@ from sqlmodel import Session, col
 from app.models.models import (
     Guest,
     GuestAttendanceStatus,
-    GuestMazmoProfile,
+    MazmoProfile,
     Meetup,
     MeetupRsvp,
     StatsAgeBucket,
@@ -282,14 +282,14 @@ def _load_people(session: Session, org_id: uuid.UUID, guest_ids: set[uuid.UUID])
         select(
             col(Guest.id),
             col(Guest.displayname),
-            col(GuestMazmoProfile.avatar_url),
-            col(GuestMazmoProfile.gender),
-            col(GuestMazmoProfile.age),
+            col(MazmoProfile.avatar_url),
+            col(MazmoProfile.gender),
+            col(MazmoProfile.age),
             firsts.c.first_meetup_id,
             firsts.c.total,
         )
         .select_from(Guest)
-        .outerjoin(GuestMazmoProfile, GuestMazmoProfile.guest_id == Guest.id)  # type: ignore[arg-type]
+        .outerjoin(MazmoProfile, col(MazmoProfile.mazmo_user_id) == col(Guest.mazmo_user_id))
         .outerjoin(firsts, firsts.c.guest_id == Guest.id)
         .where(col(Guest.id).in_(guest_ids))
     ).all()

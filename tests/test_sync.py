@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock
 import httpx
 from fastapi import status
 from fastapi.testclient import TestClient
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.models.models import (
     EventLog,
@@ -23,13 +23,13 @@ from app.models.models import (
     Guest,
     GuestDisplaynameHistory,
     GuestDisplaynameSource,
-    GuestMazmoProfile,
+    MazmoProfile,
     Meetup,
     MeetupRsvp,
     Organization,
     OrgRole,
 )
-from tests.conftest import make_guest, make_org_member, make_rsvp
+from tests.conftest import make_guest, make_meetup, make_org, make_org_member, make_rsvp
 
 # -- Sync behaviour ------------------------------------------------------------
 
@@ -449,10 +449,15 @@ def test_sync_creates_history_row_with_source_sync_on_change_to_existing_guest(
     assert history[0].actor_id is None
 
 
-def test_sync_creates_eventlog_for_change_to_existing_guest_with_org_id_null(
+def test_sync_events_carry_meetup_org(
     client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
 ):
-    """Verify the GUEST_DISPLAYNAME_CHANGED event for a changed existing guest has org_id=None."""
+    """
+    Verify the GUEST_DISPLAYNAME_CHANGED event of a sync carries the meetup's org_id.
+
+    WHY: events are scoped by org_id only; an event without it would be
+    hidden from the org whose guest changed.
+    """
     guest = make_guest(session, mazmo_user_id=111, mazmo_handle="alice", displayname="Old Alice Name")
 
     client.post(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/sync", headers=admin_headers)
@@ -462,7 +467,7 @@ def test_sync_creates_eventlog_for_change_to_existing_guest_with_org_id_null(
         .where(EventLog.guest_id == guest.id)
         .where(EventLog.event_type == EventType.GUEST_DISPLAYNAME_CHANGED)
     ).one()
-    assert event.org_id is None
+    assert event.org_id == meetup.org_id
 
 
 def test_sync_new_guest_creates_history_row_but_no_eventlog(
@@ -531,14 +536,14 @@ def test_sync_batch_with_mixed_new_and_changed_guests(
     assert bob_events == []
 
 
-# -- GuestMazmoProfile via sync --------------------------------------------------
+# -- MazmoProfile via sync ------------------------------------------------------
 
 
-def test_sync_creates_guest_mazmo_profile_for_new_guest(
+def test_sync_creates_mazmo_profile_for_new_guest(
     client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
 ):
     """
-    Verify sync creates a GuestMazmoProfile row for a brand-new guest,
+    Verify sync creates a MazmoProfile row for a brand-new guest,
     populated from the same Mazmo user details used to create the guest.
     """
     mock_mazmo.fetch_users.return_value = {
@@ -569,8 +574,7 @@ def test_sync_creates_guest_mazmo_profile_for_new_guest(
     resp = client.post(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/sync", headers=admin_headers)
     assert resp.status_code == status.HTTP_200_OK
 
-    alice = session.exec(select(Guest).where(Guest.mazmo_user_id == 111)).one()
-    profile = session.get(GuestMazmoProfile, alice.id)
+    profile = session.get(MazmoProfile, 111)
     assert profile is not None
     assert profile.avatar_url == "https://cdn.mazmo.net/avatars/111/default.jpg"
     assert profile.age == 25
@@ -580,11 +584,40 @@ def test_sync_creates_guest_mazmo_profile_for_new_guest(
     assert profile.mazmo_banned is False
 
 
-def test_sync_updates_guest_mazmo_profile_on_subsequent_sync(
+def test_sync_ignores_mazmo_users_it_did_not_ask_for(
     client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
 ):
     """
-    Verify a second sync overwrites the same GuestMazmoProfile row (no
+    Verify an extra account in Mazmo's /users response writes no profile.
+
+    WHY: mazmo_profiles is shared by every org; an account no RSVP asked for
+    must not get a row (refresh_mazmo_guests filters the same way).
+    """
+    extra = SimpleNamespace(
+        username="stranger",
+        displayname="Stranger",
+        avatar=None,
+        age=None,
+        gender=None,
+        pronoun=None,
+        suspended=False,
+        banned=False,
+        deleted=False,
+    )
+    mock_mazmo.fetch_users.return_value = {**mock_mazmo.fetch_users.return_value, 999: extra}
+
+    resp = client.post(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/sync", headers=admin_headers)
+    assert resp.status_code == status.HTTP_200_OK
+
+    assert session.get(MazmoProfile, 999) is None
+    assert session.exec(select(Guest).where(Guest.mazmo_user_id == 999)).first() is None
+
+
+def test_sync_updates_mazmo_profile_on_subsequent_sync(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """
+    Verify a second sync overwrites the same MazmoProfile row (no
     duplicate) when Mazmo reports different age/mazmo_suspended values,
     and synced_at advances.
     """
@@ -615,8 +648,7 @@ def test_sync_updates_guest_mazmo_profile_on_subsequent_sync(
     resp1 = client.post(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/sync", headers=admin_headers)
     assert resp1.status_code == status.HTTP_200_OK
 
-    alice = session.exec(select(Guest).where(Guest.mazmo_user_id == 111)).one()
-    first_profile = session.get(GuestMazmoProfile, alice.id)
+    first_profile = session.get(MazmoProfile, 111)
     assert first_profile is not None
     first_synced_at = first_profile.synced_at
 
@@ -647,7 +679,7 @@ def test_sync_updates_guest_mazmo_profile_on_subsequent_sync(
     resp2 = client.post(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/sync", headers=admin_headers)
     assert resp2.status_code == status.HTTP_200_OK
 
-    all_profiles = session.exec(select(GuestMazmoProfile).where(GuestMazmoProfile.guest_id == alice.id)).all()
+    all_profiles = session.exec(select(MazmoProfile).where(MazmoProfile.mazmo_user_id == 111)).all()
     assert len(all_profiles) == 1
     updated_profile = all_profiles[0]
     assert updated_profile.age == 26
@@ -655,11 +687,11 @@ def test_sync_updates_guest_mazmo_profile_on_subsequent_sync(
     assert updated_profile.synced_at >= first_synced_at
 
 
-def test_sync_updates_guest_mazmo_profile_even_when_displayname_unchanged(
+def test_sync_updates_mazmo_profile_even_when_displayname_unchanged(
     client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
 ):
     """
-    Regression guard: unlike GuestDisplaynameHistory, GuestMazmoProfile
+    Regression guard: unlike GuestDisplaynameHistory, MazmoProfile
     has no "only if changed" gate - a guest whose displayname is already
     up to date (and therefore produces no row in _upsert_guests's
     RETURNING set) must still get mazmo_suspended/age/etc. refreshed if
@@ -696,7 +728,7 @@ def test_sync_updates_guest_mazmo_profile_even_when_displayname_unchanged(
 
     session.refresh(alice)
     assert alice.displayname == "Alice"
-    profile = session.get(GuestMazmoProfile, alice.id)
+    profile = session.get(MazmoProfile, 111)
     assert profile is not None
     assert profile.mazmo_suspended is True
 
@@ -736,8 +768,7 @@ def test_sync_handles_guest_with_missing_optional_profile_fields(
     resp = client.post(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/sync", headers=admin_headers)
     assert resp.status_code == status.HTTP_200_OK
 
-    bob = session.exec(select(Guest).where(Guest.mazmo_user_id == 222)).one()
-    profile = session.get(GuestMazmoProfile, bob.id)
+    profile = session.get(MazmoProfile, 222)
     assert profile is not None
     assert profile.avatar_url is None
     assert profile.age is None
@@ -787,8 +818,101 @@ def test_sync_truncates_overlong_gender_and_pronoun_instead_of_failing(
     resp = client.post(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/sync", headers=admin_headers)
     assert resp.status_code == status.HTTP_200_OK
 
-    alice = session.exec(select(Guest).where(Guest.mazmo_user_id == 111)).one()
-    profile = session.get(GuestMazmoProfile, alice.id)
+    profile = session.get(MazmoProfile, 111)
     assert profile is not None
     assert profile.gender == overlong_gender[:32]
     assert profile.pronoun == overlong_pronoun[:32]
+
+
+# -- Sync per organization ---------------------------------------------------
+
+
+def _meetup_in_second_org(session: Session) -> Meetup:
+    """A meetup of a second org, with its own Mazmo URL, for the two-org tests."""
+    org_b = make_org(session, name="Org B", slug="org-b")
+    return make_meetup(session, org=org_b, name="Meetup B", mazmo_meetup_url="https://mazmo.net/test/org-b-meetup")
+
+
+def test_same_account_in_two_orgs_creates_two_guests(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """
+    Verify that syncing meetups of two orgs with the same Mazmo account
+    leaves one guest per org, and each RSVP points to the guest of its org.
+
+    WHY: guests are per org. Sharing one guest across orgs would let one
+    org see and edit the name, history and bans of another.
+    """
+    meetup_b = _meetup_in_second_org(session)
+
+    resp_a = client.post(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/sync", headers=admin_headers)
+    resp_b = client.post(f"/organizations/{meetup_b.org_id}/meetups/{meetup_b.id}/sync", headers=admin_headers)
+
+    assert resp_a.status_code == status.HTTP_200_OK
+    assert resp_b.status_code == status.HTTP_200_OK
+    alices = session.exec(select(Guest).where(Guest.mazmo_user_id == 111)).all()
+    assert {g.org_id for g in alices} == {meetup.org_id, meetup_b.org_id}
+    guest_org = {g.id: g.org_id for g in alices}
+    for m in (meetup, meetup_b):
+        rsvp = session.exec(
+            select(MeetupRsvp).where(MeetupRsvp.meetup_id == m.id).where(col(MeetupRsvp.guest_id).in_(guest_org))
+        ).one()
+        assert rsvp.org_id == m.org_id
+        assert guest_org[rsvp.guest_id] == m.org_id
+
+
+def test_sync_in_b_does_not_touch_guest_of_a(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """
+    Verify that a sync in org B leaves the guest of org A with the same
+    account as it was: name, history and events.
+
+    WHY: a sync that propagated names across orgs would overwrite a name
+    org A edited by hand and leave in A's log the time B synced. B's guest
+    is created before A's, so a lookup by account alone would pick A's.
+    """
+    meetup_b = _meetup_in_second_org(session)
+    org_b = make_org(session, slug="org-b")
+    guest_b = make_guest(session, org=org_b, mazmo_user_id=111, mazmo_handle="alice", displayname="Old Alice In B")
+    guest_a = make_guest(session, mazmo_user_id=111, mazmo_handle="alice", displayname="Alice Edited By A")
+    session.add(
+        GuestDisplaynameHistory(
+            guest_id=guest_a.id, displayname="Alice Edited By A", source=GuestDisplaynameSource.MANUAL_EDIT
+        )
+    )
+    session.flush()
+
+    resp = client.post(f"/organizations/{meetup_b.org_id}/meetups/{meetup_b.id}/sync", headers=admin_headers)
+
+    assert resp.status_code == status.HTTP_200_OK
+    session.refresh(guest_a)
+    assert guest_a.displayname == "Alice Edited By A"
+    history = session.exec(select(GuestDisplaynameHistory).where(GuestDisplaynameHistory.guest_id == guest_a.id)).all()
+    assert [(h.displayname, h.source) for h in history] == [("Alice Edited By A", GuestDisplaynameSource.MANUAL_EDIT)]
+    assert session.exec(select(EventLog).where(EventLog.guest_id == guest_a.id)).all() == []
+    session.refresh(guest_b)
+    assert guest_b.displayname == "Alice"
+    rsvp_b = session.exec(select(MeetupRsvp).where(MeetupRsvp.meetup_id == meetup_b.id)).all()
+    assert {(r.guest_id, r.org_id) for r in rsvp_b if r.guest_id in (guest_a.id, guest_b.id)} == {
+        (guest_b.id, meetup_b.org_id)
+    }
+
+
+def test_profile_upsert_is_one_row_per_account(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """
+    Verify that syncs of two orgs with the same account leave one
+    mazmo_profiles row for that account.
+
+    WHY: the Mazmo profile is public data of the account, shared by the
+    guests of every org with that account.
+    """
+    meetup_b = _meetup_in_second_org(session)
+
+    client.post(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/sync", headers=admin_headers)
+    client.post(f"/organizations/{meetup_b.org_id}/meetups/{meetup_b.id}/sync", headers=admin_headers)
+
+    profiles = session.exec(select(MazmoProfile).where(MazmoProfile.mazmo_user_id == 111)).all()
+    assert len(profiles) == 1

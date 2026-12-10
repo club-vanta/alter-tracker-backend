@@ -9,8 +9,8 @@ from sqlalchemy import Integer, cast, literal, select
 from sqlmodel import Session
 
 from app.models.models import (
-    GuestMazmoProfile,
     GuestType,
+    MazmoProfile,
     Meetup,
     Organization,
     OrgRole,
@@ -59,7 +59,7 @@ def _rsvp(
     n = next(_ids)
     guest = guest or make_guest(session, mazmo_user_id=n, mazmo_handle=f"guest{n}", displayname=f"Guest {n}")
     if profile:
-        session.add(GuestMazmoProfile(guest_id=guest.id, gender=gender, age=age))
+        session.add(MazmoProfile(mazmo_user_id=guest.mazmo_user_id, gender=gender, age=age))
         session.commit()
     return make_rsvp(session, meetup=meetup, guest=guest, rsvp_time=RSVP_TIME, **kwargs)
 
@@ -177,7 +177,7 @@ def test_demographics_counts_each_attendance(session: Session):
     first = _finalized_meetup(session, org, APRIL)
     second = _finalized_meetup(session, org, datetime(2026, 4, 12, 22, tzinfo=UTC))
     guest = make_guest(session, mazmo_user_id=1, mazmo_handle="repeat", displayname="Repeat")
-    session.add(GuestMazmoProfile(guest_id=guest.id, gender="MALE", age=30))
+    session.add(MazmoProfile(mazmo_user_id=guest.mazmo_user_id, gender="MALE", age=30))
     session.commit()
     make_rsvp(session, meetup=first, guest=guest, rsvp_time=RSVP_TIME, has_arrived=True)
     make_rsvp(session, meetup=second, guest=guest, rsvp_time=RSVP_TIME, has_arrived=True)
@@ -473,3 +473,29 @@ def test_demographic_stats_returns_empty_body_for_empty_period(
         "comparison_kind": None,
         "comparison": None,
     }
+
+
+def test_demographics_reads_profile_by_account(session: Session):
+    """
+    Verify two orgs' guests sharing one Mazmo account both read the single
+    account profile.
+
+    WHY: the profile is keyed by account, so each org's guest must join it
+    through Guest.mazmo_user_id, and neither org counts the other's guest.
+    """
+    org_a = make_org(session, name="Demo a", slug="demo-a")
+    org_b = make_org(session, name="Demo b", slug="demo-b")
+    guest_a = make_guest(session, org=org_a, mazmo_user_id=777, mazmo_handle="shared", displayname="Shared A")
+    guest_b = make_guest(session, org=org_b, mazmo_user_id=777, mazmo_handle="shared", displayname="Shared B")
+    session.add(MazmoProfile(mazmo_user_id=guest_a.mazmo_user_id, gender="FEMALE", age=30))
+    session.flush()
+    for org, guest in ((org_a, guest_a), (org_b, guest_b)):
+        meetup = _finalized_meetup(session, org, APRIL)
+        make_rsvp(session, meetup=meetup, guest=guest, rsvp_time=RSVP_TIME, has_arrived=True)
+
+    for org in (org_a, org_b):
+        stats = demographic_stats(session, org.id, ALL_TIME, None)
+
+        assert [(g.key, g.attended) for g in stats.gender] == [("FEMALE", 1)]
+        assert stats.summary.attended == 1
+        assert stats.summary.median_age == 30

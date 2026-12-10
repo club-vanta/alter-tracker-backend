@@ -1552,7 +1552,7 @@
           "organizations"
         ],
         "summary": "List the meetups of this organization a guest signed up for, with attendance",
-        "description": "Every meetup of this organization the guest signed up for on Mazmo or\nwas checked in to as a walk-in, newest first, each with its attendance\nstatus, plus totals. Meetups of other organizations never appear.\n\nA meetup only counts as a NO_SHOW once it is finalized; before that a\nguest who has not arrived is UPCOMING. Cancelling is not a no-show.\nThe rule lives in app.services.attendance.\n\nReturns 404 if the organization or the guest doesn't exist. A guest\nwith no RSVPs in this organization gets an empty list.",
+        "description": "Every meetup of this organization the guest signed up for on Mazmo or\nwas checked in to as a walk-in, newest first, each with its attendance\nstatus, plus totals. Meetups of other organizations never appear.\n\nA meetup only counts as a NO_SHOW once it is finalized; before that a\nguest who has not arrived is UPCOMING. Cancelling is not a no-show.\nThe rule lives in app.services.attendance.\n\nReturns 404 if the organization doesn't exist or the guest isn't in it. A guest\nwith no RSVPs in this organization gets an empty list.",
         "operationId": "list_guest_meetups_organizations__org_id__guests__guest_id__meetups_get",
         "security": [
           {
@@ -1691,14 +1691,14 @@
             }
           },
           "404": {
-            "description": "Guest or organization not found",
+            "description": "Guest not found",
             "content": {
               "application/json": {
                 "examples": {
                   "guest_not_found": {
-                    "summary": "Guest UUID does not exist",
+                    "summary": "Guest not in this organization",
                     "value": {
-                      "detail": "Cannot list meetups: guest id=e5f6a7b8-c9d0-1234-efab-345678901234 does not exist in our database. Find the guest via GET /guests/."
+                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
                     }
                   },
                   "org_not_found": {
@@ -1730,7 +1730,7 @@
           "organizations"
         ],
         "summary": "Ban a guest in this organization (org admin only)",
-        "description": "Ban a guest in this organization. Records the admin who performed the ban and the reason.\n\nReturns 404 if the guest doesn't exist.\nReturns 409 if the guest is already banned in this organization.",
+        "description": "Ban a guest in this organization. Records the admin who performed the ban and the reason.\n\nReturns 404 if the guest isn't in this organization.\nReturns 409 if the guest is already banned in this organization.",
         "operationId": "ban_guest_organizations__org_id__guests__guest_id__ban_patch",
         "security": [
           {
@@ -1844,10 +1844,16 @@
             }
           },
           "404": {
-            "description": "Organization not found",
+            "description": "Guest not found",
             "content": {
               "application/json": {
                 "examples": {
+                  "guest_not_found": {
+                    "summary": "Guest not in this organization",
+                    "value": {
+                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
+                    }
+                  },
                   "org_not_found": {
                     "summary": "Organization UUID does not exist",
                     "value": {
@@ -1910,7 +1916,7 @@
           "organizations"
         ],
         "summary": "Unban a guest in this organization (org admin only)",
-        "description": "Unban a guest in this organization. Removes the ban record (history stays in event log).\n\nReturns 404 if the guest doesn't exist.\nReturns 409 if the guest is not currently banned in this organization.",
+        "description": "Unban a guest in this organization. Removes the ban record (history stays in event log).\n\nReturns 404 if the guest isn't in this organization.\nReturns 409 if the guest is not currently banned in this organization.",
         "operationId": "unban_guest_organizations__org_id__guests__guest_id__unban_patch",
         "security": [
           {
@@ -2000,10 +2006,16 @@
             }
           },
           "404": {
-            "description": "Organization not found",
+            "description": "Guest not found",
             "content": {
               "application/json": {
                 "examples": {
+                  "guest_not_found": {
+                    "summary": "Guest not in this organization",
+                    "value": {
+                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
+                    }
+                  },
                   "org_not_found": {
                     "summary": "Organization UUID does not exist",
                     "value": {
@@ -3144,15 +3156,33 @@
         }
       }
     },
-    "/guests/mazmo": {
+    "/organizations/{org_id}/guests/mazmo": {
       "post": {
         "tags": [
           "guests"
         ],
         "summary": "Create a guest by Mazmo username",
-        "description": "Register a guest using their Mazmo username handle.\n\nLooks up the canonical Mazmo user ID and profile data automatically,\nso staff at the door only need to know the handle (e.g. \"cindydark\").\n\nAlso creates the guest's GuestMazmoProfile (avatar, age, gender,\npronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup\nresponse - same commit as the Guest and EventLog(GUEST_CREATED, ...)\nrows, no extra call to Mazmo.\n\nReturns 404 if the username doesn't exist on Mazmo.\nReturns 409 if that mazmo_user_id is already registered.\nReturns 504 if Mazmo is unreachable.",
-        "operationId": "create_guest_from_mazmo_guests_mazmo_post",
+        "description": "Register a guest in this organization using their Mazmo username handle.\n\nLooks up the canonical Mazmo user ID and profile data automatically,\nso staff at the door only need to know the handle (e.g. \"cindydark\").\n\nAlso upserts the account's MazmoProfile (avatar, age, gender,\npronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup\nresponse - same commit as the Guest and EventLog(GUEST_CREATED, ...)\nrows, no extra call to Mazmo. The profile may already exist when\nanother organization has a guest with the same Mazmo account; an\naccount Mazmo anonymized keeps its last known avatar, age, gender\nand pronoun.\n\nReturns 404 if the organization does not exist or the username doesn't exist on Mazmo.\nReturns 409 if that mazmo_user_id is already registered in this organization.\nReturns 504 if Mazmo is unreachable.",
+        "operationId": "create_guest_from_mazmo_organizations__org_id__guests_mazmo_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -3175,8 +3205,7 @@
                 }
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -3253,6 +3282,12 @@
                     "value": {
                       "detail": "Username 'unknownuser' was not found on Mazmo. Check the spelling and try again."
                     }
+                  },
+                  "org_not_found": {
+                    "summary": "Organization UUID does not exist",
+                    "value": {
+                      "detail": "Organization c3d4e5f6-a7b8-9012-cdef-123456789012 not found."
+                    }
                   }
                 }
               }
@@ -3264,9 +3299,9 @@
               "application/json": {
                 "examples": {
                   "guest_exists": {
-                    "summary": "mazmo_user_id already in system",
+                    "summary": "mazmo_user_id already in this organization",
                     "value": {
-                      "detail": "Cannot create guest: mazmo_user_id=12345 already exists in the system as 'Juan El Fiestero' (id=e5f6a7b8-c9d0-1234-efab-345678901234). If you want to add them to a meetup, use POST /organizations/{org_id}/meetups/{meetup_id}/guests/e5f6a7b8-c9d0-1234-efab-345678901234/add-walkin."
+                      "detail": "Cannot create guest: mazmo_user_id=12345 already exists in this organization as 'Juan El Fiestero' (id=e5f6a7b8-c9d0-1234-efab-345678901234). If you want to add them to a meetup, use POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/meetups/{meetup_id}/guests/e5f6a7b8-c9d0-1234-efab-345678901234/add-walkin."
                     }
                   }
                 }
@@ -3316,23 +3351,36 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ]
+        }
       }
     },
-    "/guests/manual": {
+    "/organizations/{org_id}/guests/manual": {
       "post": {
         "tags": [
           "guests"
         ],
         "summary": "Create a guest without a Mazmo account",
-        "description": "Register a guest who does not have a Mazmo account.\n\nNo dedup check is performed: there is no external identifier to\ndeduplicate against, so two guests with the same displayname can\ncoexist. Use PATCH /guests/{guest_id}/link-mazmo later if this guest\nturns out to have (or creates) a Mazmo account.",
-        "operationId": "create_manual_guest_guests_manual_post",
+        "description": "Register a guest in this organization who does not have a Mazmo account.\n\nNo dedup check is performed: there is no external identifier to\ndeduplicate against, so two guests with the same displayname can\ncoexist. Use PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo\nlater if this guest turns out to have (or creates) a Mazmo account.\n\nReturns 404 if the organization does not exist.",
+        "operationId": "create_manual_guest_organizations__org_id__guests_manual_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
@@ -3355,8 +3403,7 @@
                 }
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -3421,6 +3468,21 @@
               }
             }
           },
+          "404": {
+            "description": "Organization not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "org_not_found": {
+                    "summary": "Organization UUID does not exist",
+                    "value": {
+                      "detail": "Organization c3d4e5f6-a7b8-9012-cdef-123456789012 not found."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -3431,28 +3493,33 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ]
+        }
       }
     },
-    "/guests/": {
+    "/organizations/{org_id}/guests/": {
       "get": {
         "tags": [
           "guests"
         ],
-        "summary": "List all known guests (identity only)",
-        "description": "List all guests in the system (identity only, no RSVP state).",
-        "operationId": "list_guests_guests__get",
+        "summary": "List the organization's guests (identity only)",
+        "description": "List this organization's guests (identity only, no RSVP state).",
+        "operationId": "list_guests_organizations__org_id__guests__get",
         "security": [
           {
             "OAuth2PasswordBearer": []
           }
         ],
         "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
           {
             "name": "q",
             "in": "query",
@@ -3474,7 +3541,7 @@
         ],
         "responses": {
           "200": {
-            "description": "All known guests (global, no ban context)",
+            "description": "The organization's guests (no ban context)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3482,7 +3549,7 @@
                 },
                 "examples": {
                   "guests_list": {
-                    "summary": "Known guests",
+                    "summary": "Guests of this organization",
                     "description": "Identity only - ban status is org-scoped and not included here",
                     "value": {
                       "total": 2,
@@ -3505,7 +3572,7 @@
                   },
                   "empty": {
                     "summary": "No guests yet",
-                    "description": "No guests in the system until a meetup is synced",
+                    "description": "No guests until a meetup is synced or a guest is registered",
                     "value": {
                       "total": 0,
                       "guests": []
@@ -3557,6 +3624,21 @@
               }
             }
           },
+          "404": {
+            "description": "Organization not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "org_not_found": {
+                    "summary": "Organization UUID does not exist",
+                    "value": {
+                      "detail": "Organization c3d4e5f6-a7b8-9012-cdef-123456789012 not found."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -3570,14 +3652,31 @@
         }
       }
     },
-    "/guests/refresh-mazmo": {
+    "/organizations/{org_id}/guests/refresh-mazmo": {
       "post": {
         "tags": [
           "guests"
         ],
-        "summary": "Refresh every Mazmo-linked guest from Mazmo",
-        "description": "Re-fetch displayname and Mazmo profile (avatar, age, gender, pronoun,\nsuspended, banned) for every guest linked to a Mazmo account.\n\nUseful for guests synced before the Mazmo profile existed, or who\nhaven't RSVPed to a recently synced meetup. RSVPs, check-ins, and\npayments are never touched. Mazmo is queried before anything is\nwritten, so a Mazmo failure leaves every guest as it was.",
-        "operationId": "refresh_guests_from_mazmo_guests_refresh_mazmo_post",
+        "summary": "Refresh the organization's Mazmo-linked guests from Mazmo",
+        "description": "Re-fetch displayname and Mazmo profile (avatar, age, gender, pronoun,\nsuspended, banned) for every guest of this organization linked to a\nMazmo account. Guests of other organizations are not touched.\n\nUseful for guests synced before the Mazmo profile existed, or who\nhaven't RSVPed to a recently synced meetup. RSVPs, check-ins, and\npayments are never touched. Mazmo is queried before anything is\nwritten, so a Mazmo failure leaves every guest as it was.\n\nReturns 404 if the organization does not exist.",
+        "operationId": "refresh_guests_from_mazmo_organizations__org_id__guests_refresh_mazmo_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Refresh completed",
@@ -3650,6 +3749,21 @@
               }
             }
           },
+          "404": {
+            "description": "Organization not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "org_not_found": {
+                    "summary": "Organization UUID does not exist",
+                    "value": {
+                      "detail": "Organization c3d4e5f6-a7b8-9012-cdef-123456789012 not found."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "502": {
             "description": "Mazmo API error",
             "content": {
@@ -3679,29 +3793,44 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        },
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ]
+        }
       }
     },
-    "/guests/{guest_id}": {
+    "/organizations/{org_id}/guests/{guest_id}": {
       "get": {
         "tags": [
           "guests"
         ],
         "summary": "Get a single guest's identity",
-        "description": "Get a single guest by their internal id.",
-        "operationId": "get_guest_guests__guest_id__get",
+        "description": "Get a single guest of this organization by their internal id.",
+        "operationId": "get_guest_organizations__org_id__guests__guest_id__get",
         "security": [
           {
             "OAuth2PasswordBearer": []
           }
         ],
         "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
           {
             "name": "guest_id",
             "in": "path",
@@ -3785,9 +3914,9 @@
               "application/json": {
                 "examples": {
                   "guest_not_found": {
-                    "summary": "Guest not in system",
+                    "summary": "Guest not in this organization",
                     "value": {
-                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in our database. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered manually via POST /guests/mazmo or POST /guests/manual. Try POST /meetups/{meetup_id}/sync, or verify the id."
+                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
                     }
                   }
                 }
@@ -3812,13 +3941,23 @@
         ],
         "summary": "Edit a guest's displayname and/or Instagram handle",
         "description": "Edit a guest's displayname and/or instagram_username.\n\nA key omitted from the request body is left untouched. A key sent\nexplicitly as null clears it - but only for instagram_username.\ndisplayname is typed str | None on the request schema, so the schema\nitself accepts {\"displayname\": null} without a 422; it is this\nfunction's own guard (payload.displayname is not None) that silently\nignores an explicit null for displayname instead of clearing it,\nbecause Guest.displayname is non-nullable and cannot actually be\ncleared. This distinction uses payload.model_fields_set, since\npayload.instagram_username is None in both the \"omitted\" and\n\"explicitly cleared\" cases.\n\nmazmo_user_id and mazmo_handle cannot be changed here - use\nlink-mazmo/unlink-mazmo for that.\n\nA real displayname change (new value differs from the current one)\nwrites a GuestDisplaynameHistory row (source=MANUAL_EDIT) and an\nEventLog(GUEST_DISPLAYNAME_CHANGED) entry, in the same commit as the\nguest update. Omitting displayname, or \"changing\" it to its current\nvalue, writes neither - only a real change is audited.",
-        "operationId": "update_guest_guests__guest_id__patch",
+        "operationId": "update_guest_organizations__org_id__guests__guest_id__patch",
         "security": [
           {
             "OAuth2PasswordBearer": []
           }
         ],
         "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
           {
             "name": "guest_id",
             "in": "path",
@@ -3930,9 +4069,9 @@
               "application/json": {
                 "examples": {
                   "guest_not_found": {
-                    "summary": "Guest not in system",
+                    "summary": "Guest not in this organization",
                     "value": {
-                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in our database. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered manually via POST /guests/mazmo or POST /guests/manual. Try POST /meetups/{meetup_id}/sync, or verify the id."
+                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
                     }
                   }
                 }
@@ -3952,20 +4091,30 @@
         }
       }
     },
-    "/guests/by-mazmo-handle/{mazmo_handle}": {
+    "/organizations/{org_id}/guests/by-mazmo-handle/{mazmo_handle}": {
       "get": {
         "tags": [
           "guests"
         ],
         "summary": "Get a single guest by Mazmo handle",
-        "description": "Get a single guest by their Mazmo handle. Guests without Mazmo never match.",
-        "operationId": "get_guest_by_mazmo_handle_guests_by_mazmo_handle__mazmo_handle__get",
+        "description": "Get a single guest of this organization by their Mazmo handle. Guests without Mazmo never match.",
+        "operationId": "get_guest_by_mazmo_handle_organizations__org_id__guests_by_mazmo_handle__mazmo_handle__get",
         "security": [
           {
             "OAuth2PasswordBearer": []
           }
         ],
         "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
           {
             "name": "mazmo_handle",
             "in": "path",
@@ -4047,9 +4196,9 @@
               "application/json": {
                 "examples": {
                   "guest_handle_not_found": {
-                    "summary": "Handle not registered in this system",
+                    "summary": "Handle not registered in this organization",
                     "value": {
-                      "detail": "No guest with Mazmo handle 'unknownuser' found in the system. They may not have RSVPed to any meetup yet, or may not have a Mazmo account at all. Use POST /guests/mazmo to register them by handle, or POST /guests/manual if they don't use Mazmo."
+                      "detail": "No guest with Mazmo handle 'unknownuser' found in this organization. They may not have RSVPed to any of its meetups yet, or may not have a Mazmo account at all. Use POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo to register them by handle, or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual if they don't use Mazmo."
                     }
                   }
                 }
@@ -4069,20 +4218,30 @@
         }
       }
     },
-    "/guests/{guest_id}/link-mazmo": {
+    "/organizations/{org_id}/guests/{guest_id}/link-mazmo": {
       "patch": {
         "tags": [
           "guests"
         ],
         "summary": "Link an existing guest to a Mazmo account",
-        "description": "Attach a Mazmo account to a guest created without one.\n\nOverwrites mazmo_user_id, mazmo_handle, and displayname with the\nMazmo profile data. instagram_username is left untouched.\n\nIf the incoming Mazmo displayname differs from the guest's previous\nvalue, writes a GuestDisplaynameHistory row (source=MAZMO_LINK) and\nan EventLog(GUEST_DISPLAYNAME_CHANGED) entry, alongside the existing\nEventLog(GUEST_MAZMO_LINKED) - same commit, same timestamp.\n\nAlso upserts GuestMazmoProfile (avatar, age, gender, pronoun,\nmazmo_suspended, mazmo_banned) from the same Mazmo lookup response -\nunconditionally, not just when the displayname changed, and without\nany extra call to Mazmo. Same commit as everything else here.\n\nReturns 404 if the guest doesn't exist.\nReturns 409 if the guest is already linked, or if the Mazmo account\nis already linked to a different guest (no automatic merge).",
-        "operationId": "link_guest_to_mazmo_guests__guest_id__link_mazmo_patch",
+        "description": "Attach a Mazmo account to a guest created without one.\n\nOverwrites mazmo_user_id, mazmo_handle, and displayname with the\nMazmo profile data. instagram_username is left untouched.\n\nIf the incoming Mazmo displayname differs from the guest's previous\nvalue, writes a GuestDisplaynameHistory row (source=MAZMO_LINK) and\nan EventLog(GUEST_DISPLAYNAME_CHANGED) entry, alongside the existing\nEventLog(GUEST_MAZMO_LINKED) - same commit, same timestamp.\n\nAlso upserts the account's MazmoProfile (avatar, age, gender,\npronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup\nresponse - unconditionally, not just when the displayname changed,\nand without any extra call to Mazmo. Same commit as everything else.\nAn account Mazmo anonymized keeps its last known avatar, age, gender\nand pronoun.\n\nReturns 404 if the guest doesn't exist in this organization.\nReturns 409 if the guest is already linked, or if the Mazmo account\nis already linked to a different guest of this organization (no\nautomatic merge). Guests of other organizations never conflict.",
+        "operationId": "link_guest_to_mazmo_organizations__org_id__guests__guest_id__link_mazmo_patch",
         "security": [
           {
             "OAuth2PasswordBearer": []
           }
         ],
         "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
           {
             "name": "guest_id",
             "in": "path",
@@ -4178,10 +4337,16 @@
             }
           },
           "404": {
-            "description": "Username not found on Mazmo",
+            "description": "Guest not found",
             "content": {
               "application/json": {
                 "examples": {
+                  "guest_not_found": {
+                    "summary": "Guest not in this organization",
+                    "value": {
+                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
+                    }
+                  },
                   "username_not_found": {
                     "summary": "Mazmo doesn't know this username",
                     "value": {
@@ -4198,9 +4363,9 @@
               "application/json": {
                 "examples": {
                   "guest_exists": {
-                    "summary": "mazmo_user_id already in system",
+                    "summary": "mazmo_user_id already in this organization",
                     "value": {
-                      "detail": "Cannot create guest: mazmo_user_id=12345 already exists in the system as 'Juan El Fiestero' (id=e5f6a7b8-c9d0-1234-efab-345678901234). If you want to add them to a meetup, use POST /organizations/{org_id}/meetups/{meetup_id}/guests/e5f6a7b8-c9d0-1234-efab-345678901234/add-walkin."
+                      "detail": "Cannot create guest: mazmo_user_id=12345 already exists in this organization as 'Juan El Fiestero' (id=e5f6a7b8-c9d0-1234-efab-345678901234). If you want to add them to a meetup, use POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/meetups/{meetup_id}/guests/e5f6a7b8-c9d0-1234-efab-345678901234/add-walkin."
                     }
                   }
                 }
@@ -4235,20 +4400,30 @@
         }
       }
     },
-    "/guests/{guest_id}/unlink-mazmo": {
+    "/organizations/{org_id}/guests/{guest_id}/unlink-mazmo": {
       "patch": {
         "tags": [
           "guests"
         ],
         "summary": "Unlink a guest's Mazmo account",
-        "description": "Detach a guest's Mazmo account, e.g. to undo a link made by mistake.\n\ndisplayname is NOT reverted to any prior value (no name history is\nkept) - it stays as whatever it was, and can be corrected afterward\nvia PATCH /guests/{guest_id}. The freed mazmo_user_id can be linked\nto this guest again, or to a different one.\n\nAlso deletes the guest's GuestMazmoProfile row, if one exists.\nKeeping stale age/gender/avatar data around for an account that is\nno longer linked could be shown as if it were still valid.\n\nReturns 404 if the guest doesn't exist.\nReturns 409 if the guest is not currently linked.\nReturns 409 if the guest has an active ban in any organization - see\nthe ban-evasion guard below for why this is blocked.",
-        "operationId": "unlink_guest_mazmo_guests__guest_id__unlink_mazmo_patch",
+        "description": "Detach a guest's Mazmo account, e.g. to undo a link made by mistake.\n\ndisplayname is NOT reverted to any prior value - it stays as whatever\nit was, and can be corrected afterward via\nPATCH /organizations/{org_id}/guests/{guest_id}. The freed\nmazmo_user_id can be linked to this guest again, or to a different\nguest of this organization.\n\nThe account's MazmoProfile is kept: it belongs to the Mazmo account,\nand guests of other organizations may use it.\n\nReturns 404 if the guest doesn't exist in this organization.\nReturns 409 if the guest is not currently linked.\nReturns 409 if the guest has an active ban in this organization - see\nthe ban-evasion guard below for why this is blocked.",
+        "operationId": "unlink_guest_mazmo_organizations__org_id__guests__guest_id__unlink_mazmo_patch",
         "security": [
           {
             "OAuth2PasswordBearer": []
           }
         ],
         "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
           {
             "name": "guest_id",
             "in": "path",
@@ -4329,9 +4504,9 @@
               "application/json": {
                 "examples": {
                   "guest_not_found": {
-                    "summary": "Guest not in system",
+                    "summary": "Guest not in this organization",
                     "value": {
-                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in our database. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered manually via POST /guests/mazmo or POST /guests/manual. Try POST /meetups/{meetup_id}/sync, or verify the id."
+                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
                     }
                   }
                 }
@@ -4351,20 +4526,30 @@
         }
       }
     },
-    "/guests/{guest_id}/displayname-history": {
+    "/organizations/{org_id}/guests/{guest_id}/displayname-history": {
       "get": {
         "tags": [
           "guests"
         ],
         "summary": "Get a guest's full displayname history",
-        "description": "Get the full displayname history for a guest, newest first.\n\nNot paginated: a displayname changes rarely over a guest's lifetime,\nso the complete list is always returned. A guest with no changes\nsince creation still has exactly one row (its initial value) - never\nan empty list, since every guest creation path writes one.\n\nGlobal guest endpoint, same as GET /guests/{guest_id} - not scoped\nto an organization.",
-        "operationId": "get_guest_displayname_history_guests__guest_id__displayname_history_get",
+        "description": "Get the full displayname history for a guest of this organization, newest first.\n\nNot paginated: a displayname changes rarely over a guest's lifetime,\nso the complete list is always returned. A guest with no changes\nsince creation still has exactly one row (its initial value) - never\nan empty list, since every guest creation path writes one.",
+        "operationId": "get_guest_displayname_history_organizations__org_id__guests__guest_id__displayname_history_get",
         "security": [
           {
             "OAuth2PasswordBearer": []
           }
         ],
         "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
           {
             "name": "guest_id",
             "in": "path",
@@ -4464,9 +4649,9 @@
               "application/json": {
                 "examples": {
                   "guest_not_found": {
-                    "summary": "Guest not in system",
+                    "summary": "Guest not in this organization",
                     "value": {
-                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in our database. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered manually via POST /guests/mazmo or POST /guests/manual. Try POST /meetups/{meetup_id}/sync, or verify the id."
+                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
                     }
                   }
                 }
@@ -5500,7 +5685,7 @@
           "meetups"
         ],
         "summary": "Add a walk-in guest to this meetup",
-        "description": "Manually add a guest who has a Mazmo profile but didn't RSVP to this event.\n\nCreates a MeetupRsvp row with the current time as rsvp_time.\nThe guest must already exist in the system (fetched via a previous sync\nfor any meetup, or visible in GET /guests/).\n\nReturns 404 if the guest doesn't exist in the system.\nReturns 409 if the guest already has an RSVP for this meetup.\nReturns 409 if the meetup is finalized.",
+        "description": "Manually add a guest who has a Mazmo profile but didn't RSVP to this event.\n\nCreates a MeetupRsvp row with the current time as rsvp_time.\nThe guest must already belong to this organization (fetched via a sync of\none of its meetups, or registered via POST /organizations/{org_id}/guests/mazmo\nor /organizations/{org_id}/guests/manual).\n\nReturns 404 if the guest isn't in this organization.\nReturns 409 if the guest already has an RSVP for this meetup.\nReturns 409 if the meetup is finalized.",
         "operationId": "add_walkin_guest_organizations__org_id__meetups__meetup_id__guests__guest_id__add_walkin_post",
         "security": [
           {
@@ -5617,14 +5802,20 @@
             }
           },
           "404": {
-            "description": "Guest not found in system",
+            "description": "Meetup not found",
             "content": {
               "application/json": {
                 "examples": {
-                  "guest_not_in_system": {
-                    "summary": "Guest has no record in the system",
+                  "meetup_not_found": {
+                    "summary": "Meetup UUID does not exist",
                     "value": {
-                      "detail": "Cannot add walk-in: guest id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in the system. Register them first via POST /guests/mazmo (Mazmo handle lookup) or POST /guests/manual (no Mazmo account), or sync a meetup they've RSVPed to. Search known guests via GET /guests/ to find the correct ID."
+                      "detail": "Meetup with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist. It may have been deleted, or the UUID is incorrect. List all meetups via GET /meetups/ to find the correct ID."
+                    }
+                  },
+                  "guest_not_found": {
+                    "summary": "Guest not in this organization",
+                    "value": {
+                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
                     }
                   }
                 }
@@ -8593,9 +8784,9 @@
               "application/json": {
                 "examples": {
                   "guest_not_found": {
-                    "summary": "Guest not in system",
+                    "summary": "Guest not in this organization",
                     "value": {
-                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in our database. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered manually via POST /guests/mazmo or POST /guests/manual. Try POST /meetups/{meetup_id}/sync, or verify the id."
+                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
                     }
                   }
                 }
@@ -12610,7 +12801,7 @@
           "username"
         ],
         "title": "CreateGuestRequest",
-        "description": "Request body for creating a guest by Mazmo username (POST /guests/mazmo)."
+        "description": "Request body for creating a guest by Mazmo username (POST /organizations/{org_id}/guests/mazmo)."
       },
       "CreateManualGuestRequest": {
         "properties": {
@@ -12638,7 +12829,7 @@
           "displayname"
         ],
         "title": "CreateManualGuestRequest",
-        "description": "Request body for creating a guest without a Mazmo account (POST /guests/manual)."
+        "description": "Request body for creating a guest without a Mazmo account (POST /organizations/{org_id}/guests/manual)."
       },
       "CrowdGuestPublic": {
         "properties": {
@@ -13195,7 +13386,7 @@
           "guests"
         ],
         "title": "GuestListResponse",
-        "description": "Response for listing all known guests (global, no org context).\n\nReturns identity-only data. For RSVP state at a specific meetup,\nuse the /organizations/{org_id}/meetups/{id}/guests endpoint instead."
+        "description": "Response for listing the guests of one organization.\n\nReturns identity-only data. For RSVP state at a specific meetup,\nuse the /organizations/{org_id}/meetups/{id}/guests endpoint instead."
       },
       "GuestMazmoProfilePublic": {
         "properties": {
@@ -13254,11 +13445,6 @@
           "mazmo_deleted": {
             "type": "boolean",
             "title": "Mazmo Deleted"
-          },
-          "synced_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Synced At"
           }
         },
         "type": "object",
@@ -13269,11 +13455,10 @@
           "pronoun",
           "mazmo_suspended",
           "mazmo_banned",
-          "mazmo_deleted",
-          "synced_at"
+          "mazmo_deleted"
         ],
         "title": "GuestMazmoProfilePublic",
-        "description": "Snapshot of extended Mazmo profile data for a linked, synced guest.\n\nmazmo_suspended/mazmo_banned are Mazmo's own account-level flags -\nunrelated to this app's own ban system (OrganizationBan / the\nis_banned field on GuestWithBanPublic). Prefixed even here to avoid\nthat confusion once this is flattened into JSON. mazmo_deleted means\nthe account no longer exists on Mazmo (its mazmo.net link 404s)."
+        "description": "Snapshot of extended Mazmo profile data for a linked, synced guest.\n\nmazmo_suspended/mazmo_banned are Mazmo's own account-level flags -\nunrelated to this app's own ban system (OrganizationBan / the\nis_banned field on GuestWithBanPublic). Prefixed even here to avoid\nthat confusion once this is flattened into JSON. mazmo_deleted means\nthe account no longer exists on Mazmo (its mazmo.net link 404s).\n\nThe profile is shared by every org with a guest on this account, so\nthe last-sync time is left out: it would tell one org when another synced."
       },
       "GuestMazmoRefreshResponse": {
         "properties": {
@@ -16693,7 +16878,7 @@
     },
     {
       "name": "guests",
-      "description": "Guest identity and ban management. View all known guests, manage ban status. Note: meetup-specific guest operations (sync, check-in) are under `meetups` tag."
+      "description": "Guest identity, per organization: each guest belongs to one organization and is only visible under /organizations/{org_id}/guests. Bans are under the `organizations` tag. Note: meetup-specific guest operations (sync, check-in) are under `meetups` tag."
     },
     {
       "name": "meetups",

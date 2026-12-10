@@ -63,7 +63,8 @@ tags_metadata = [
     {
         "name": "guests",
         "description": (
-            "Guest identity and ban management. View all known guests, manage ban status. "
+            "Guest identity, per organization: each guest belongs to one organization and is only "
+            "visible under /organizations/{org_id}/guests. Bans are under the `organizations` tag. "
             "Note: meetup-specific guest operations (sync, check-in) are under `meetups` tag."
         ),
     },
@@ -135,6 +136,7 @@ app.add_middleware(RequestContextMiddleware)
 
 # ── Routers ───────────────────────────────────────────────────────────────────
 app.include_router(auth.router)
+# Before guests.router: GET /organizations/{org_id}/guests/banned must win over /{guest_id}.
 app.include_router(organizations.router)
 app.include_router(staff.router)
 app.include_router(guests.router)

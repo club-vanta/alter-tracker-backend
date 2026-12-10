@@ -82,7 +82,7 @@ def test_checkin_in_wrong_org_meetup_returns_404(client: TestClient, session: Se
     simply by knowing the meetup UUID. The meetup lookup must validate org ownership.
     """
     org_a, org_b, _, headers_b = _setup_two_orgs(session, client)
-    guest = make_guest(session, mazmo_user_id=1)
+    guest = make_guest(session, org=org_a, mazmo_user_id=1)
     meetup_a = make_meetup(session, org=org_a, mazmo_meetup_url="https://mazmo.net/c/checkin-a-1")
     make_rsvp(session, meetup=meetup_a, guest=guest)
 
@@ -106,10 +106,11 @@ def test_is_banned_is_false_in_org_b_meetup_when_banned_in_org_a(client: TestCli
     """
     org_a, org_b, _, headers_b = _setup_two_orgs(session, client)
     user_a = make_user(session, username="banner")
-    guest = make_guest(session, mazmo_user_id=10)
-    make_ban(session, org=org_a, guest=guest, banned_by=user_a)
+    guest_a = make_guest(session, org=org_a, mazmo_user_id=10)
+    make_ban(session, org=org_a, guest=guest_a, banned_by=user_a)
+    guest_b = make_guest(session, org=org_b, mazmo_user_id=10)
     meetup_b = make_meetup(session, org=org_b, mazmo_meetup_url="https://mazmo.net/c/ban-scope-b-1")
-    make_rsvp(session, meetup=meetup_b, guest=guest)
+    make_rsvp(session, meetup=meetup_b, guest=guest_b)
 
     resp = client.get(
         f"/organizations/{org_b.id}/meetups/{meetup_b.id}/guests",
@@ -121,20 +122,40 @@ def test_is_banned_is_false_in_org_b_meetup_when_banned_in_org_a(client: TestCli
     assert guest_data["is_banned"] is False
 
 
-def test_cross_org_unban_returns_409(client: TestClient, session: Session):
+def test_cross_org_unban_returns_404(client: TestClient, session: Session):
     """
-    Verify that trying to unban a guest in org B when they are only banned in org A returns 409.
+    Verify that unbanning, through org B, a guest of org A who is banned in A returns 404.
 
-    WHY: The unban endpoint looks up the ban record scoped to the org in the URL.
-    There is no ban record in org B, so the request must fail with 409 (not banned here).
+    WHY: the guest does not exist in org B, and a 409 "not banned here" would
+    confirm that the guest exists in another org.
     """
     org_a, org_b, _, headers_b = _setup_two_orgs(session, client)
     user_a = make_user(session, username="banner2")
-    guest = make_guest(session, mazmo_user_id=20)
+    guest = make_guest(session, org=org_a, mazmo_user_id=20)
     make_ban(session, org=org_a, guest=guest, banned_by=user_a)
 
     resp = client.patch(
         f"/organizations/{org_b.id}/guests/{guest.id}/unban",
+        headers=headers_b,
+    )
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+
+
+def test_unban_returns_409_when_banned_only_in_other_org(client: TestClient, session: Session):
+    """
+    Verify that unbanning a guest of org B who is not banned there returns 409,
+    even when org A has banned a guest with the same Mazmo account.
+
+    WHY: the ban lookup is scoped to the org in the URL.
+    """
+    org_a, org_b, _, headers_b = _setup_two_orgs(session, client)
+    user_a = make_user(session, username="banner3")
+    make_ban(session, org=org_a, guest=make_guest(session, org=org_a, mazmo_user_id=21), banned_by=user_a)
+    guest_b = make_guest(session, org=org_b, mazmo_user_id=21)
+
+    resp = client.patch(
+        f"/organizations/{org_b.id}/guests/{guest_b.id}/unban",
         headers=headers_b,
     )
 
@@ -171,7 +192,7 @@ def test_events_are_scoped_to_org(client: TestClient, session: Session):
     the org_id in the URL. Events must not leak across org boundaries.
     """
     org_a, org_b, headers_a, headers_b = _setup_two_orgs(session, client)
-    guest = make_guest(session, mazmo_user_id=40)
+    guest = make_guest(session, org=org_a, mazmo_user_id=40)
     meetup_a = make_meetup(session, org=org_a, mazmo_meetup_url="https://mazmo.net/c/events-scope-a-1")
     make_rsvp(session, meetup=meetup_a, guest=guest)
 
