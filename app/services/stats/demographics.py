@@ -22,6 +22,7 @@ from sqlalchemy.orm import Mapped
 from sqlmodel import Session, col
 
 from app.models.models import (
+    Guest,
     GuestAttendanceStatus,
     MazmoProfile,
     Meetup,
@@ -158,7 +159,8 @@ def _with_audience_rsvps(query: Select, conditions: tuple[ColumnElement[bool], .
                 MeetupRsvp.guest_type.in_(AUDIENCE_GUEST_TYPES),  # type: ignore[attr-defined]
             ),
         )
-        .outerjoin(MazmoProfile, MazmoProfile.guest_id == MeetupRsvp.guest_id)  # type: ignore[arg-type]
+        .join(Guest, Guest.id == MeetupRsvp.guest_id)  # type: ignore[arg-type]
+        .outerjoin(MazmoProfile, col(MazmoProfile.mazmo_user_id) == col(Guest.mazmo_user_id))
         .where(*conditions)
     )
 

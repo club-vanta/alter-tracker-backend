@@ -289,7 +289,7 @@ def _load_people(session: Session, org_id: uuid.UUID, guest_ids: set[uuid.UUID])
             firsts.c.total,
         )
         .select_from(Guest)
-        .outerjoin(MazmoProfile, MazmoProfile.guest_id == Guest.id)  # type: ignore[arg-type]
+        .outerjoin(MazmoProfile, col(MazmoProfile.mazmo_user_id) == col(Guest.mazmo_user_id))
         .outerjoin(firsts, firsts.c.guest_id == Guest.id)
         .where(col(Guest.id).in_(guest_ids))
     ).all()

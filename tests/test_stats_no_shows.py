@@ -10,8 +10,8 @@ from sqlmodel import Session
 
 from app.models.models import (
     Guest,
-    GuestMazmoProfile,
     GuestType,
+    MazmoProfile,
     Meetup,
     Organization,
     OrgRole,
@@ -44,11 +44,18 @@ def _finalized_meetup(session: Session, org: Organization, day: int, month: int 
     )
 
 
-def _guest(session: Session, name: str | None = None, *, gender: str | None = None, age: int | None = None) -> Guest:
+def _guest(
+    session: Session,
+    name: str | None = None,
+    *,
+    org: Organization | None = None,
+    gender: str | None = None,
+    age: int | None = None,
+) -> Guest:
     n = next(_ids)
-    guest = make_guest(session, mazmo_user_id=n, mazmo_handle=f"guest{n}", displayname=name or f"Guest {n}")
+    guest = make_guest(session, org=org, mazmo_user_id=n, mazmo_handle=f"guest{n}", displayname=name or f"Guest {n}")
     if gender is not None or age is not None:
-        session.add(GuestMazmoProfile(guest_id=guest.id, gender=gender, age=age))
+        session.add(MazmoProfile(mazmo_user_id=guest.mazmo_user_id, gender=gender, age=age))
         session.commit()
     return guest
 
@@ -219,7 +226,7 @@ def test_no_shows_history_ignores_other_orgs_and_unfinalized_meetups(session: Se
     org = make_org(session)
     other_org = make_org(session, name="Other org", slug="other-org")
     guest = _guest(session)
-    _came(session, _finalized_meetup(session, other_org, 1))
+    _came(session, _finalized_meetup(session, other_org, 1), _guest(session, org=other_org))
     _came(session, make_meetup(session, org=org, date=datetime(2026, 4, 2, 23, tzinfo=UTC), is_finalized=False), guest)
     _missed(session, _finalized_meetup(session, org, 5), guest)
 

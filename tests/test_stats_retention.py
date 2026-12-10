@@ -11,8 +11,8 @@ from sqlmodel import Session
 
 from app.models.models import (
     Guest,
-    GuestMazmoProfile,
     GuestType,
+    MazmoProfile,
     Meetup,
     Organization,
     OrgRole,
@@ -59,9 +59,9 @@ def _meetup(session: Session, org: Organization, month: int, day: int = 5, year:
     )
 
 
-def _guest(session: Session) -> Guest:
+def _guest(session: Session, org: Organization | None = None) -> Guest:
     n = next(_ids)
-    return make_guest(session, mazmo_user_id=n, mazmo_handle=f"guest{n}", displayname=f"Guest {n}")
+    return make_guest(session, org=org, mazmo_user_id=n, mazmo_handle=f"guest{n}", displayname=f"Guest {n}")
 
 
 def _attend(session: Session, guest: Guest, *meetups: Meetup, **kwargs: Any) -> None:
@@ -231,7 +231,9 @@ def test_retention_first_time_ignores_other_orgs_and_open_meetups(session: Sessi
     )
     march = _meetup(session, org, 3)
     guest = _guest(session)
-    _attend(session, guest, foreign_january, open_february, march)
+    foreign_guest = _guest(session, other_org)
+    _attend(session, foreign_guest, foreign_january)
+    _attend(session, guest, open_february, march)
 
     stats = _stats(session, org, MARCH)
 
@@ -510,7 +512,7 @@ def test_retention_one_event_night_guests_have_their_mazmo_avatar(session: Sessi
     org = make_org(session)
     march = _meetup(session, org, 3)
     with_photo, without = _guest(session), _guest(session)
-    session.add(GuestMazmoProfile(guest_id=with_photo.id, avatar_url="https://cdn.mazmo.net/a.jpg"))
+    session.add(MazmoProfile(mazmo_user_id=with_photo.mazmo_user_id, avatar_url="https://cdn.mazmo.net/a.jpg"))
     session.flush()
     _attend(session, with_photo, march)
     _attend(session, without, march)
@@ -931,7 +933,7 @@ def test_retention_first_timers_came_back_first_with_avatar(session: Session):
     org = make_org(session)
     march, april = _meetup(session, org, 3), _meetup(session, org, 4)
     stayed, left = _guest(session), _guest(session)
-    session.add(GuestMazmoProfile(guest_id=stayed.id, avatar_url="https://cdn.mazmo.net/s.jpg"))
+    session.add(MazmoProfile(mazmo_user_id=stayed.mazmo_user_id, avatar_url="https://cdn.mazmo.net/s.jpg"))
     _attend(session, stayed, march, april)
     _attend(session, left, march)
 
@@ -948,7 +950,7 @@ def test_retention_lapsed_regular_has_avatar(session: Session):
     before = [_meetup(session, org, month) for month in (1, 2, 3)]
     _meetup(session, org, 4)
     guest = _guest(session)
-    session.add(GuestMazmoProfile(guest_id=guest.id, avatar_url="https://cdn.mazmo.net/l.jpg"))
+    session.add(MazmoProfile(mazmo_user_id=guest.mazmo_user_id, avatar_url="https://cdn.mazmo.net/l.jpg"))
     _attend(session, guest, *before)
 
     [lapsed] = _stats(session, org, APRIL).lapsed

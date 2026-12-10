@@ -13,7 +13,7 @@ from sqlmodel import Session
 
 from app.models.models import (
     Guest,
-    GuestMazmoProfile,
+    MazmoProfile,
     Meetup,
     Organization,
     OrgRole,
@@ -56,12 +56,17 @@ def _meetup(session: Session, org: Organization, month: int, day: int = 5) -> Me
 
 
 def _guest(
-    session: Session, *, gender: str | None = None, age: int | None = None, avatar_url: str | None = None
+    session: Session,
+    *,
+    org: Organization | None = None,
+    gender: str | None = None,
+    age: int | None = None,
+    avatar_url: str | None = None,
 ) -> Guest:
     n = next(_ids)
-    guest = make_guest(session, mazmo_user_id=n, mazmo_handle=f"guest{n}", displayname=f"Guest {n}")
+    guest = make_guest(session, org=org, mazmo_user_id=n, mazmo_handle=f"guest{n}", displayname=f"Guest {n}")
     if gender is not None or age is not None or avatar_url is not None:
-        session.add(GuestMazmoProfile(guest_id=guest.id, gender=gender, age=age, avatar_url=avatar_url))
+        session.add(MazmoProfile(mazmo_user_id=guest.mazmo_user_id, gender=gender, age=age, avatar_url=avatar_url))
         session.flush()
     return guest
 
@@ -286,7 +291,7 @@ def test_one_meetup_scope_has_no_frequency_or_meetups(session: Session):
 def test_staff_and_other_orgs_are_left_out(session: Session):
     org, other = make_org(session), make_org(session, name="Other", slug="other")
     meetup, foreign = _meetup(session, org, 3), _meetup(session, other, 3)
-    staff, guest = _guest(session, gender="FEMALE"), _guest(session, gender="FEMALE")
+    staff, guest = _guest(session, gender="FEMALE"), _guest(session, org=other, gender="FEMALE")
     _attend(session, staff, meetup, guest_type="STAFF")
     _attend(session, guest, foreign)
 

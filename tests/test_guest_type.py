@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlmodel import Session, select
 
-from app.models.models import EventLog, EventType, GuestMazmoProfile, GuestType, MeetupRsvp, Organization, OrgRole, User
+from app.models.models import EventLog, EventType, GuestType, MazmoProfile, MeetupRsvp, Organization, OrgRole, User
 from app.schemas import GuestTypeUpdateRequest
 from tests.conftest import get_auth_headers, make_guest, make_meetup, make_org, make_org_member, make_rsvp, make_user
 
@@ -216,7 +216,7 @@ def test_update_guest_type_returns_403_for_admin_of_different_org(client: TestCl
     make_org_member(session, org=org_a, user=admin_a, role=OrgRole.ADMIN)
     headers_a = get_auth_headers(client, "admin_a_guest_type", "a-very-secure-passphrase")
 
-    guest = make_guest(session, mazmo_user_id=513, mazmo_handle="cross_org_guest")
+    guest = make_guest(session, org=org_b, mazmo_user_id=513, mazmo_handle="cross_org_guest")
     meetup_b = make_meetup(
         session, org=org_b, name="Org B Meetup", mazmo_meetup_url="https://mazmo.net/test/org-b-meetup-gt-1"
     )
@@ -1013,8 +1013,8 @@ def test_update_guest_type_response_includes_mazmo_profile_when_linked_and_synce
     """
     guest = make_guest(session, mazmo_user_id=520, mazmo_handle="guest_type_mazmo_profile")
     session.add(
-        GuestMazmoProfile(
-            guest_id=guest.id,
+        MazmoProfile(
+            mazmo_user_id=guest.mazmo_user_id,
             avatar_url="https://cdn.mazmo.net/avatars/520/default.jpg",
             age=28,
             gender="nonbinary",
