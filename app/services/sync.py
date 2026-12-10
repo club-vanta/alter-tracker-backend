@@ -43,8 +43,11 @@ MazmoProfile table:
 
 Both batch upserts insert their rows ordered by mazmo_user_id, so two
 concurrent syncs (of different orgs on mazmo_profiles, or of the same org
-on guests) lock the rows they share in the same order and cannot
-deadlock each other.
+on guests) lock the rows they share in the same order within each
+statement. Each upsert runs as two statements (live accounts, then
+anonymized ones), so a deadlock is still possible when Mazmo anonymizes
+an account between the two syncs' fetches; Postgres then aborts one of
+them and that sync can simply be retried.
 
 Accounts Mazmo anonymized (is_anonymized(): deleted, or banned with
 a hashed name) come back with a hashed displayname and cleared profile
@@ -161,6 +164,9 @@ class GuestSyncer:
         async with MazmoClient(self._settings) as client:
             rsvps = await client.fetch_rsvps(self._meetup.mazmo_meetup_url)
             user_details = await client.fetch_users(list(rsvps.keys()))
+        # Only accounts we asked for, as in refresh_mazmo_guests: an unexpected
+        # extra entry must not create a guest or a profile.
+        user_details = {mazmo_user_id: user for mazmo_user_id, user in user_details.items() if mazmo_user_id in rsvps}
         log.info(
             "Fetched RSVPs from Mazmo",
             rsvp_count=len(rsvps),

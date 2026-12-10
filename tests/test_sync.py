@@ -584,6 +584,35 @@ def test_sync_creates_mazmo_profile_for_new_guest(
     assert profile.mazmo_banned is False
 
 
+def test_sync_ignores_mazmo_users_it_did_not_ask_for(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """
+    Verify an extra account in Mazmo's /users response writes no profile.
+
+    WHY: mazmo_profiles is shared by every org; an account no RSVP asked for
+    must not get a row (refresh_mazmo_guests filters the same way).
+    """
+    extra = SimpleNamespace(
+        username="stranger",
+        displayname="Stranger",
+        avatar=None,
+        age=None,
+        gender=None,
+        pronoun=None,
+        suspended=False,
+        banned=False,
+        deleted=False,
+    )
+    mock_mazmo.fetch_users.return_value = {**mock_mazmo.fetch_users.return_value, 999: extra}
+
+    resp = client.post(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/sync", headers=admin_headers)
+    assert resp.status_code == status.HTTP_200_OK
+
+    assert session.get(MazmoProfile, 999) is None
+    assert session.exec(select(Guest).where(Guest.mazmo_user_id == 999)).first() is None
+
+
 def test_sync_updates_mazmo_profile_on_subsequent_sync(
     client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
 ):
