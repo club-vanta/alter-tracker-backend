@@ -277,6 +277,7 @@ EVENT_CHECKIN = {
     "event_type": "CHECK_IN",
     "timestamp": TIMESTAMP_2024_03_23_CHECKIN,
     "actor": {"id": 2, "username": "carlos_staff"},
+    "actor_token": None,
     "guest": {
         "id": GUEST_UUID,
         "mazmo_user_id": 12345,
@@ -292,6 +293,7 @@ EVENT_BAN = {
     "event_type": "BAN",
     "timestamp": TIMESTAMP_2024_03_20,
     "actor": {"id": 1, "username": "maria_admin"},
+    "actor_token": None,
     "guest": {
         "id": GUEST_BANNED_UUID,
         "mazmo_user_id": 99999,

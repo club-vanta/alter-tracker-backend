@@ -12161,6 +12161,701 @@
         }
       }
     },
+    "/organizations/{org_id}/api-tokens": {
+      "post": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "Create an API token of the organization",
+        "description": "Create a token with the given permissions and optional expiry.\n\nThe response carries the secret: the only time it is shown. Only its\nSHA-256 is stored. Writes EventLog(API_TOKEN_CREATED) in the same commit.",
+        "operationId": "create_api_token_organizations__org_id__api_tokens_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenCreateRequest"
+              },
+              "examples": {
+                "site_token": {
+                  "summary": "Token for the website's registration form",
+                  "value": {
+                    "name": "Sitio club-vanta.com",
+                    "permissions": [
+                      "registrations:create"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Token created; store the secret now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenCreated"
+                },
+                "examples": {
+                  "created": {
+                    "summary": "The secret is shown only here",
+                    "value": {
+                      "id": "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+                      "name": "Sitio club-vanta.com",
+                      "permissions": [
+                        "registrations:create"
+                      ],
+                      "status": "active",
+                      "created_at": "2024-03-20T18:30:00Z",
+                      "created_by_id": 1,
+                      "last_used_at": "2024-03-23T19:00:00Z",
+                      "secret": "vnt_Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb7cDe0f00a1B2"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "admin_required": {
+                    "summary": "Org admin privileges needed",
+                    "value": {
+                      "detail": "Organization admin privileges required."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "org_not_found": {
+                    "summary": "Organization UUID does not exist",
+                    "value": {
+                      "detail": "Organization c3d4e5f6-a7b8-9012-cdef-123456789012 not found."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_required_field": {
+                    "summary": "Missing required field",
+                    "value": {
+                      "detail": [
+                        {
+                          "type": "missing",
+                          "loc": [
+                            "body",
+                            "field_name"
+                          ],
+                          "msg": "Field required",
+                          "input": {}
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "List the organization's API tokens",
+        "description": "The org's tokens that are not deleted, newest first, with their last use. Never the secrets.",
+        "operationId": "list_api_tokens_organizations__org_id__api_tokens_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The org's tokens, newest first, without secrets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiToken"
+                  },
+                  "title": "Response List Api Tokens Organizations  Org Id  Api Tokens Get"
+                },
+                "examples": {
+                  "tokens": {
+                    "summary": "One active token",
+                    "value": [
+                      {
+                        "id": "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+                        "name": "Sitio club-vanta.com",
+                        "permissions": [
+                          "registrations:create"
+                        ],
+                        "status": "active",
+                        "created_at": "2024-03-20T18:30:00Z",
+                        "created_by_id": 1,
+                        "last_used_at": "2024-03-23T19:00:00Z"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "admin_required": {
+                    "summary": "Org admin privileges needed",
+                    "value": {
+                      "detail": "Organization admin privileges required."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/api-tokens/{token_id}/roll": {
+      "post": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "Roll an API token's secret, with a grace period for the old one",
+        "description": "Give the token a new secret, same permissions.\n\nThe current secret keeps working for grace_seconds (0 kills it at once).\nOnly one previous secret is kept: rolling again during a grace period\nkills the oldest one at once. Writes EventLog(API_TOKEN_ROLLED).",
+        "operationId": "roll_api_token_organizations__org_id__api_tokens__token_id__roll_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "token_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Token Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenRollRequest"
+              },
+              "examples": {
+                "one_day_grace": {
+                  "summary": "Old secret valid one more day",
+                  "value": {
+                    "grace_seconds": 86400
+                  }
+                },
+                "immediate": {
+                  "summary": "Leaked: kill the old secret now",
+                  "value": {
+                    "grace_seconds": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New secret; the old one works until prev_expires_at",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenCreated"
+                },
+                "examples": {
+                  "rolled": {
+                    "summary": "Rolled with a one day grace period",
+                    "value": {
+                      "id": "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+                      "name": "Sitio club-vanta.com",
+                      "permissions": [
+                        "registrations:create"
+                      ],
+                      "status": "active",
+                      "created_at": "2024-03-20T18:30:00Z",
+                      "created_by_id": 1,
+                      "last_used_at": "2024-03-23T19:00:00Z",
+                      "prev_expires_at": "2024-03-23T19:00:00Z",
+                      "secret": "vnt_Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb7cDe0f00a1B2"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "admin_required": {
+                    "summary": "Org admin privileges needed",
+                    "value": {
+                      "detail": "Organization admin privileges required."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API token not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_not_found": {
+                    "summary": "No such token in this organization",
+                    "value": {
+                      "detail": "Cannot find API token 0a1b2c3d-4e5f-6789-abcd-ef0123456789 in this organization. List the organization's tokens via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/api-tokens to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_required_field": {
+                    "summary": "Missing required field",
+                    "value": {
+                      "detail": [
+                        {
+                          "type": "missing",
+                          "loc": [
+                            "body",
+                            "field_name"
+                          ],
+                          "msg": "Field required",
+                          "input": {}
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/api-tokens/{token_id}": {
+      "patch": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "Rename, disable or enable an API token, or change its expiry",
+        "description": "Change only the fields sent. name and status cannot be null; expires_at\nnull removes the expiry. Writes EventLog(API_TOKEN_UPDATED) naming the\nfields that really changed, if any did.",
+        "operationId": "update_api_token_organizations__org_id__api_tokens__token_id__patch",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "token_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Token Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenUpdateRequest"
+              },
+              "examples": {
+                "disable": {
+                  "summary": "Pause the token",
+                  "value": {
+                    "status": "disabled"
+                  }
+                },
+                "rename": {
+                  "summary": "Rename the token",
+                  "value": {
+                    "name": "Sitio (formulario /anotate)"
+                  }
+                },
+                "no_expiry": {
+                  "summary": "Remove the expiry",
+                  "value": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiToken"
+                },
+                "examples": {
+                  "disabled": {
+                    "summary": "Disabled token",
+                    "value": {
+                      "id": "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+                      "name": "Sitio club-vanta.com",
+                      "permissions": [
+                        "registrations:create"
+                      ],
+                      "status": "disabled",
+                      "created_at": "2024-03-20T18:30:00Z",
+                      "created_by_id": 1,
+                      "last_used_at": "2024-03-23T19:00:00Z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "admin_required": {
+                    "summary": "Org admin privileges needed",
+                    "value": {
+                      "detail": "Organization admin privileges required."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API token not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_not_found": {
+                    "summary": "No such token in this organization",
+                    "value": {
+                      "detail": "Cannot find API token 0a1b2c3d-4e5f-6789-abcd-ef0123456789 in this organization. List the organization's tokens via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/api-tokens to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_required_field": {
+                    "summary": "Missing required field",
+                    "value": {
+                      "detail": [
+                        {
+                          "type": "missing",
+                          "loc": [
+                            "body",
+                            "field_name"
+                          ],
+                          "msg": "Field required",
+                          "input": {}
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "Delete an API token",
+        "description": "Stop the token for good. Logical: status = deleted and the row stays,\nso events keep naming it; it leaves the list and every route answers\n404 for it. Writes EventLog(API_TOKEN_DELETED).",
+        "operationId": "delete_api_token_organizations__org_id__api_tokens__token_id__delete",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "token_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Token Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Token deleted; it stops working at once"
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "admin_required": {
+                    "summary": "Org admin privileges needed",
+                    "value": {
+                      "detail": "Organization admin privileges required."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API token not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_not_found": {
+                    "summary": "No such token in this organization",
+                    "value": {
+                      "detail": "Cannot find API token 0a1b2c3d-4e5f-6789-abcd-ef0123456789 in this organization. List the organization's tokens via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/api-tokens to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api-tokens/verify": {
       "get": {
         "tags": [
@@ -12293,6 +12988,295 @@
         ],
         "title": "AgeGroupPublic",
         "description": "One age group of attendances, keyed by a StatsAgeBucket. attended_share\nis null when nobody attended."
+      },
+      "ApiToken": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenPermission"
+            },
+            "type": "array",
+            "title": "Permissions"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApiTokenStatus"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "created_by_id": {
+            "type": "integer",
+            "title": "Created By Id"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "prev_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "permissions",
+          "status",
+          "expires_at",
+          "created_at",
+          "created_by_id",
+          "last_used_at",
+          "prev_expires_at"
+        ],
+        "title": "ApiToken",
+        "description": "An org API token as admins see it: never the secret."
+      },
+      "ApiTokenCreateRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^\\S(.*\\S)?$",
+            "title": "Name"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenPermission"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Permissions"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "permissions"
+        ],
+        "title": "ApiTokenCreateRequest",
+        "description": "Body of POST /organizations/{org_id}/api-tokens."
+      },
+      "ApiTokenCreated": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenPermission"
+            },
+            "type": "array",
+            "title": "Permissions"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApiTokenStatus"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "created_by_id": {
+            "type": "integer",
+            "title": "Created By Id"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "prev_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Expires At"
+          },
+          "secret": {
+            "type": "string",
+            "title": "Secret"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "permissions",
+          "status",
+          "expires_at",
+          "created_at",
+          "created_by_id",
+          "last_used_at",
+          "prev_expires_at",
+          "secret"
+        ],
+        "title": "ApiTokenCreated",
+        "description": "A token just created or rolled, with its secret. Shown once: store it now."
+      },
+      "ApiTokenPermission": {
+        "type": "string",
+        "enum": [
+          "registrations:create"
+        ],
+        "title": "ApiTokenPermission",
+        "description": "What an org API token may do. One permission per real integration need."
+      },
+      "ApiTokenRollRequest": {
+        "properties": {
+          "grace_seconds": {
+            "type": "integer",
+            "maximum": 2592000.0,
+            "minimum": 0.0,
+            "title": "Grace Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "grace_seconds"
+        ],
+        "title": "ApiTokenRollRequest",
+        "description": "Body of POST .../api-tokens/{token_id}/roll: how long the old secret keeps working."
+      },
+      "ApiTokenStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "disabled",
+          "deleted"
+        ],
+        "title": "ApiTokenStatus",
+        "description": "Lifecycle of an org API token. DELETED is logical: the row stays for the audit trail."
+      },
+      "ApiTokenUpdateRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "disabled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "title": "ApiTokenUpdateRequest",
+        "description": "Body of PATCH .../api-tokens/{token_id}: partial, by model_fields_set.\n\nstatus can only toggle between active and disabled; deleting is DELETE.\nexpires_at sent as null removes the expiry."
       },
       "ApiTokenVerifyResponse": {
         "properties": {
@@ -13285,6 +14269,26 @@
         "title": "EventActorPublic",
         "description": "Minimal staff representation in event logs.\n\nShows who performed an action without exposing sensitive account details."
       },
+      "EventActorTokenPublic": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "EventActorTokenPublic",
+        "description": "The API token that did the action, when no user did (actor is then null)."
+      },
       "EventGuestPublic": {
         "properties": {
           "id": {
@@ -13386,6 +14390,16 @@
               }
             ]
           },
+          "actor_token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventActorTokenPublic"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "guest": {
             "anyOf": [
               {
@@ -13423,10 +14437,11 @@
         "required": [
           "id",
           "event_type",
-          "timestamp"
+          "timestamp",
+          "actor_token"
         ],
         "title": "EventLogPublic",
-        "description": "Single event log entry for API responses.\n\nContains the full context of what happened: who did what to whom,\nwhen, and why. Relationships are expanded for convenience.\n\nFields:\n  - id: Unique event identifier\n  - event_type: What happened (see EventType in app/models/models.py for the full list)\n  - timestamp: When it happened (UTC)\n  - actor: Staff member who performed the action\n  - guest: Guest who was affected (if applicable)\n  - meetup_id: Related meetup UUID (for check-in events)\n  - reason: Why the action was taken (required for bans, optional for undos)"
+        "description": "Single event log entry for API responses.\n\nContains the full context of what happened: who did what to whom,\nwhen, and why. Relationships are expanded for convenience.\n\nFields:\n  - id: Unique event identifier\n  - event_type: What happened (see EventType in app/models/models.py for the full list)\n  - timestamp: When it happened (UTC)\n  - actor: Staff member who performed the action\n  - actor_token: API token that performed the action, when no staff member did\n  - guest: Guest who was affected (if applicable)\n  - meetup_id: Related meetup UUID (for check-in events)\n  - reason: Why the action was taken (required for bans, optional for undos)"
       },
       "FirstTimerPublic": {
         "properties": {
