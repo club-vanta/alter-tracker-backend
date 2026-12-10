@@ -140,7 +140,7 @@ diff /tmp/counts-backup.txt /tmp/counts-prod.txt
 
 Tienen que dar las mismas tablas y los mismos conteos, salvo diferencias chicas en tablas que se escriben solas (`event_log`, `meetup_rsvps`, `guests`, `guest_displayname_history`, `meetup_weather`): son lo que se escribio en produccion despues del backup, por un sync o por alguien que no vio el aviso. Una tabla que falta, un conteo en 0 en la copia o una diferencia grande en `meetup_rsvps` u `organization_bans` quieren decir que el backup no sirve: no hay corte.
 
-Los pasos 4 y 5 son opcionales: repetilos sobre esa copia si pasaron dias desde la Parte 1, porque los datos cambian y las secciones 3b, 4 y 4b tienen que seguir en 0 (y la 6b, ver el paso 4).
+Los pasos 4 y 5 son opcionales: repetilos sobre esa copia si pasaron dias desde la Parte 1, porque los datos cambian y las secciones 3b, 4 y 4b tienen que seguir en 0 (y la 6c, ver el paso 4).
 
 #### Borra la copia del backup definitivo
 
