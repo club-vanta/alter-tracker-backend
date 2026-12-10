@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, select
 
@@ -188,6 +188,44 @@ def test_list_filters_by_status_and_orders_newest_first(
 
     assert [r["id"] for r in every] == [str(new.id), str(rejected.id), str(old.id)]
     assert [r["id"] for r in pending] == [str(new.id), str(old.id)]
+
+
+def test_list_query_count_does_not_grow_with_requests(
+    client: TestClient,
+    org_staff_headers: dict,
+    session: Session,
+    org: Organization,
+    open_meetup: Meetup,
+    token: OrgApiToken,
+):
+    """WHY: Velvet polls the tab; signals per request made the list cost several queries per row."""
+    url = _base(org.id, open_meetup.id)
+
+    def count_selects() -> int:
+        statements: list[str] = []
+
+        def record(conn, cursor, statement, *args) -> None:
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        conn = session.connection()
+        event.listen(conn, "before_cursor_execute", record)
+        try:
+            assert client.get(url, headers=org_staff_headers).status_code == status.HTTP_200_OK
+        finally:
+            event.remove(conn, "before_cursor_execute", record)
+        return len(statements)
+
+    make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE)
+    with_one = count_selects()
+    for i in range(5):
+        guest = _manual(session, org, phone=f"+54911555500{i:02d}")
+        make_rsvp(session, meetup=open_meetup, guest=guest)
+        make_registration_request(session, meetup=open_meetup, token=token, phone=guest.phone or "")
+    with_six = count_selects()
+
+    assert with_one > 0
+    assert with_six == with_one
 
 
 def test_list_returns_404_for_meetup_of_other_org(

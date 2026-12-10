@@ -165,29 +165,63 @@ def _is_banned(session: Session, org_id: uuid.UUID, guest_id: uuid.UUID) -> bool
     )
 
 
+def _signals(session: Session, org_id: uuid.UUID, requests: Sequence[RegistrationRequest]) -> list[RegistrationSignals]:
+    """
+    Signals for requests of one org, in a fixed number of queries whatever
+    their count: the guests with those phones, their bans, their RSVPs to
+    the requests' meetups, and every request of those phones.
+    """
+    if not requests:
+        return []
+    phones = {r.phone for r in requests}
+    guests = {
+        g.phone: g
+        for g in session.exec(select(Guest).where(Guest.org_id == org_id, col(Guest.phone).in_(phones))).all()
+    }
+    guest_ids = [g.id for g in guests.values()]
+    banned = set(
+        session.exec(
+            select(OrganizationBan.guest_id).where(
+                OrganizationBan.org_id == org_id, col(OrganizationBan.guest_id).in_(guest_ids)
+            )
+        ).all()
+    )
+    rsvps = session.exec(
+        select(MeetupRsvp).where(
+            col(MeetupRsvp.guest_id).in_(guest_ids),
+            col(MeetupRsvp.meetup_id).in_({r.meetup_id for r in requests}),
+        )
+    ).all()
+    active = {(r.meetup_id, r.guest_id) for r in rsvps if not r.cancelled_rsvp}
+    history = session.exec(
+        select(RegistrationRequest.phone, RegistrationRequest.status, RegistrationRequest.created_at).where(
+            RegistrationRequest.org_id == org_id, col(RegistrationRequest.phone).in_(phones)
+        )
+    ).all()
+
+    signals: list[RegistrationSignals] = []
+    for request in requests:
+        guest = guests.get(request.phone)
+        earlier = [
+            status
+            for phone, status, created_at in history
+            if phone == request.phone and created_at < request.created_at
+        ]
+        signals.append(
+            RegistrationSignals(
+                guest_id=guest.id if guest else None,
+                guest_banned=guest is not None and guest.id in banned,
+                already_rsvped=guest is not None and (request.meetup_id, guest.id) in active,
+                previous_requests=len(earlier),
+                previous_rejected=earlier.count(RegistrationStatus.REJECTED.value),
+            )
+        )
+    return signals
+
+
 def signals_for(session: Session, request: RegistrationRequest) -> RegistrationSignals:
     """The signals of one request: its phone's guest in the org, ban, RSVP, and earlier requests."""
-    guest = _guest_with_phone(session, request.org_id, request.phone)
-    already_rsvped = False
-    guest_banned = False
-    if guest is not None:
-        guest_banned = _is_banned(session, request.org_id, guest.id)
-        rsvp = session.get(MeetupRsvp, (request.meetup_id, guest.id))
-        already_rsvped = rsvp is not None and not rsvp.cancelled_rsvp
-    earlier = session.exec(
-        select(RegistrationRequest.status, func.count())
-        .where(RegistrationRequest.org_id == request.org_id, RegistrationRequest.phone == request.phone)
-        .where(col(RegistrationRequest.created_at) < request.created_at)
-        .group_by(col(RegistrationRequest.status))
-    ).all()
-    by_status = dict(earlier)
-    return RegistrationSignals(
-        guest_id=guest.id if guest else None,
-        guest_banned=guest_banned,
-        already_rsvped=already_rsvped,
-        previous_requests=sum(by_status.values()),
-        previous_rejected=by_status.get(RegistrationStatus.REJECTED.value, 0),
-    )
+    return _signals(session, request.org_id, [request])[0]
 
 
 def list_requests(
@@ -202,7 +236,7 @@ def list_requests(
     requests = session.exec(
         query.order_by(col(RegistrationRequest.created_at).desc(), col(RegistrationRequest.id).desc())
     ).all()
-    return [(request, signals_for(session, request)) for request in requests]
+    return list(zip(requests, _signals(session, org_id, requests), strict=True))
 
 
 def _get_request(
