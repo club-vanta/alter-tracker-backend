@@ -182,6 +182,46 @@ class TestGetOrganization:
         assert resp.status_code == status.HTTP_401_UNAUTHORIZED
 
 
+class TestUpdateOrganization:
+    """Tests for PATCH /organizations/{org_id}."""
+
+    def test_update_org_returns_200_with_new_name_and_slug(
+        self, client: TestClient, admin_headers: dict, session: Session
+    ):
+        """SITE_ADMIN can rename an org and change its slug."""
+        org = make_org(session, name="Old Name", slug="old-name")
+
+        resp = client.patch(
+            f"/organizations/{org.id}", json={"name": "New Name", "slug": "new-name"}, headers=admin_headers
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        assert resp.json()["name"] == "New Name"
+        assert resp.json()["slug"] == "new-name"
+
+    def test_update_org_returns_409_for_taken_name_and_slug(
+        self, client: TestClient, admin_headers: dict, session: Session
+    ):
+        """A name or slug that another org uses is rejected."""
+        make_org(session, name="Taken", slug="taken")
+        org = make_org(session, name="Mine", slug="mine")
+
+        by_name = client.patch(f"/organizations/{org.id}", json={"name": "Taken"}, headers=admin_headers)
+        by_slug = client.patch(f"/organizations/{org.id}", json={"slug": "taken"}, headers=admin_headers)
+        assert by_name.status_code == status.HTTP_409_CONFLICT
+        assert by_slug.status_code == status.HTTP_409_CONFLICT
+
+    def test_update_nonexistent_org_returns_404(self, client: TestClient, admin_headers: dict):
+        """Nonexistent org returns 404."""
+        resp = client.patch(f"/organizations/{uuid.uuid4()}", json={"name": "Renamed"}, headers=admin_headers)
+        assert resp.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_update_org_without_token_returns_401(self, client: TestClient, session: Session):
+        """Unauthenticated requests are rejected."""
+        org = make_org(session)
+        resp = client.patch(f"/organizations/{org.id}", json={"name": "Renamed"})
+        assert resp.status_code == status.HTTP_401_UNAUTHORIZED
+
+
 # ======================================================================
 # GET /organizations/{org_id}/members
 # ======================================================================

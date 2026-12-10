@@ -383,6 +383,29 @@ def test_new_guest_via_sync_creates_initial_history_row(session: Session):
     assert history[0].actor_id is None
 
 
+def test_new_anonymized_guest_via_sync_creates_initial_history_row(session: Session):
+    """
+    Verify that an account Mazmo already anonymized, seen for the first time,
+    is inserted with one SYNC history row holding the name Mazmo sent.
+
+    WHY: anonymized accounts go through the insert-only branch of the upsert;
+    a first sighting there must still start the guest's history.
+    """
+    org = make_org(session, name="Org 8b", slug="org-8b")
+    meetup = make_meetup(session, org=org)
+    syncer = GuestSyncer(session, get_settings(), meetup)
+
+    syncer._upsert_guests(
+        [Guest(org_id=org.id, mazmo_user_id=MazmoUserId(802), mazmo_handle="gone", displayname="a1b2c3")],
+        frozenset({MazmoUserId(802)}),
+    )
+
+    guest = session.exec(select(Guest).where(Guest.mazmo_user_id == 802)).one()
+    history = session.exec(select(GuestDisplaynameHistory).where(GuestDisplaynameHistory.guest_id == guest.id)).all()
+    assert guest.displayname == "a1b2c3"
+    assert [(h.source, h.displayname) for h in history] == [(GuestDisplaynameSource.SYNC, "a1b2c3")]
+
+
 def test_sync_never_downgrades_manual_or_link_history(session: Session):
     """
     Verify sync always reflects Mazmo's value, even over a more recent

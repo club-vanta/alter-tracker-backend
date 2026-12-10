@@ -226,6 +226,24 @@ def test_create_guest_by_mazmo_returns_404_when_mazmo_says_user_not_found(
     assert "nobody" in resp.json()["detail"]
 
 
+def test_create_guest_by_mazmo_returns_502_when_mazmo_fails(
+    client: TestClient, org_staff_headers: dict, mock_mazmo_for_guests, org: Organization
+):
+    """Verify that a Mazmo error other than 404 surfaces as a 502."""
+    fake_request = httpx.Request("GET", "https://api.mazmo.net/users/cindydark")
+    fake_response = httpx.Response(500, request=fake_request)
+    exc = MazmoAPIError("Mazmo returned 500")
+    exc.__cause__ = httpx.HTTPStatusError("500", request=fake_request, response=fake_response)
+    mock_mazmo_for_guests.fetch_user_by_username.side_effect = exc
+
+    resp = client.post(
+        f"/organizations/{org.id}/guests/mazmo", json={"username": "cindydark"}, headers=org_staff_headers
+    )
+
+    assert resp.status_code == status.HTTP_502_BAD_GATEWAY
+    assert resp.json()["detail"] == "Mazmo API returned an error: Mazmo returned 500"
+
+
 def test_create_guest_by_mazmo_returns_409_when_guest_already_exists(
     client: TestClient, org_staff_headers: dict, session: Session, mock_mazmo_for_guests, org: Organization
 ):
