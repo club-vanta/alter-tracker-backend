@@ -450,3 +450,29 @@ async def test_fetch_users_limits_concurrent_batches():
 
     assert len(result) == 6
     assert peak == 2
+
+
+def test_refresh_commits_guests_and_profiles_together(
+    client: TestClient,
+    org_staff_headers: dict,
+    session: Session,
+    org: Organization,
+    mock_mazmo: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """WHY: Guests and their profiles are written in one transaction, never half of it."""
+    make_guest(session, mazmo_user_id=1101, mazmo_handle="alice_r", displayname="Alice")
+    mock_mazmo.fetch_users.return_value = {MazmoUserId(1101): _mazmo_user("alice_r", "Alice Renamed")}
+    commits: list[str] = []
+    original_commit = session.commit
+
+    def recording_commit():
+        commits.append("commit")
+        original_commit()
+
+    monkeypatch.setattr(session, "commit", recording_commit)
+
+    resp = client.post(_refresh_url(org), headers=org_staff_headers)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert commits == ["commit"]

@@ -17,6 +17,7 @@ from app.models.models import (
     Meetup,
     Organization,
     OrgRole,
+    RsvpSource,
     StatsAgeBucket,
     StatsArrivalBand,
     StatsFrequencyBucket,
@@ -335,7 +336,7 @@ def test_walkin_never_checked_in_is_not_a_person_of_the_segment(session: Session
     meetup = _meetup(session, org, 3)
     came, phantom = _guest(session, gender="FEMALE"), _guest(session, gender="FEMALE")
     _attend(session, came, meetup)
-    _miss(session, phantom, meetup, is_walkin=True)
+    _miss(session, phantom, meetup, source=RsvpSource.WALKIN)
 
     stats = _stats(session, org, StatsSegmentKind.GENDER, "FEMALE")
 

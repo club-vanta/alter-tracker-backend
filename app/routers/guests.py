@@ -13,7 +13,8 @@ GET   /organizations/{org_id}/guests/{guest_id}                     -> get a sin
 GET   /organizations/{org_id}/guests/by-mazmo-handle/{mazmo_handle} -> get a single guest by Mazmo handle
 PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo          -> link an existing guest to a Mazmo account
 PATCH /organizations/{org_id}/guests/{guest_id}/unlink-mazmo        -> unlink a guest's Mazmo account
-PATCH /organizations/{org_id}/guests/{guest_id}                     -> edit displayname/instagram_username
+PATCH /organizations/{org_id}/guests/{guest_id}                     -> edit displayname/instagram_username/phone
+POST  /organizations/{org_id}/guests/{keep_id}/merge                -> merge another guest of the org into this one
 GET   /organizations/{org_id}/guests/{guest_id}/displayname-history -> get a guest's displayname history
 
 Ban management lives in the organizations router, under the same prefix.
@@ -55,6 +56,8 @@ from app.openapi_examples.guests_examples import (
     LINK_MAZMO_REQUEST_EXAMPLES,
     LINK_MAZMO_RESPONSES,
     LIST_GUESTS_RESPONSES,
+    MERGE_GUESTS_REQUEST_EXAMPLES,
+    MERGE_GUESTS_RESPONSES,
     REFRESH_MAZMO_GUESTS_RESPONSES,
     UNLINK_MAZMO_RESPONSES,
     UPDATE_GUEST_REQUEST_EXAMPLES,
@@ -70,16 +73,21 @@ from app.schemas import (
     GuestMazmoRefreshResponse,
     GuestPublic,
     LinkMazmoRequest,
+    MergeGuestsRequest,
     UpdateGuestRequest,
 )
 from app.schemas.events import EventActorPublic
+from app.services.guest_merge import MergeConflictError, MergeSummary, merge_guests
 from app.services.mazmo import MazmoAPIError, MazmoClient, MazmoNetworkError, MazmoUserWithId
+from app.services.org_lock import lock_org
+from app.services.phone import InvalidPhoneError, mask_phone, normalize_phone
 from app.services.sync import refresh_mazmo_guests, write_mazmo_profiles
 
 log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/organizations/{org_id}/guests", tags=["guests"])
 
 GUEST_ORG_MAZMO_UNIQUE_CONSTRAINT = "uq_guests_org_mazmo_user_id"
+GUEST_ORG_PHONE_UNIQUE_CONSTRAINT = "uq_guests_org_phone"
 
 
 def _upsert_profile_and_commit(
@@ -476,9 +484,11 @@ async def link_guest_to_mazmo(
     and pronoun.
 
     Returns 404 if the guest doesn't exist in this organization.
-    Returns 409 if the guest is already linked, or if the Mazmo account
-    is already linked to a different guest of this organization (no
-    automatic merge). Guests of other organizations never conflict.
+    Returns 409 (detail string) if the guest is already linked. Returns
+    409 {"code": "mazmo_taken", "guest_id": ...} if the Mazmo account
+    belongs to another guest of this organization: the client can offer
+    to merge the two (POST .../guests/{keep_id}/merge). Guests of other
+    organizations never conflict.
     """
     guest = get_guest_in_org_or_404(session, org_id, guest_id)
 
@@ -496,13 +506,10 @@ async def link_guest_to_mazmo(
 
     existing = _find_guest_by_mazmo_user_id(session, org_id, mazmo_user.mazmo_user_id)
     if existing:
+        # Structured so the client can offer to merge the two guests.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Cannot link: mazmo_user_id={mazmo_user.mazmo_user_id} already belongs to "
-                f"guest '{existing.displayname}' (id={existing.id}) in this organization. Merging two "
-                f"guests is not supported; pick the correct guest or fix the Mazmo handle."
-            ),
+            detail={"code": "mazmo_taken", "guest_id": str(existing.id)},
         )
 
     old_displayname = guest.displayname
@@ -668,10 +675,39 @@ async def unlink_guest_mazmo(
 # -- Edit guest -------------------------------------------------------------------
 
 
+def _normalize_phone_or_422(raw: str | None) -> str | None:
+    """None clears the phone; anything else must normalize to E.164."""
+    if raw is None:
+        return None
+    try:
+        return normalize_phone(raw)
+    except InvalidPhoneError:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="invalid_phone") from None
+
+
+def _phone_owner_id(
+    session: Session, org_id: uuid.UUID, phone: str, *, exclude_guest_id: uuid.UUID
+) -> uuid.UUID | None:
+    """The id of the other guest of the org with this phone, if any."""
+    # no_autoflush: after a failed commit the guest's own pending change is still in the session.
+    with session.no_autoflush:
+        return session.exec(
+            select(Guest.id).where(Guest.org_id == org_id, Guest.phone == phone, Guest.id != exclude_guest_id)
+        ).first()
+
+
+def _phone_taken(owner_id: uuid.UUID) -> HTTPException:
+    """409 naming the guest that has the number, so Velvet can offer to merge the two."""
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={"code": "phone_taken", "guest_id": str(owner_id)},
+    )
+
+
 @router.patch(
     "/{guest_id:uuid}",
     response_model=GuestPublic,
-    summary="Edit a guest's displayname and/or Instagram handle",
+    summary="Edit a guest's displayname, Instagram handle and/or phone",
     responses=UPDATE_GUEST_RESPONSES,
 )
 async def update_guest(
@@ -682,10 +718,10 @@ async def update_guest(
     staff: User = Depends(get_org_member),
 ) -> Guest:
     """
-    Edit a guest's displayname and/or instagram_username.
+    Edit a guest's displayname, instagram_username and/or phone.
 
     A key omitted from the request body is left untouched. A key sent
-    explicitly as null clears it - but only for instagram_username.
+    explicitly as null clears it - but only for instagram_username and phone.
     displayname is typed str | None on the request schema, so the schema
     itself accepts {"displayname": null} without a 422; it is this
     function's own guard (payload.displayname is not None) that silently
@@ -703,8 +739,36 @@ async def update_guest(
     EventLog(GUEST_DISPLAYNAME_CHANGED) entry, in the same commit as the
     guest update. Omitting displayname, or "changing" it to its current
     value, writes neither - only a real change is audited.
+
+    phone is normalized to E.164 (422 "invalid_phone" if it is not a
+    usable number). A real change (or clearing it) takes the org lock
+    first, so it never races an approval creating a guest with the same
+    number, then answers 409 phone_taken with the owner's id if another
+    guest of the org has it, and writes EventLog(GUEST_PHONE_CHANGED)
+    with the number masked. The same number in another format is no change.
     """
     guest = get_guest_in_org_or_404(session, org_id, guest_id)
+
+    phone_changed = False
+    if "phone" in payload.model_fields_set:
+        new_phone = _normalize_phone_or_422(payload.phone)
+        if new_phone != guest.phone:
+            lock_org(session, org_id)
+            if new_phone is not None:
+                owner_id = _phone_owner_id(session, org_id, new_phone, exclude_guest_id=guest.id)
+                if owner_id is not None:
+                    raise _phone_taken(owner_id)
+            guest.phone = new_phone
+            phone_changed = True
+            session.add(
+                EventLog(
+                    event_type=EventType.GUEST_PHONE_CHANGED,
+                    org_id=org_id,
+                    actor_id=staff.id,
+                    guest_id=guest.id,
+                    reason=f"Phone set to {mask_phone(new_phone)}" if new_phone else "Phone cleared",
+                )
+            )
 
     if "displayname" in payload.model_fields_set and payload.displayname is not None:
         if payload.displayname != guest.displayname:
@@ -734,7 +798,17 @@ async def update_guest(
         guest.instagram_username = payload.instagram_username
 
     session.add(guest)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        # A guest got the number after the check above, by a path outside the org lock.
+        if not phone_changed or guest.phone is None or violated_constraint(exc) != GUEST_ORG_PHONE_UNIQUE_CONSTRAINT:
+            raise
+        owner_id = _phone_owner_id(session, org_id, guest.phone, exclude_guest_id=guest.id)
+        if owner_id is None:
+            raise
+        raise _phone_taken(owner_id) from None
     session.refresh(guest)
 
     log.info(
@@ -743,9 +817,100 @@ async def update_guest(
         org_id=str(org_id),
         guest_id=str(guest.id),
         fields=sorted(payload.model_fields_set),
+        phone=mask_phone(guest.phone) if phone_changed and guest.phone else None,
     )
 
     return guest
+
+
+# -- Merge two guests -------------------------------------------------------------
+
+
+def _merge_reason(absorb_name: str, absorb_id: uuid.UUID, summary: MergeSummary, phone: str | None) -> str:
+    """GUESTS_MERGED reason: enough to undo the merge by hand, never the full phone."""
+    taken = [f"phone {mask_phone(phone)}" if f == "phone" and phone else f for f in summary.fields_from_absorb]
+    return (
+        f"Merged guest '{absorb_name[:80]}' (id={absorb_id}) into this guest. "
+        f"From absorbed: {', '.join(taken) or 'nothing'}. "
+        f"RSVPs moved: {summary.rsvps_moved}, combined: {summary.rsvps_combined}. Ban: {summary.ban}."
+    )[:500]
+
+
+@router.post(
+    "/{keep_id:uuid}/merge",
+    response_model=GuestPublic,
+    summary="Merge another guest of the org into this one",
+    responses=MERGE_GUESTS_RESPONSES,
+)
+async def merge_guest(
+    org_id: uuid.UUID,
+    keep_id: uuid.UUID,
+    payload: Annotated[MergeGuestsRequest, Body(openapi_examples=MERGE_GUESTS_REQUEST_EXAMPLES)],
+    session: Session = Depends(get_session),
+    staff: User = Depends(get_org_member),
+) -> Guest:
+    """
+    Move everything of absorb_id to keep_id and delete absorb_id, in one commit.
+
+    For the person who came through the website and then got a second
+    guest from the Mazmo sync. keep takes absorb's Mazmo account, phone and
+    Instagram when it has none (its displayname stays), and every RSVP,
+    ban, displayname history row and event of absorb (see
+    app.services.guest_merge for how shared meetups and two bans combine).
+
+    Runs under the org lock, so it never interleaves with a sync of the
+    org. 409 {"code": "merge_conflict", "field": ...} if both guests have
+    a different Mazmo account or phone; 422 if both ids are the same; 404
+    if either guest is not of this org. Writes EventLog(GUESTS_MERGED) on
+    keep with what was combined.
+    """
+    lock_org(session, org_id)
+    if keep_id == payload.absorb_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"Cannot merge: keep and absorb are the same guest (id={keep_id}). "
+                f"Pick the duplicate guest of this organization as absorb_id."
+            ),
+        )
+    # Read after the lock: they reflect any sync that finished before it.
+    keep = get_guest_in_org_or_404(session, org_id, keep_id)
+    absorb = get_guest_in_org_or_404(session, org_id, payload.absorb_id)
+    absorb_id, absorb_name, absorb_phone = absorb.id, absorb.displayname, absorb.phone
+
+    try:
+        summary = merge_guests(session, org_id=org_id, keep=keep, absorb=absorb)
+    except MergeConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "merge_conflict", "field": exc.field},
+        ) from None
+
+    session.add(
+        EventLog(
+            event_type=EventType.GUESTS_MERGED,
+            org_id=org_id,
+            actor_id=staff.id,
+            guest_id=keep.id,
+            reason=_merge_reason(absorb_name, absorb_id, summary, absorb_phone),
+        )
+    )
+    session.commit()
+    session.refresh(keep)
+
+    log.info(
+        "Guests merged",
+        staff=staff.username,
+        org_id=str(org_id),
+        keep_id=str(keep.id),
+        absorb_id=str(absorb_id),
+        rsvps_moved=summary.rsvps_moved,
+        rsvps_combined=summary.rsvps_combined,
+        ban=summary.ban,
+        fields_from_absorb=list(summary.fields_from_absorb),
+    )
+
+    return keep
 
 
 # -- Get a guest's displayname history ---------------------------------------------

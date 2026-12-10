@@ -26,8 +26,9 @@ from app.models.models import (
     MeetupRsvp,
     Organization,
     OrganizationBan,
+    RegistrationRequest,
 )
-from tests.conftest import make_guest, make_meetup, make_org
+from tests.conftest import make_api_token, make_guest, make_meetup, make_org, make_user
 
 
 def _violated_constraint(session: Session, row: SQLModel) -> str | None:
@@ -116,6 +117,82 @@ def test_event_cannot_point_to_guest_of_other_org(session: Session):
     assert constraint == "fk_event_log_guest_org"
 
 
+def test_event_cannot_name_token_of_other_org(session: Session):
+    """
+    An event of org A whose actor is an API token of org B is rejected.
+
+    WHY: The audit trail of one org must not name another org's tokens.
+    """
+    org_a, org_b = _two_orgs(session)
+    admin = make_user(session, username="token-admin")
+    token, _ = make_api_token(session, org=org_b, created_by=admin)
+
+    constraint = _violated_constraint(
+        session, EventLog(event_type=EventType.API_TOKEN_CREATED, org_id=org_a.id, actor_token_id=token.id)
+    )
+
+    assert constraint == "fk_event_log_actor_token_org"
+
+
+def test_request_cannot_point_to_meetup_of_other_org(session: Session):
+    """
+    A registration request of org A for a meetup of org B is rejected.
+
+    WHY: A request only ever reaches the staff of the org whose token sent it.
+    """
+    org_a, org_b = _two_orgs(session)
+    admin = make_user(session, username="token-admin")
+    token, _ = make_api_token(session, org=org_a, created_by=admin)
+    meetup_b = make_meetup(session, org=org_b)
+    now = datetime.now(UTC)
+
+    constraint = _violated_constraint(
+        session,
+        RegistrationRequest(
+            org_id=org_a.id,
+            meetup_id=meetup_b.id,
+            phone="+5491144445555",
+            alias="X",
+            accepted_rules_at=now,
+            confirmed_adult_at=now,
+            created_via_token_id=token.id,
+        ),
+    )
+
+    assert constraint == "fk_registration_requests_meetup_org"
+
+
+def test_request_cannot_point_to_guest_of_other_org(session: Session):
+    """
+    An approved request of org A cannot name a guest of org B.
+
+    WHY: Approving must never attach another org's guest.
+    """
+    org_a, org_b = _two_orgs(session)
+    admin = make_user(session, username="token-admin")
+    token, _ = make_api_token(session, org=org_a, created_by=admin)
+    meetup_a = make_meetup(session, org=org_a)
+    guest_b = make_guest(session, org=org_b)
+    now = datetime.now(UTC)
+
+    constraint = _violated_constraint(
+        session,
+        RegistrationRequest(
+            org_id=org_a.id,
+            meetup_id=meetup_a.id,
+            phone="+5491144445555",
+            alias="X",
+            accepted_rules_at=now,
+            confirmed_adult_at=now,
+            status="approved",
+            guest_id=guest_b.id,
+            created_via_token_id=token.id,
+        ),
+    )
+
+    assert constraint == "fk_registration_requests_guest_org"
+
+
 def test_event_cannot_point_to_meetup_of_other_org(session: Session):
     """
     An event of org A that names a meetup of org B is rejected.
@@ -162,6 +239,30 @@ def test_same_mazmo_account_twice_in_one_org_fails(session: Session):
     )
 
     assert constraint == "uq_guests_org_mazmo_user_id"
+
+
+def test_same_phone_twice_in_one_org_fails(session: Session):
+    """
+    The same phone cannot be two guests of one org.
+
+    WHY: Within an org a phone identifies exactly one guest, like a Mazmo account.
+    """
+    org_a = make_org(session, name="Org A", slug="org-a")
+    make_guest(session, org=org_a, mazmo_user_id=None, phone="+5491144445555")
+
+    constraint = _violated_constraint(session, Guest(org_id=org_a.id, displayname="Duplicate", phone="+5491144445555"))
+
+    assert constraint == "uq_guests_org_phone"
+
+
+def test_same_phone_allowed_in_two_orgs(session: Session):
+    """WHY: Each org keeps its own guest for the same person, phone included."""
+    org_a, org_b = _two_orgs(session)
+
+    guest_a = make_guest(session, org=org_a, mazmo_user_id=None, phone="+5491144445555")
+    guest_b = make_guest(session, org=org_b, mazmo_user_id=None, phone="+5491144445555")
+
+    assert guest_a.id != guest_b.id
 
 
 def test_deleting_guest_keeps_event_org(session: Session):

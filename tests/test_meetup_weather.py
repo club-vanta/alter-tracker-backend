@@ -262,6 +262,7 @@ def test_set_location_returns_200_with_the_saved_body_when_the_inline_fetch_hits
         "cover_url": None,
         "excerpt": None,
         **LOCATION,
+        "pending_requests_count": 0,
     }
     assert len(fetch_sessions) == 1
     assert fetch_sessions[0] is not session

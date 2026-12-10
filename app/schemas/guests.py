@@ -11,9 +11,9 @@ GuestWithBanPublic adds org-scoped ban status for endpoints that need it.
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
-from app.models.models import GuestAttendanceStatus, GuestType
+from app.models.models import GuestAttendanceStatus, GuestType, RsvpSource
 from app.schemas.events import EventActorPublic
 
 
@@ -59,6 +59,8 @@ class GuestPublic(BaseModel):
     mazmo_profile is None both for guests never linked to Mazmo, and for
     linked guests that haven't appeared in a sync or link-mazmo call yet
     - two different situations, same null result here.
+
+    phone is E.164, or None when staff never set one.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -68,6 +70,7 @@ class GuestPublic(BaseModel):
     mazmo_handle: str | None
     displayname: str
     instagram_username: str | None
+    phone: str | None
     mazmo_profile: GuestMazmoProfilePublic | None = None
 
 
@@ -101,6 +104,8 @@ class RsvpPublic(BaseModel):
     arrival_time and arrival_order are set by a database trigger when
     has_arrived flips to True during check-in. guest_type defaults to
     NORMAL and is only ever changed via PATCH .../guests/{id}/type.
+    source says where the RSVP came from; is_walkin is derived from it
+    (source == WALKIN) and kept for clients that predate source.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -110,10 +115,16 @@ class RsvpPublic(BaseModel):
     has_arrived: bool
     arrival_time: datetime | None = None
     arrival_order: int | None = None
-    is_walkin: bool = False
+    source: RsvpSource
     has_paid: bool = False
     paid_at: datetime | None = None
     guest_type: str = "NORMAL"
+
+    @computed_field
+    @property
+    def is_walkin(self) -> bool:
+        """True for an RSVP added by staff at the door (source WALKIN)."""
+        return self.source == RsvpSource.WALKIN
 
 
 class GuestTypeUpdateRequest(BaseModel):
@@ -206,18 +217,28 @@ class LinkMazmoRequest(BaseModel):
     username: str = Field(min_length=1, max_length=255, description="Mazmo username to link")
 
 
+class MergeGuestsRequest(BaseModel):
+    """Request body for merging a guest of the org (absorb_id) into the one in the path."""
+
+    absorb_id: uuid.UUID = Field(description="Guest of the same org to merge in and delete")
+
+
 class UpdateGuestRequest(BaseModel):
     """
-    Request body for editing a guest's displayname and/or Instagram handle.
+    Request body for editing a guest's displayname, Instagram handle and/or phone.
 
-    Both fields are optional (partial update). Whether an omitted key
-    means "don't touch" vs. an explicit null meaning "clear it" is
+    Every field is optional (partial update). Whether an omitted key
+    means "don't touch" or an explicit null means "clear it" is
     resolved by the router via payload.model_fields_set, not by this
     schema - see update_guest() in app/routers/guests.py.
+
+    phone is taken in any format the person wrote it in; the router
+    normalizes it to E.164 (app.services.phone).
     """
 
     displayname: str | None = Field(default=None, min_length=1, max_length=255)
     instagram_username: str | None = Field(default=None, max_length=64)
+    phone: str | None = Field(default=None, max_length=32)
 
     _normalize_instagram = field_validator("instagram_username")(_strip_leading_at)
 

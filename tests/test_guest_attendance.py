@@ -11,21 +11,32 @@ from fastapi import status
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from app.models.models import Guest, GuestAttendanceStatus, Meetup, MeetupRsvp, Organization, OrgRole, User
+from app.models.models import (
+    Guest,
+    GuestAttendanceStatus,
+    Meetup,
+    MeetupRsvp,
+    Organization,
+    OrgRole,
+    RsvpSource,
+    User,
+)
 from app.services.attendance import AttendanceCounts, attendance_status, attendance_status_expr, summarize_attendance
 from tests.conftest import make_guest, make_meetup, make_org, make_org_member, make_rsvp
 
 # -- attendance_status rule -------------------------------------------------------
 
 
-def _rsvp(*, has_arrived: bool = False, cancelled_rsvp: bool = False, is_walkin: bool = False) -> MeetupRsvp:
+def _rsvp(
+    *, has_arrived: bool = False, cancelled_rsvp: bool = False, source: RsvpSource = RsvpSource.MAZMO
+) -> MeetupRsvp:
     return MeetupRsvp(
         meetup_id=uuid.uuid4(),
         guest_id=uuid.uuid4(),
         rsvp_time=datetime.now(UTC),
         has_arrived=has_arrived,
         cancelled_rsvp=cancelled_rsvp,
-        is_walkin=is_walkin,
+        source=source,
     )
 
 
@@ -42,7 +53,7 @@ def _meetup(*, is_finalized: bool = False) -> Meetup:
 @pytest.mark.parametrize("is_finalized", [False, True])
 def test_attendance_status_returns_walkin_when_walkin_checked_in(is_finalized: bool):
     """Verify a walk-in who was checked in is WALKIN, finalized or not."""
-    result = attendance_status(_rsvp(has_arrived=True, is_walkin=True), _meetup(is_finalized=is_finalized))
+    result = attendance_status(_rsvp(has_arrived=True, source=RsvpSource.WALKIN), _meetup(is_finalized=is_finalized))
 
     assert result == GuestAttendanceStatus.WALKIN
 
@@ -76,7 +87,7 @@ def test_attendance_status_returns_none_when_walkin_not_checked_in(is_finalized:
     never signed up, so counting them as a NO_SHOW would be a false positive
     in the exact metric this feature exists for.
     """
-    result = attendance_status(_rsvp(is_walkin=True), _meetup(is_finalized=is_finalized))
+    result = attendance_status(_rsvp(source=RsvpSource.WALKIN), _meetup(is_finalized=is_finalized))
 
     assert result is None
 
@@ -113,15 +124,37 @@ def test_attendance_status_returns_upcoming_when_not_finalized():
     assert result == GuestAttendanceStatus.UPCOMING
 
 
+def test_web_rsvp_with_checkin_is_attended():
+    """
+    Verify a WEB RSVP that was checked in is ATTENDED, not WALKIN.
+
+    WHY: someone approved from the website signed up ahead, like a Mazmo RSVP.
+    """
+    result = attendance_status(_rsvp(has_arrived=True, source=RsvpSource.WEB), _meetup(is_finalized=True))
+
+    assert result == GuestAttendanceStatus.ATTENDED
+
+
+def test_web_rsvp_without_checkin_on_finalized_meetup_is_no_show():
+    """
+    Verify a WEB RSVP never checked in at a finalized meetup is NO_SHOW.
+
+    WHY: unlike a walk-in, they signed up and were expected to come.
+    """
+    result = attendance_status(_rsvp(source=RsvpSource.WEB), _meetup(is_finalized=True))
+
+    assert result == GuestAttendanceStatus.NO_SHOW
+
+
 @pytest.mark.parametrize("has_arrived", [False, True])
-@pytest.mark.parametrize("is_walkin", [False, True])
+@pytest.mark.parametrize("source", list(RsvpSource))
 @pytest.mark.parametrize("cancelled_rsvp", [False, True])
 @pytest.mark.parametrize("is_finalized", [False, True])
 def test_attendance_status_expr_matches_python_rule(
     session: Session,
     org: Organization,
     has_arrived: bool,
-    is_walkin: bool,
+    source: RsvpSource,
     cancelled_rsvp: bool,
     is_finalized: bool,
 ):
@@ -136,7 +169,7 @@ def test_attendance_status_expr_matches_python_rule(
         meetup=meetup,
         guest=make_guest(session),
         has_arrived=has_arrived,
-        is_walkin=is_walkin,
+        source=source,
         cancelled_rsvp=cancelled_rsvp,
     )
 
@@ -231,7 +264,7 @@ def history(session: Session, org: Organization, guest: Guest) -> dict[str, Meet
         rsvp_time=NOW - timedelta(days=40),
         has_arrived=True,
         arrival_time=NOW - timedelta(days=40),
-        is_walkin=True,
+        source=RsvpSource.WALKIN,
     )
     return meetups
 
@@ -286,7 +319,9 @@ def test_list_guest_meetups_excludes_walkin_never_checked_in(
     would flag someone who did nothing wrong.
     """
     # Arrange
-    make_rsvp(session, meetup=_meetup_in(session, org, "Door", 3, is_finalized=True), guest=guest, is_walkin=True)
+    make_rsvp(
+        session, meetup=_meetup_in(session, org, "Door", 3, is_finalized=True), guest=guest, source=RsvpSource.WALKIN
+    )
 
     # Act
     body = client.get(_url(org.id, guest.id), headers=admin_headers).json()

@@ -15,6 +15,7 @@ from app.models.models import (
     MeetupRsvp,
     Organization,
     OrgRole,
+    RsvpSource,
     StatsComparisonKind,
     User,
 )
@@ -123,7 +124,7 @@ def test_guest_types_include_every_type_in_order(session: Session, org: Organiza
     staff_user = make_user(session, username="door_staff")
     meetup = _meetup(session, org, MARCH_6)
     _rsvp(session, meetup, minutes=0, guest_type=GuestType.NORMAL)
-    _rsvp(session, meetup, minutes=5, guest_type=GuestType.NORMAL, is_walkin=True)
+    _rsvp(session, meetup, minutes=5, guest_type=GuestType.NORMAL, source=RsvpSource.WALKIN)
     _rsvp(session, meetup, minutes=10, guest_type=GuestType.INVITED)
     _rsvp(session, meetup, minutes=15, guest_type=GuestType.STAFF, checked_in_by=staff_user)
     _rsvp(session, meetup, guest_type=GuestType.VENDOR)

@@ -17,10 +17,27 @@ from sqlalchemy import event
 from sqlmodel import Session, select
 
 from app.domain_types import MazmoUserId
-from app.models.models import EventLog, EventType, MazmoProfile, Meetup, MeetupRsvp, Organization, OrgRole, User
+from app.models.models import (
+    EventLog,
+    EventType,
+    MazmoProfile,
+    Meetup,
+    MeetupRsvp,
+    Organization,
+    OrgRole,
+    RsvpSource,
+    User,
+)
 from app.services.mazmo import MazmoAPIError, MazmoNetworkError
 from app.services.mazmo_event import MazmoEventDetails
-from tests.conftest import make_guest, make_meetup, make_org_member, make_rsvp
+from tests.conftest import (
+    make_api_token,
+    make_guest,
+    make_meetup,
+    make_org_member,
+    make_registration_request,
+    make_rsvp,
+)
 
 # -- Shared fixture -----------------------------------------------------------
 
@@ -499,6 +516,58 @@ def test_list_meetup_guests_includes_rsvp_and_checkin_state(
     guest_entry = resp.json()["guests"][0]
     assert guest_entry["rsvp"]["has_arrived"] is True
     assert guest_entry["rsvp"]["arrival_order"] == 1
+
+
+def test_list_meetup_guests_shows_source_and_derived_is_walkin(
+    client: TestClient,
+    staff_headers: dict,
+    session: Session,
+    meetup,
+    org_staff_member,
+):
+    """
+    Verify each RSVP carries its source and is_walkin derived from it.
+
+    WHY: Velvet tells WEB sign-ups apart from Mazmo ones; is_walkin stays for
+    the Velvet already deployed.
+    """
+    web = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Web Guest")
+    make_rsvp(session, meetup=meetup, guest=web, source=RsvpSource.WEB)
+
+    resp = client.get(
+        f"/organizations/{meetup.org_id}/meetups/{meetup.id}/guests",
+        headers=staff_headers,
+    )
+
+    assert resp.status_code == status.HTTP_200_OK
+    rsvp = resp.json()["guests"][0]["rsvp"]
+    assert rsvp["source"] == "WEB"
+    assert rsvp["is_walkin"] is False
+
+
+def test_meetup_stats_walkin_count_uses_source(
+    client: TestClient,
+    staff_headers: dict,
+    session: Session,
+    meetup,
+    org_staff_member,
+):
+    """
+    Verify walkin_count counts only WALKIN RSVPs, not WEB ones.
+
+    WHY: a WEB sign-up came through the website ahead of the night, not at the door.
+    """
+    walkin = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Door")
+    web = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Web")
+    make_rsvp(session, meetup=meetup, guest=walkin, source=RsvpSource.WALKIN)
+    make_rsvp(session, meetup=meetup, guest=web, source=RsvpSource.WEB)
+
+    resp = client.get(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/stats", headers=staff_headers)
+
+    assert resp.status_code == status.HTTP_200_OK
+    attendance = resp.json()["attendance"]
+    assert attendance["walkin_count"] == 1
+    assert attendance["total_rsvps"] == 2
 
 
 def test_list_meetup_guests_includes_is_banned_field(
@@ -1375,6 +1444,7 @@ def test_add_walkin_returns_201_with_is_walkin_true(
     data = resp.json()
     assert data["guest"]["mazmo_handle"] == "walkin_guest"
     assert data["rsvp"]["is_walkin"] is True
+    assert data["rsvp"]["source"] == "WALKIN"
 
 
 def test_add_walkin_writes_event_log_entry(
@@ -2385,3 +2455,37 @@ def test_add_walkin_returns_prior_visits(
 
     assert resp.status_code == status.HTTP_201_CREATED
     assert resp.json()["prior_visits"] == 2
+
+
+def test_meetup_detail_and_list_include_pending_requests_count(
+    client: TestClient, admin_headers: dict, session: Session, org: Organization, admin_user: User
+):
+    """WHY: Velvet shows a badge with the pending requests of each meetup."""
+    token, _ = make_api_token(session, org=org, created_by=admin_user)
+    busy = make_meetup(session, org=org, name="Busy", mazmo_meetup_url="https://mazmo.net/c/busy-1")
+    quiet = make_meetup(session, org=org, name="Quiet", mazmo_meetup_url="https://mazmo.net/c/quiet-2")
+    make_registration_request(session, meetup=busy, token=token, phone="+5491144445555")
+    make_registration_request(session, meetup=busy, token=token, phone="+5491155556666")
+    make_registration_request(session, meetup=busy, token=token, phone="+5491166667777", status="rejected")
+
+    detail = client.get(f"/organizations/{org.id}/meetups/{busy.id}", headers=admin_headers).json()
+    listed = {
+        m["id"]: m for m in client.get(f"/organizations/{org.id}/meetups/", headers=admin_headers).json()["meetups"]
+    }
+
+    assert detail["pending_requests_count"] == 2
+    assert listed[str(busy.id)]["pending_requests_count"] == 2
+    assert listed[str(quiet.id)]["pending_requests_count"] == 0
+
+
+def test_finalize_response_has_zero_pending_after_expiring(
+    client: TestClient, admin_headers: dict, session: Session, org: Organization, meetup: Meetup, admin_user: User
+):
+    """WHY: Velvet writes the finalize response to its cache; the count must already reflect the expiry."""
+    token, _ = make_api_token(session, org=org, created_by=admin_user)
+    make_registration_request(session, meetup=meetup, token=token, phone="+5491144445555")
+
+    resp = client.patch(f"/organizations/{org.id}/meetups/{meetup.id}/finalize", headers=admin_headers)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json()["pending_requests_count"] == 0

@@ -257,7 +257,7 @@ ADD_WALKIN_RESPONSES: dict[int | str, dict[str, Any]] = {
                 "examples": {
                     "walkin_added": {
                         "summary": "Guest added as walk-in",
-                        "description": "is_walkin=true distinguishes this RSVP from a Mazmo-synced one",
+                        "description": "source=WALKIN (is_walkin=true) tells this RSVP apart from a Mazmo-synced one",
                         "value": MEETUP_GUEST_WALKIN,
                     },
                 }

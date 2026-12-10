@@ -14,8 +14,8 @@ from fastapi import status
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from app.models.models import EventLog, EventType, Organization, OrgRole
-from tests.conftest import make_guest, make_meetup, make_org_member, make_rsvp, make_user
+from app.models.models import EventLog, EventType, Organization, OrgRole, User
+from tests.conftest import make_api_token, make_guest, make_meetup, make_org_member, make_rsvp, make_user
 
 # ======================================================================
 # EVENT CREATION FROM ACTIONS
@@ -948,3 +948,27 @@ class TestEventResponseFormat:
         # Verify descending order by timestamp
         for i in range(len(events) - 1):
             assert events[i]["timestamp"] >= events[i + 1]["timestamp"]
+
+
+def test_event_list_shows_actor_token(client: TestClient, admin_headers: dict, session: Session, org: Organization):
+    """
+    Verify an event done by an API token names the token, and one without a token does not.
+
+    WHY: Velvet shows who created a registration request: the site's token, not a user.
+    """
+    admin = session.exec(select(User).where(User.username == "admin")).one()
+    token, _ = make_api_token(session, org=org, created_by=admin, name="Sitio club-vanta.com")
+    session.add(EventLog(event_type=EventType.API_TOKEN_CREATED, org_id=org.id, actor_token_id=token.id))
+    session.add(EventLog(event_type=EventType.API_TOKEN_CREATED, org_id=org.id, actor_id=admin.id))
+    session.flush()
+
+    resp = client.get(f"/organizations/{org.id}/events/", headers=admin_headers)
+
+    assert resp.status_code == status.HTTP_200_OK
+    events = resp.json()["events"]
+    by_token = [e for e in events if e["actor_token"] is not None]
+    assert by_token == [{**by_token[0], "actor_token": {"id": str(token.id), "name": "Sitio club-vanta.com"}}]
+    assert by_token[0]["actor"] is None
+    by_user = [e for e in events if e["actor"] is not None]
+    assert len(by_user) == 1
+    assert by_user[0]["actor_token"] is None

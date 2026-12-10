@@ -7,7 +7,15 @@ from fastapi import status
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
-from app.models.models import GuestType, Meetup, Organization, OrgRole, StatsComparisonKind, StatsLeadTimeBucket
+from app.models.models import (
+    GuestType,
+    Meetup,
+    Organization,
+    OrgRole,
+    RsvpSource,
+    StatsComparisonKind,
+    StatsLeadTimeBucket,
+)
 from app.services.stats.arrivals import (
     Arrival,
     ArrivalBucket,
@@ -245,7 +253,7 @@ def test_arrival_stats_excludes_staff_and_unarrived(session: Session):
 def test_arrival_stats_counts_walkins_as_arrivals(session: Session):
     org = make_org(session)
     meetup = _finalized_meetup(session, org, datetime(2026, 4, 5, 22, tzinfo=UTC))
-    _arrived(session, meetup, 20, is_walkin=True)
+    _arrived(session, meetup, 20, source=RsvpSource.WALKIN)
 
     stats = arrival_stats(session, org.id, ALL_TIME, None)
 
@@ -342,7 +350,7 @@ def test_arrival_stats_lead_time_counts_and_rates(session: Session):
 
     _arrived(session, meetup, 0, rsvp_time=made(0))
     _arrived(session, meetup, 0, rsvp_time=meetup.date + timedelta(hours=1))  # after the start, not a walk-in
-    _arrived(session, meetup, 0, rsvp_time=made(0), is_walkin=True)
+    _arrived(session, meetup, 0, rsvp_time=made(0), source=RsvpSource.WALKIN)
     _arrived(session, meetup, 0, rsvp_time=made(1))
     _arrived(session, meetup, 0, rsvp_time=made(5))
     _rsvp(session, meetup, made(5))  # no-show
@@ -521,7 +529,7 @@ def test_arrival_stats_returns_200_with_exact_aggregate_body(
     meetup = _finalized_meetup(session, org, datetime(2026, 4, 5, 22, tzinfo=UTC))
     for minutes in (-10, 5, 20):
         _arrived(session, meetup, minutes)
-    _arrived(session, meetup, 30, is_walkin=True)
+    _arrived(session, meetup, 30, source=RsvpSource.WALKIN)
     _rsvp(session, meetup)
     _rsvp(session, meetup, cancelled_rsvp=True)
 

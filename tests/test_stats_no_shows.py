@@ -15,6 +15,7 @@ from app.models.models import (
     Meetup,
     Organization,
     OrgRole,
+    RsvpSource,
     StatsAgeBucket,
     StatsComparisonKind,
     StatsVisitHistory,
@@ -80,7 +81,7 @@ def test_no_shows_count_only_the_expected_audience(session: Session):
     _came(session, meetup, guest_type=GuestType.INVITED.value)
     _missed(session, meetup)
     _missed(session, meetup, cancelled_rsvp=True)
-    _came(session, meetup, is_walkin=True)
+    _came(session, meetup, source=RsvpSource.WALKIN)
     _missed(session, meetup, guest_type=GuestType.STAFF.value)
 
     stats = no_show_stats(session, org.id, ALL_TIME, None)
@@ -125,7 +126,7 @@ def test_no_shows_gender_groups_by_expected_with_unknown_last(session: Session):
     _came(session, meetup, _guest(session, gender="FEMALE"))
     _came(session, meetup, _guest(session, gender="MALE"))
     _missed(session, meetup)
-    _came(session, meetup, _guest(session, gender="WOMAN_CIS"), is_walkin=True)  # never expected
+    _came(session, meetup, _guest(session, gender="WOMAN_CIS"), source=RsvpSource.WALKIN)  # never expected
 
     stats = no_show_stats(session, org.id, ALL_TIME, None)
 

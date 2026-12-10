@@ -93,6 +93,7 @@ GUEST_NORMAL = {
     "mazmo_handle": "fiestero_feliz",
     "displayname": "Juan El Fiestero",
     "instagram_username": "juan.fiestero",
+    "phone": None,
 }
 
 GUEST_NORMAL_2 = {
@@ -101,6 +102,7 @@ GUEST_NORMAL_2 = {
     "mazmo_handle": "bailarina_nocturna",
     "displayname": "Ana Bailarina",
     "instagram_username": None,
+    "phone": None,
 }
 
 GUEST_MANUAL_UUID = "a7b8c9d0-e1f2-3456-abcd-567890123456"
@@ -111,6 +113,7 @@ GUEST_MANUAL = {
     "mazmo_handle": None,
     "displayname": "Recien Llegado Sin Mazmo",
     "instagram_username": "recien.llegado",
+    "phone": "+5491144445555",
 }
 
 # GuestWithBanPublic: identity + org-scoped ban flag (used in meetup guest lists)
@@ -127,6 +130,7 @@ GUEST_IN_ORG_BANNED = {
     "mazmo_handle": "usuario_problematico",
     "displayname": "Persona Conflictiva",
     "instagram_username": None,
+    "phone": None,
     "is_banned": True,
 }
 
@@ -190,6 +194,7 @@ MEETUP_EXAMPLE = {
     "location_label": None,
     "latitude": None,
     "longitude": None,
+    "pending_requests_count": 2,
 }
 
 MEETUP_EXAMPLE_2 = {
@@ -203,6 +208,7 @@ MEETUP_EXAMPLE_2 = {
     "location_label": None,
     "latitude": None,
     "longitude": None,
+    "pending_requests_count": 0,
 }
 
 MEETUP_EXAMPLE_FINALIZED = {
@@ -216,6 +222,7 @@ MEETUP_EXAMPLE_FINALIZED = {
     "location_label": None,
     "latitude": None,
     "longitude": None,
+    "pending_requests_count": 0,
 }
 
 MEETUP_EXAMPLE_PAID = {
@@ -229,6 +236,7 @@ MEETUP_EXAMPLE_PAID = {
     "location_label": None,
     "latitude": None,
     "longitude": None,
+    "pending_requests_count": 0,
 }
 
 MEETUP_EXAMPLE_WITH_LOCATION = {
@@ -246,6 +254,7 @@ RSVP_NOT_ARRIVED = {
     "has_arrived": False,
     "arrival_time": None,
     "arrival_order": None,
+    "source": "MAZMO",
     "is_walkin": False,
     "has_paid": False,
     "paid_at": None,
@@ -258,6 +267,7 @@ RSVP_ARRIVED = {
     "has_arrived": True,
     "arrival_time": TIMESTAMP_2024_03_23_CHECKIN,
     "arrival_order": 1,
+    "source": "MAZMO",
     "is_walkin": False,
     "has_paid": False,
     "paid_at": None,
@@ -271,6 +281,7 @@ EVENT_CHECKIN = {
     "event_type": "CHECK_IN",
     "timestamp": TIMESTAMP_2024_03_23_CHECKIN,
     "actor": {"id": 2, "username": "carlos_staff"},
+    "actor_token": None,
     "guest": {
         "id": GUEST_UUID,
         "mazmo_user_id": 12345,
@@ -286,6 +297,7 @@ EVENT_BAN = {
     "event_type": "BAN",
     "timestamp": TIMESTAMP_2024_03_20,
     "actor": {"id": 1, "username": "maria_admin"},
+    "actor_token": None,
     "guest": {
         "id": GUEST_BANNED_UUID,
         "mazmo_user_id": 99999,
@@ -304,6 +316,7 @@ RSVP_WALKIN = {
     "has_arrived": False,
     "arrival_time": None,
     "arrival_order": None,
+    "source": "WALKIN",
     "is_walkin": True,
     "has_paid": False,
     "paid_at": None,
@@ -319,6 +332,7 @@ MEETUP_GUEST_WALKIN = {
         "mazmo_handle": "recien_llegado",
         "displayname": "Recien Llegado",
         "instagram_username": None,
+        "phone": None,
         "is_banned": False,
     },
     "rsvp": RSVP_WALKIN,
@@ -332,6 +346,7 @@ MEETUP_GUEST_VENDOR_EXAMPLE = {
         "mazmo_handle": "fiestero_feliz",
         "displayname": "Juan El Fiestero",
         "instagram_username": None,
+        "phone": None,
         "is_banned": False,
     },
     "rsvp": {
@@ -340,6 +355,7 @@ MEETUP_GUEST_VENDOR_EXAMPLE = {
         "has_arrived": False,
         "arrival_time": None,
         "arrival_order": None,
+        "source": "MAZMO",
         "is_walkin": False,
         "has_paid": False,
         "paid_at": None,

@@ -45,6 +45,7 @@ from app.openapi_examples.events_examples import (
 from app.routers.guest_access import get_guest_in_org_or_404
 from app.schemas.events import (
     EventActorPublic,
+    EventActorTokenPublic,
     EventGuestPublic,
     EventLogListResponse,
     EventLogPublic,
@@ -162,6 +163,7 @@ def _execute_paginated_query(
         query.options(
             selectinload(EventLog.actor),  # type: ignore[arg-type]
             selectinload(EventLog.guest),  # type: ignore[arg-type]
+            selectinload(EventLog.actor_token),  # type: ignore[arg-type]
         )
         .order_by(EventLog.timestamp.desc())  # type: ignore[union-attr]
         .offset(offset)
@@ -176,6 +178,11 @@ def _execute_paginated_query(
             event_type=event.event_type,
             timestamp=event.timestamp,
             actor=EventActorPublic.model_validate(event.actor) if event.actor else None,
+            actor_token=(
+                EventActorTokenPublic(id=event.actor_token.id, name=event.actor_token.name)
+                if event.actor_token
+                else None
+            ),
             guest=EventGuestPublic.model_validate(event.guest) if event.guest else None,
             meetup_id=str(event.meetup_id) if event.meetup_id else None,
             reason=event.reason,

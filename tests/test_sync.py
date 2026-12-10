@@ -13,8 +13,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
+import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlmodel import Session, col, select
 
 from app.models.models import (
@@ -28,8 +30,11 @@ from app.models.models import (
     MeetupRsvp,
     Organization,
     OrgRole,
+    RsvpSource,
 )
-from tests.conftest import make_guest, make_meetup, make_org, make_org_member, make_rsvp
+from app.services import sync as sync_module
+from app.services.org_lock import org_lock_key
+from tests.conftest import FAKE_USERS, make_guest, make_meetup, make_org, make_org_member, make_rsvp, test_engine
 
 # -- Sync behaviour ------------------------------------------------------------
 
@@ -916,3 +921,179 @@ def test_profile_upsert_is_one_row_per_account(
 
     profiles = session.exec(select(MazmoProfile).where(MazmoProfile.mazmo_user_id == 111)).all()
     assert len(profiles) == 1
+
+
+# -- RSVP source ---------------------------------------------------------------
+
+
+def _sync(client: TestClient, headers: dict, meetup: Meetup) -> None:
+    resp = client.post(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/sync", headers=headers)
+    assert resp.status_code == status.HTTP_200_OK
+
+
+def test_sync_does_not_cancel_web_rsvp_missing_from_mazmo(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """
+    Verify a WEB RSVP of a guest without Mazmo survives a sync that does not list it.
+
+    WHY: People approved from the website never RSVP on Mazmo; their absence
+    from Mazmo's list says nothing about whether they cancelled.
+    """
+    guest = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Web Guest")
+    rsvp = make_rsvp(session, meetup=meetup, guest=guest, source=RsvpSource.WEB)
+
+    _sync(client, admin_headers, meetup)
+
+    session.refresh(rsvp)
+    assert rsvp.cancelled_rsvp is False
+    assert rsvp.source == "WEB"
+
+
+def test_sync_turns_web_rsvp_into_mazmo_when_listed(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """
+    Verify a WEB RSVP becomes MAZMO once Mazmo lists the guest, keeping door data.
+
+    WHY: Once the guest also RSVPs on Mazmo, Mazmo is the source of truth for
+    cancellations; check-in and payment are never touched by the sync.
+    """
+    guest = make_guest(session, mazmo_user_id=111, mazmo_handle="alice")
+    arrival = datetime(2026, 3, 17, 22, 0, tzinfo=UTC)
+    rsvp = make_rsvp(
+        session,
+        meetup=meetup,
+        guest=guest,
+        source=RsvpSource.WEB,
+        cancelled_rsvp=True,
+        has_arrived=True,
+        arrival_order=4,
+        arrival_time=arrival,
+        has_paid=True,
+    )
+
+    _sync(client, admin_headers, meetup)
+
+    session.refresh(rsvp)
+    assert rsvp.source == "MAZMO"
+    assert rsvp.cancelled_rsvp is False
+    assert rsvp.has_arrived is True
+    assert rsvp.arrival_order == 4
+    assert rsvp.arrival_time == arrival
+    assert rsvp.has_paid is True
+
+
+def test_sync_keeps_walkin_source_when_listed(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """WHY: A walk-in stays a walk-in for the stats even if they RSVP on Mazmo later."""
+    guest = make_guest(session, mazmo_user_id=111, mazmo_handle="alice")
+    rsvp = make_rsvp(session, meetup=meetup, guest=guest, source=RsvpSource.WALKIN)
+
+    _sync(client, admin_headers, meetup)
+
+    session.refresh(rsvp)
+    assert rsvp.source == "WALKIN"
+
+
+def test_sync_cancels_mazmo_rsvp_missing_from_list(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """WHY: A MAZMO RSVP missing from Mazmo's list was withdrawn on Mazmo."""
+    guest = make_guest(session, mazmo_user_id=333, mazmo_handle="carol")
+    rsvp = make_rsvp(session, meetup=meetup, guest=guest, source=RsvpSource.MAZMO)
+
+    _sync(client, admin_headers, meetup)
+
+    session.refresh(rsvp)
+    assert rsvp.cancelled_rsvp is True
+
+
+# -- Org lock and transaction ---------------------------------------------------
+
+
+def _try_lock_from_other_connection(org_id) -> bool:
+    """Try the org's advisory lock from a second connection and let it go right away."""
+    conn = test_engine.connect()
+    try:
+        return bool(
+            conn.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": org_lock_key(org_id)}).scalar()
+        )
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+def test_sync_writes_rsvps_in_one_commit_after_the_lock(
+    client: TestClient,
+    admin_headers: dict,
+    session: Session,
+    meetup: Meetup,
+    mock_mazmo: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """
+    Verify the sync takes the org lock, then writes guests, profiles and RSVPs in one commit.
+
+    WHY: A merge or an approval of the same org must never see half a sync.
+    The second commit is the event details refresh, which runs outside the lock.
+    """
+    calls: list[str] = []
+    original_lock = sync_module.lock_org
+    original_commit = session.commit
+
+    def recording_lock(*args, **kwargs):
+        calls.append("lock")
+        original_lock(*args, **kwargs)
+
+    def recording_commit():
+        calls.append("commit")
+        original_commit()
+
+    monkeypatch.setattr(sync_module, "lock_org", recording_lock)
+    monkeypatch.setattr(session, "commit", recording_commit)
+
+    _sync(client, admin_headers, meetup)
+
+    assert calls == ["lock", "commit", "commit"]
+
+
+def test_sync_holds_org_lock_during_writes(
+    client: TestClient,
+    admin_headers: dict,
+    session: Session,
+    meetup: Meetup,
+    mock_mazmo: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """WHY: The RSVP writes must happen while no other transaction of the org can take the lock."""
+    seen: list[bool] = []
+    original = sync_module.GuestSyncer._update_cancelled_rsvps
+
+    def checking(self, guest_id_map):
+        seen.append(_try_lock_from_other_connection(meetup.org_id))
+        return original(self, guest_id_map)
+
+    monkeypatch.setattr(sync_module.GuestSyncer, "_update_cancelled_rsvps", checking)
+
+    _sync(client, admin_headers, meetup)
+
+    assert seen == [False]
+
+
+def test_sync_fetches_mazmo_before_taking_the_lock(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """WHY: Mazmo can take seconds; holding the org lock meanwhile would stall check-ins of the org."""
+    seen: list[bool] = []
+
+    def fetch_users(_ids):
+        seen.append(_try_lock_from_other_connection(meetup.org_id))
+        return FAKE_USERS
+
+    mock_mazmo.fetch_users.side_effect = fetch_users
+
+    _sync(client, admin_headers, meetup)
+
+    assert seen == [True]

@@ -3419,7 +3419,8 @@
                     "value": {
                       "id": "a7b8c9d0-e1f2-3456-abcd-567890123456",
                       "displayname": "Recien Llegado Sin Mazmo",
-                      "instagram_username": "recien.llegado"
+                      "instagram_username": "recien.llegado",
+                      "phone": "+5491144445555"
                     }
                   }
                 }
@@ -3939,8 +3940,8 @@
         "tags": [
           "guests"
         ],
-        "summary": "Edit a guest's displayname and/or Instagram handle",
-        "description": "Edit a guest's displayname and/or instagram_username.\n\nA key omitted from the request body is left untouched. A key sent\nexplicitly as null clears it - but only for instagram_username.\ndisplayname is typed str | None on the request schema, so the schema\nitself accepts {\"displayname\": null} without a 422; it is this\nfunction's own guard (payload.displayname is not None) that silently\nignores an explicit null for displayname instead of clearing it,\nbecause Guest.displayname is non-nullable and cannot actually be\ncleared. This distinction uses payload.model_fields_set, since\npayload.instagram_username is None in both the \"omitted\" and\n\"explicitly cleared\" cases.\n\nmazmo_user_id and mazmo_handle cannot be changed here - use\nlink-mazmo/unlink-mazmo for that.\n\nA real displayname change (new value differs from the current one)\nwrites a GuestDisplaynameHistory row (source=MANUAL_EDIT) and an\nEventLog(GUEST_DISPLAYNAME_CHANGED) entry, in the same commit as the\nguest update. Omitting displayname, or \"changing\" it to its current\nvalue, writes neither - only a real change is audited.",
+        "summary": "Edit a guest's displayname, Instagram handle and/or phone",
+        "description": "Edit a guest's displayname, instagram_username and/or phone.\n\nA key omitted from the request body is left untouched. A key sent\nexplicitly as null clears it - but only for instagram_username and phone.\ndisplayname is typed str | None on the request schema, so the schema\nitself accepts {\"displayname\": null} without a 422; it is this\nfunction's own guard (payload.displayname is not None) that silently\nignores an explicit null for displayname instead of clearing it,\nbecause Guest.displayname is non-nullable and cannot actually be\ncleared. This distinction uses payload.model_fields_set, since\npayload.instagram_username is None in both the \"omitted\" and\n\"explicitly cleared\" cases.\n\nmazmo_user_id and mazmo_handle cannot be changed here - use\nlink-mazmo/unlink-mazmo for that.\n\nA real displayname change (new value differs from the current one)\nwrites a GuestDisplaynameHistory row (source=MANUAL_EDIT) and an\nEventLog(GUEST_DISPLAYNAME_CHANGED) entry, in the same commit as the\nguest update. Omitting displayname, or \"changing\" it to its current\nvalue, writes neither - only a real change is audited.\n\nphone is normalized to E.164 (422 \"invalid_phone\" if it is not a\nusable number). A real change (or clearing it) takes the org lock\nfirst, so it never races an approval creating a guest with the same\nnumber, then answers 409 phone_taken with the owner's id if another\nguest of the org has it, and writes EventLog(GUEST_PHONE_CHANGED)\nwith the number masked. The same number in another format is no change.",
         "operationId": "update_guest_organizations__org_id__guests__guest_id__patch",
         "security": [
           {
@@ -3993,6 +3994,13 @@
                   "summary": "Remove the Instagram handle",
                   "description": "Sending instagram_username as null clears it. Omitting the key entirely leaves it untouched.",
                   "value": {}
+                },
+                "set_phone": {
+                  "summary": "Set the phone, in any format",
+                  "description": "Stored as E.164; Argentine mobiles always as +549... Sending phone as null clears it.",
+                  "value": {
+                    "phone": "011 15 4444-5555"
+                  }
                 }
               }
             }
@@ -4078,12 +4086,35 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "409": {
+            "description": "Phone belongs to another guest of the org",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                "examples": {
+                  "phone_taken": {
+                    "summary": "Another guest of this organization has the number",
+                    "value": {
+                      "detail": {
+                        "code": "phone_taken",
+                        "guest_id": "f6a7b8c9-d0e1-2345-fabc-456789012345"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid phone",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_phone": {
+                    "summary": "Not a usable number (for example, a 15 without area code)",
+                    "value": {
+                      "detail": "invalid_phone"
+                    }
+                  }
                 }
               }
             }
@@ -4224,7 +4255,7 @@
           "guests"
         ],
         "summary": "Link an existing guest to a Mazmo account",
-        "description": "Attach a Mazmo account to a guest created without one.\n\nOverwrites mazmo_user_id, mazmo_handle, and displayname with the\nMazmo profile data. instagram_username is left untouched.\n\nIf the incoming Mazmo displayname differs from the guest's previous\nvalue, writes a GuestDisplaynameHistory row (source=MAZMO_LINK) and\nan EventLog(GUEST_DISPLAYNAME_CHANGED) entry, alongside the existing\nEventLog(GUEST_MAZMO_LINKED) - same commit, same timestamp.\n\nAlso upserts the account's MazmoProfile (avatar, age, gender,\npronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup\nresponse - unconditionally, not just when the displayname changed,\nand without any extra call to Mazmo. Same commit as everything else.\nAn account Mazmo anonymized keeps its last known avatar, age, gender\nand pronoun.\n\nReturns 404 if the guest doesn't exist in this organization.\nReturns 409 if the guest is already linked, or if the Mazmo account\nis already linked to a different guest of this organization (no\nautomatic merge). Guests of other organizations never conflict.",
+        "description": "Attach a Mazmo account to a guest created without one.\n\nOverwrites mazmo_user_id, mazmo_handle, and displayname with the\nMazmo profile data. instagram_username is left untouched.\n\nIf the incoming Mazmo displayname differs from the guest's previous\nvalue, writes a GuestDisplaynameHistory row (source=MAZMO_LINK) and\nan EventLog(GUEST_DISPLAYNAME_CHANGED) entry, alongside the existing\nEventLog(GUEST_MAZMO_LINKED) - same commit, same timestamp.\n\nAlso upserts the account's MazmoProfile (avatar, age, gender,\npronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup\nresponse - unconditionally, not just when the displayname changed,\nand without any extra call to Mazmo. Same commit as everything else.\nAn account Mazmo anonymized keeps its last known avatar, age, gender\nand pronoun.\n\nReturns 404 if the guest doesn't exist in this organization.\nReturns 409 (detail string) if the guest is already linked. Returns\n409 {\"code\": \"mazmo_taken\", \"guest_id\": ...} if the Mazmo account\nbelongs to another guest of this organization: the client can offer\nto merge the two (POST .../guests/{keep_id}/merge). Guests of other\norganizations never conflict.",
         "operationId": "link_guest_to_mazmo_organizations__org_id__guests__guest_id__link_mazmo_patch",
         "security": [
           {
@@ -4358,14 +4389,23 @@
             }
           },
           "409": {
-            "description": "Guest already exists",
+            "description": "Guest already linked",
             "content": {
               "application/json": {
                 "examples": {
-                  "guest_exists": {
-                    "summary": "mazmo_user_id already in this organization",
+                  "already_linked": {
+                    "summary": "The guest is already linked",
                     "value": {
-                      "detail": "Cannot create guest: mazmo_user_id=12345 already exists in this organization as 'Juan El Fiestero' (id=e5f6a7b8-c9d0-1234-efab-345678901234). If you want to add them to a meetup, use POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/meetups/{meetup_id}/guests/e5f6a7b8-c9d0-1234-efab-345678901234/add-walkin."
+                      "detail": "Cannot link: guest 'Juan El Fiestero' (id=e5f6a7b8-c9d0-1234-efab-345678901234) is already linked to Mazmo handle '@fiestero_feliz'. Unlink first via PATCH /organizations/{org_id}/guests/e5f6a7b8-c9d0-1234-efab-345678901234/unlink-mazmo if you need to change it."
+                    }
+                  },
+                  "mazmo_taken": {
+                    "summary": "Another guest of this organization has the account",
+                    "value": {
+                      "detail": {
+                        "code": "mazmo_taken",
+                        "guest_id": "e5f6a7b8-c9d0-1234-efab-345678901234"
+                      }
                     }
                   }
                 }
@@ -4449,7 +4489,8 @@
                     "value": {
                       "id": "a7b8c9d0-e1f2-3456-abcd-567890123456",
                       "displayname": "Recien Llegado Sin Mazmo",
-                      "instagram_username": "recien.llegado"
+                      "instagram_username": "recien.llegado",
+                      "phone": "+5491144445555"
                     }
                   }
                 }
@@ -4519,6 +4560,176 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/guests/{keep_id}/merge": {
+      "post": {
+        "tags": [
+          "guests"
+        ],
+        "summary": "Merge another guest of the org into this one",
+        "description": "Move everything of absorb_id to keep_id and delete absorb_id, in one commit.\n\nFor the person who came through the website and then got a second\nguest from the Mazmo sync. keep takes absorb's Mazmo account, phone and\nInstagram when it has none (its displayname stays), and every RSVP,\nban, displayname history row and event of absorb (see\napp.services.guest_merge for how shared meetups and two bans combine).\n\nRuns under the org lock, so it never interleaves with a sync of the\norg. 409 {\"code\": \"merge_conflict\", \"field\": ...} if both guests have\na different Mazmo account or phone; 422 if both ids are the same; 404\nif either guest is not of this org. Writes EventLog(GUESTS_MERGED) on\nkeep with what was combined.",
+        "operationId": "merge_guest_organizations__org_id__guests__keep_id__merge_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "keep_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Keep Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeGuestsRequest"
+              },
+              "examples": {
+                "merge_sync_duplicate": {
+                  "summary": "Merge the guest the sync created into the one from the website",
+                  "value": {
+                    "absorb_id": "e5f6a7b8-c9d0-1234-efab-345678901234"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Guests merged; returns the kept guest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestPublic"
+                },
+                "examples": {
+                  "merged": {
+                    "summary": "The kept guest, now with the Mazmo account and the phone",
+                    "value": {
+                      "id": "a7b8c9d0-e1f2-3456-abcd-567890123456",
+                      "mazmo_user_id": 12345,
+                      "mazmo_handle": "fiestero_feliz",
+                      "displayname": "Recien Llegado Sin Mazmo",
+                      "instagram_username": "recien.llegado",
+                      "phone": "+5491144445555"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account not approved or disabled",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "pending_approval": {
+                    "summary": "Account pending approval",
+                    "value": {
+                      "detail": "Your account is pending admin approval. Please try again later."
+                    }
+                  },
+                  "account_disabled": {
+                    "summary": "Account disabled",
+                    "value": {
+                      "detail": "Your account has been disabled."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Guest not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "guest_not_found": {
+                    "summary": "Guest not in this organization",
+                    "value": {
+                      "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Both guests have a different Mazmo account or phone",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "merge_conflict": {
+                    "summary": "Both guests have a different Mazmo account",
+                    "value": {
+                      "detail": {
+                        "code": "merge_conflict",
+                        "field": "mazmo_user_id"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Same guest",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "same_guest": {
+                    "summary": "absorb_id is the guest in the path",
+                    "value": {
+                      "detail": "Cannot merge: keep and absorb are the same guest (id=e5f6a7b8-c9d0-1234-efab-345678901234). Pick the duplicate guest of this organization as absorb_id."
+                    }
+                  }
                 }
               }
             }
@@ -4743,7 +4954,8 @@
                       "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-cordoba-4217",
                       "date": "2024-03-23T19:00:00Z",
                       "is_finalized": false,
-                      "requires_payment": false
+                      "requires_payment": false,
+                      "pending_requests_count": 2
                     }
                   }
                 }
@@ -4909,7 +5121,8 @@
                           "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-bsas-4320",
                           "date": "2024-04-15T20:00:00Z",
                           "is_finalized": false,
-                          "requires_payment": false
+                          "requires_payment": false,
+                          "pending_requests_count": 0
                         },
                         {
                           "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
@@ -4917,7 +5130,8 @@
                           "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-cordoba-4217",
                           "date": "2024-03-23T19:00:00Z",
                           "is_finalized": false,
-                          "requires_payment": false
+                          "requires_payment": false,
+                          "pending_requests_count": 2
                         }
                       ]
                     }
@@ -5040,7 +5254,8 @@
                       "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-cordoba-4217",
                       "date": "2024-03-23T19:00:00Z",
                       "is_finalized": false,
-                      "requires_payment": false
+                      "requires_payment": false,
+                      "pending_requests_count": 2
                     }
                   }
                 }
@@ -5378,6 +5593,7 @@
                             "has_arrived": true,
                             "arrival_time": "2024-03-23T20:05:32Z",
                             "arrival_order": 1,
+                            "source": "MAZMO",
                             "is_walkin": false,
                             "has_paid": false,
                             "guest_type": "NORMAL"
@@ -5396,6 +5612,7 @@
                             "rsvp_time": "2024-03-20T18:30:00Z",
                             "cancelled_rsvp": false,
                             "has_arrived": false,
+                            "source": "MAZMO",
                             "is_walkin": false,
                             "has_paid": false,
                             "guest_type": "NORMAL"
@@ -5426,6 +5643,7 @@
                             "has_arrived": true,
                             "arrival_time": "2024-03-23T20:05:32Z",
                             "arrival_order": 1,
+                            "source": "MAZMO",
                             "is_walkin": false,
                             "has_paid": false,
                             "guest_type": "NORMAL"
@@ -5444,6 +5662,7 @@
                             "rsvp_time": "2024-03-20T18:30:00Z",
                             "cancelled_rsvp": false,
                             "has_arrived": false,
+                            "source": "MAZMO",
                             "is_walkin": false,
                             "has_paid": false,
                             "guest_type": "NORMAL"
@@ -5735,7 +5954,7 @@
                 "examples": {
                   "walkin_added": {
                     "summary": "Guest added as walk-in",
-                    "description": "is_walkin=true distinguishes this RSVP from a Mazmo-synced one",
+                    "description": "source=WALKIN (is_walkin=true) tells this RSVP apart from a Mazmo-synced one",
                     "value": {
                       "guest": {
                         "id": "c9d0e1f2-a3b4-5678-cdef-789012345678",
@@ -5748,6 +5967,7 @@
                         "rsvp_time": "2024-03-23T20:05:32Z",
                         "cancelled_rsvp": false,
                         "has_arrived": false,
+                        "source": "WALKIN",
                         "is_walkin": true,
                         "has_paid": false,
                         "guest_type": "NORMAL"
@@ -6306,6 +6526,7 @@
                         "rsvp_time": "2024-03-20T18:30:00Z",
                         "cancelled_rsvp": false,
                         "has_arrived": false,
+                        "source": "MAZMO",
                         "is_walkin": false,
                         "has_paid": false,
                         "guest_type": "VENDOR"
@@ -6821,7 +7042,8 @@
                       "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-bsas-paid-4321",
                       "date": "2024-04-15T20:00:00Z",
                       "is_finalized": false,
-                      "requires_payment": true
+                      "requires_payment": true,
+                      "pending_requests_count": 0
                     }
                   }
                 }
@@ -6994,7 +7216,8 @@
                       "requires_payment": false,
                       "location_label": "Club Vanta, Palermo, Buenos Aires",
                       "latitude": -34.5875,
-                      "longitude": -58.4306
+                      "longitude": -58.4306,
+                      "pending_requests_count": 2
                     }
                   },
                   "cleared": {
@@ -7005,7 +7228,8 @@
                       "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-cordoba-4217",
                       "date": "2024-03-23T19:00:00Z",
                       "is_finalized": false,
-                      "requires_payment": false
+                      "requires_payment": false,
+                      "pending_requests_count": 2
                     }
                   }
                 }
@@ -7164,7 +7388,8 @@
                       "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-cordoba-4217",
                       "date": "2024-03-23T19:00:00Z",
                       "is_finalized": false,
-                      "requires_payment": false
+                      "requires_payment": false,
+                      "pending_requests_count": 2
                     }
                   }
                 }
@@ -7262,7 +7487,7 @@
           "meetups"
         ],
         "summary": "Finalize a meetup (org admin only)",
-        "description": "Mark a meetup as finalized. No further check-ins or syncs will be allowed.\n\nReturns 409 if the meetup is already finalized.",
+        "description": "Mark a meetup as finalized. No further check-ins or syncs will be allowed.\n\nIts pending registration requests expire in the same commit. The meetup\nis read FOR UPDATE: a registration request reads it FOR SHARE, so none\ncan land as pending once this commits.\n\nReturns 409 if the meetup is already finalized.",
         "operationId": "finalize_meetup_organizations__org_id__meetups__meetup_id__finalize_patch",
         "security": [
           {
@@ -7310,7 +7535,8 @@
                       "date": "2024-03-23T19:00:00Z",
                       "is_finalized": true,
                       "finalized_at": "2024-03-23T23:59:00Z",
-                      "requires_payment": false
+                      "requires_payment": false,
+                      "pending_requests_count": 0
                     }
                   }
                 }
@@ -7408,7 +7634,7 @@
           "meetups"
         ],
         "summary": "Un-finalize a meetup (org admin only)",
-        "description": "Revert a meetup's finalized status (e.g., finalized by accident).\n\nReturns 409 if the meetup is not finalized.",
+        "description": "Revert a meetup's finalized status (for example, finalized by accident).\n\nRegistration requests that expired at finalize stay expired: nobody\nwrote to those people, and there is no one to tell.\n\nReturns 409 if the meetup is not finalized.",
         "operationId": "unfinalize_meetup_organizations__org_id__meetups__meetup_id__unfinalize_patch",
         "security": [
           {
@@ -7455,7 +7681,8 @@
                       "mazmo_meetup_url": "https://mazmo.net/eventos-reuniones-argentina/alter-cordoba-4217",
                       "date": "2024-03-23T19:00:00Z",
                       "is_finalized": false,
-                      "requires_payment": false
+                      "requires_payment": false,
+                      "pending_requests_count": 2
                     }
                   }
                 }
@@ -7934,10 +8161,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED"
           },
           {
             "name": "since",
@@ -8289,10 +8516,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED"
           },
           {
             "name": "since",
@@ -8540,10 +8767,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED"
           },
           {
             "name": "since",
@@ -8852,10 +9079,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED"
           },
           {
             "name": "since",
@@ -11890,7 +12117,7 @@
           "public"
         ],
         "summary": "List the public alters",
-        "description": "List the alters of the one organization named in `PUBLIC_ALTERS_ORG_SLUG`.\n\nNo authentication. Newest first. Never includes venue or attendee data.\nThe response carries `Cache-Control: public, max-age=300`.",
+        "description": "List the alters of the one organization named in `PUBLIC_ALTERS_ORG_SLUG`.\n\nNo authentication. Newest first. Never includes venue or attendee data.\nThe response carries `Cache-Control: public, max-age=300`, so\naccepts_registrations can be that stale.",
         "operationId": "list_alters_public_alters_get",
         "responses": {
           "200": {
@@ -11906,12 +12133,14 @@
                     "value": {
                       "alters": [
                         {
+                          "id": "f1e2d3c4-b5a6-4789-9abc-def012345678",
                           "short_name": "Discreet",
                           "title": "Alter San Telmo - D I S C R E E T",
                           "date": "2026-12-12T22:00:00Z",
                           "mazmo_url": "https://mazmo.net/club-vanta/alter-san-telmo-d-i-s-c-r-e-e-t-123456",
                           "cover_url": "https://cdn.mazmo.net/covers/discreet.jpg",
-                          "excerpt": "Una noche para charlar sin apuro, con la discrecion de siempre."
+                          "excerpt": "Una noche para charlar sin apuro, con la discrecion de siempre.",
+                          "accepts_registrations": true
                         }
                       ]
                     }
@@ -11937,6 +12166,1282 @@
                       "detail": "Cannot list alters: no organization with slug 'club-vanta' exists, but PUBLIC_ALTERS_ORG_SLUG points to it. Fix the setting or create the organization."
                     }
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/api-tokens": {
+      "post": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "Create an API token of the organization",
+        "description": "Create a token with the given permissions and optional expiry.\n\nThe response carries the secret: the only time it is shown. Only its\nSHA-256 is stored. Writes EventLog(API_TOKEN_CREATED) in the same commit.",
+        "operationId": "create_api_token_organizations__org_id__api_tokens_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenCreateRequest"
+              },
+              "examples": {
+                "site_token": {
+                  "summary": "Token for the website's registration form",
+                  "value": {
+                    "name": "Sitio club-vanta.com",
+                    "permissions": [
+                      "registrations:create"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Token created; store the secret now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenCreated"
+                },
+                "examples": {
+                  "created": {
+                    "summary": "The secret is shown only here",
+                    "value": {
+                      "id": "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+                      "name": "Sitio club-vanta.com",
+                      "permissions": [
+                        "registrations:create"
+                      ],
+                      "status": "active",
+                      "created_at": "2024-03-20T18:30:00Z",
+                      "created_by_id": 1,
+                      "last_used_at": "2024-03-23T19:00:00Z",
+                      "secret": "vnt_Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb7cDe0f00a1B2"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "admin_required": {
+                    "summary": "Org admin privileges needed",
+                    "value": {
+                      "detail": "Organization admin privileges required."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "org_not_found": {
+                    "summary": "Organization UUID does not exist",
+                    "value": {
+                      "detail": "Organization c3d4e5f6-a7b8-9012-cdef-123456789012 not found."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_required_field": {
+                    "summary": "Missing required field",
+                    "value": {
+                      "detail": [
+                        {
+                          "type": "missing",
+                          "loc": [
+                            "body",
+                            "field_name"
+                          ],
+                          "msg": "Field required",
+                          "input": {}
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "List the organization's API tokens",
+        "description": "The org's tokens that are not deleted, newest first, with their last use. Never the secrets.",
+        "operationId": "list_api_tokens_organizations__org_id__api_tokens_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The org's tokens, newest first, without secrets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiToken"
+                  },
+                  "title": "Response List Api Tokens Organizations  Org Id  Api Tokens Get"
+                },
+                "examples": {
+                  "tokens": {
+                    "summary": "One active token",
+                    "value": [
+                      {
+                        "id": "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+                        "name": "Sitio club-vanta.com",
+                        "permissions": [
+                          "registrations:create"
+                        ],
+                        "status": "active",
+                        "created_at": "2024-03-20T18:30:00Z",
+                        "created_by_id": 1,
+                        "last_used_at": "2024-03-23T19:00:00Z"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "admin_required": {
+                    "summary": "Org admin privileges needed",
+                    "value": {
+                      "detail": "Organization admin privileges required."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/api-tokens/{token_id}/roll": {
+      "post": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "Roll an API token's secret, with a grace period for the old one",
+        "description": "Give the token a new secret, same permissions.\n\nThe current secret keeps working for grace_seconds (0 kills it at once).\nOnly one previous secret is kept: rolling again during a grace period\nkills the oldest one at once. Writes EventLog(API_TOKEN_ROLLED).",
+        "operationId": "roll_api_token_organizations__org_id__api_tokens__token_id__roll_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "token_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Token Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenRollRequest"
+              },
+              "examples": {
+                "one_day_grace": {
+                  "summary": "Old secret valid one more day",
+                  "value": {
+                    "grace_seconds": 86400
+                  }
+                },
+                "immediate": {
+                  "summary": "Leaked: kill the old secret now",
+                  "value": {
+                    "grace_seconds": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New secret; the old one works until prev_expires_at",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenCreated"
+                },
+                "examples": {
+                  "rolled": {
+                    "summary": "Rolled with a one day grace period",
+                    "value": {
+                      "id": "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+                      "name": "Sitio club-vanta.com",
+                      "permissions": [
+                        "registrations:create"
+                      ],
+                      "status": "active",
+                      "created_at": "2024-03-20T18:30:00Z",
+                      "created_by_id": 1,
+                      "last_used_at": "2024-03-23T19:00:00Z",
+                      "prev_expires_at": "2024-03-23T19:00:00Z",
+                      "secret": "vnt_Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb7cDe0f00a1B2"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "admin_required": {
+                    "summary": "Org admin privileges needed",
+                    "value": {
+                      "detail": "Organization admin privileges required."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API token not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_not_found": {
+                    "summary": "No such token in this organization",
+                    "value": {
+                      "detail": "Cannot find API token 0a1b2c3d-4e5f-6789-abcd-ef0123456789 in this organization. List the organization's tokens via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/api-tokens to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_required_field": {
+                    "summary": "Missing required field",
+                    "value": {
+                      "detail": [
+                        {
+                          "type": "missing",
+                          "loc": [
+                            "body",
+                            "field_name"
+                          ],
+                          "msg": "Field required",
+                          "input": {}
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/api-tokens/{token_id}": {
+      "patch": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "Rename, disable or enable an API token, or change its expiry",
+        "description": "Change only the fields sent. name and status cannot be null; expires_at\nnull removes the expiry. Writes EventLog(API_TOKEN_UPDATED) naming the\nfields that really changed, if any did.",
+        "operationId": "update_api_token_organizations__org_id__api_tokens__token_id__patch",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "token_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Token Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenUpdateRequest"
+              },
+              "examples": {
+                "disable": {
+                  "summary": "Pause the token",
+                  "value": {
+                    "status": "disabled"
+                  }
+                },
+                "rename": {
+                  "summary": "Rename the token",
+                  "value": {
+                    "name": "Sitio (formulario /anotate)"
+                  }
+                },
+                "no_expiry": {
+                  "summary": "Remove the expiry",
+                  "value": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiToken"
+                },
+                "examples": {
+                  "disabled": {
+                    "summary": "Disabled token",
+                    "value": {
+                      "id": "0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+                      "name": "Sitio club-vanta.com",
+                      "permissions": [
+                        "registrations:create"
+                      ],
+                      "status": "disabled",
+                      "created_at": "2024-03-20T18:30:00Z",
+                      "created_by_id": 1,
+                      "last_used_at": "2024-03-23T19:00:00Z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "admin_required": {
+                    "summary": "Org admin privileges needed",
+                    "value": {
+                      "detail": "Organization admin privileges required."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API token not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_not_found": {
+                    "summary": "No such token in this organization",
+                    "value": {
+                      "detail": "Cannot find API token 0a1b2c3d-4e5f-6789-abcd-ef0123456789 in this organization. List the organization's tokens via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/api-tokens to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_required_field": {
+                    "summary": "Missing required field",
+                    "value": {
+                      "detail": [
+                        {
+                          "type": "missing",
+                          "loc": [
+                            "body",
+                            "field_name"
+                          ],
+                          "msg": "Field required",
+                          "input": {}
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "Delete an API token",
+        "description": "Stop the token for good. Logical: status = deleted and the row stays,\nso events keep naming it; it leaves the list and every route answers\n404 for it. Writes EventLog(API_TOKEN_DELETED).",
+        "operationId": "delete_api_token_organizations__org_id__api_tokens__token_id__delete",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "token_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Token Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Token deleted; it stops working at once"
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin role required",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "admin_required": {
+                    "summary": "Org admin privileges needed",
+                    "value": {
+                      "detail": "Organization admin privileges required."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "API token not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_not_found": {
+                    "summary": "No such token in this organization",
+                    "value": {
+                      "detail": "Cannot find API token 0a1b2c3d-4e5f-6789-abcd-ef0123456789 in this organization. List the organization's tokens via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/api-tokens to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api-tokens/verify": {
+      "get": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "Check that the calling API token is valid",
+        "description": "Answer 200 if the Authorization: Bearer API token is valid, 401 if not.\n\nSays nothing else about the token or its org: the Worker uses it only to\ncheck its own configuration.",
+        "operationId": "verify_api_token_api_tokens_verify_get",
+        "responses": {
+          "200": {
+            "description": "The token is valid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenVerifyResponse"
+                },
+                "examples": {
+                  "active": {
+                    "summary": "Valid token",
+                    "value": {
+                      "status": "active"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid API token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted or expired",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ]
+      }
+    },
+    "/integrations/registrations": {
+      "post": {
+        "tags": [
+          "integrations"
+        ],
+        "summary": "Request to go to the next open alter (website form)",
+        "description": "Store a pending request for staff of the token's org to review.\n\nEvery valid request answers 202 with no body: a number that already\nasked, is banned or is already going gets the same answer, so the form\nreveals nothing (staff see it as signals). 409 {\"detail\":\n\"registration_closed\"} if meetup_id is not the org's next open alter\n(it changed, started, was finalized, or is not of this org). 422\n{\"detail\": \"invalid_phone\"} if the number is not usable.",
+        "operationId": "create_registration_integrations_registrations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationCreateRequest"
+              },
+              "examples": {
+                "from_form": {
+                  "summary": "What the website's form sends",
+                  "value": {
+                    "meetup_id": "f1e2d3c4-b5a6-4789-9abc-def012345678",
+                    "alias": "Lu",
+                    "phone": "+54 9 11 4444-5555",
+                    "referred_by": "Caro",
+                    "accepted_rules": true,
+                    "confirmed_adult": true
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Received. Always the same answer for a valid request, with no body."
+          },
+          "401": {
+            "description": "Invalid API token",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted or expired",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token without permission",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_permission": {
+                    "summary": "The token lacks registrations:create",
+                    "value": {
+                      "detail": "This API token lacks the 'registrations:create' permission."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not the next open alter",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "registration_closed": {
+                    "summary": "The alter changed, started or was finalized",
+                    "value": {
+                      "detail": "registration_closed"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid field",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_phone": {
+                    "summary": "Not a usable phone number",
+                    "value": {
+                      "detail": "invalid_phone"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ]
+      }
+    },
+    "/organizations/{org_id}/meetups/{meetup_id}/registration-requests": {
+      "get": {
+        "tags": [
+          "registration-requests"
+        ],
+        "summary": "List a meetup's registration requests, with signals",
+        "description": "The meetup's requests, newest first; ?status= keeps one status.\n\nEach comes with signals about its phone: the org's guest with that\nnumber (if any), whether they are banned or already going, and how many\ntimes the number asked before (and was rejected). 404 if the meetup is\nnot of this org.",
+        "operationId": "list_registration_requests_organizations__org_id__meetups__meetup_id__registration_requests_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "meetup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Meetup Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/RegistrationStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Requests, newest first, with signals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RegistrationRequestOut"
+                  },
+                  "title": "Response List Registration Requests Organizations  Org Id  Meetups  Meetup Id  Registration Requests Get"
+                },
+                "examples": {
+                  "requests": {
+                    "summary": "One pending request",
+                    "value": [
+                      {
+                        "id": "aa11bb22-cc33-4d44-8e55-ff6677889900",
+                        "alias": "Lu",
+                        "phone": "+5491144445555",
+                        "referred_by": "Caro",
+                        "status": "pending",
+                        "created_at": "2026-12-08T21:15:00Z",
+                        "signals": {
+                          "guest_banned": false,
+                          "already_rsvped": false,
+                          "previous_requests": 1,
+                          "previous_rejected": 0
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_credentials": {
+                    "summary": "Missing or invalid JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meetup or request not found in this organization",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_found": {
+                    "summary": "Same answer for another org, another meetup or a missing id",
+                    "value": {
+                      "detail": "Cannot find meetup f1e2d3c4-b5a6-4789-9abc-def012345678 in this organization. List the meetup's requests via GET /organizations/{org_id}/meetups/f1e2d3c4-b5a6-4789-9abc-def012345678/registration-requests."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/meetups/{meetup_id}/registration-requests/{request_id}/approve": {
+      "post": {
+        "tags": [
+          "registration-requests"
+        ],
+        "summary": "Approve a registration request: the person goes on the list",
+        "description": "Approve a pending request, under the org lock: the guest with that\nphone (created from the alias if none) gets a WEB RSVP to the meetup.\n\n409 \"already_decided\" if another staff member decided it first,\n\"meetup_finalized\" after the night, \"guest_banned\" if the phone's\nguest is banned (lift the ban first). 404 if the request is not of\nthis org and meetup.",
+        "operationId": "approve_registration_request_organizations__org_id__meetups__meetup_id__registration_requests__request_id__approve_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "meetup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Meetup Id"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request decided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationRequestOut"
+                },
+                "examples": {
+                  "approved": {
+                    "summary": "Approved: the guest is on the list",
+                    "value": {
+                      "id": "aa11bb22-cc33-4d44-8e55-ff6677889900",
+                      "alias": "Lu",
+                      "phone": "+5491144445555",
+                      "referred_by": "Caro",
+                      "status": "approved",
+                      "created_at": "2026-12-08T21:15:00Z",
+                      "decided_at": "2026-12-09T10:00:00Z",
+                      "decided_by_id": 2,
+                      "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
+                      "signals": {
+                        "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
+                        "guest_banned": false,
+                        "already_rsvped": true,
+                        "previous_requests": 1,
+                        "previous_rejected": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_credentials": {
+                    "summary": "Missing or invalid JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meetup or request not found in this organization",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_found": {
+                    "summary": "Same answer for another org, another meetup or a missing id",
+                    "value": {
+                      "detail": "Cannot find meetup f1e2d3c4-b5a6-4789-9abc-def012345678 in this organization. List the meetup's requests via GET /organizations/{org_id}/meetups/f1e2d3c4-b5a6-4789-9abc-def012345678/registration-requests."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot decide",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "already_decided": {
+                    "summary": "Another staff member decided first",
+                    "value": {
+                      "detail": "already_decided"
+                    }
+                  },
+                  "meetup_finalized": {
+                    "summary": "The meetup is finalized",
+                    "value": {
+                      "detail": "meetup_finalized"
+                    }
+                  },
+                  "guest_banned": {
+                    "summary": "The phone's guest is banned; lift the ban first",
+                    "value": {
+                      "detail": "guest_banned"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/meetups/{meetup_id}/registration-requests/{request_id}/reject": {
+      "post": {
+        "tags": [
+          "registration-requests"
+        ],
+        "summary": "Reject a registration request",
+        "description": "Reject a pending request. Only its status changes; nobody is told. 409 \"already_decided\", 404 as approve.",
+        "operationId": "reject_registration_request_organizations__org_id__meetups__meetup_id__registration_requests__request_id__reject_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "meetup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Meetup Id"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request decided",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationRequestOut"
+                },
+                "examples": {
+                  "approved": {
+                    "summary": "Approved: the guest is on the list",
+                    "value": {
+                      "id": "aa11bb22-cc33-4d44-8e55-ff6677889900",
+                      "alias": "Lu",
+                      "phone": "+5491144445555",
+                      "referred_by": "Caro",
+                      "status": "approved",
+                      "created_at": "2026-12-08T21:15:00Z",
+                      "decided_at": "2026-12-09T10:00:00Z",
+                      "decided_by_id": 2,
+                      "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
+                      "signals": {
+                        "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
+                        "guest_banned": false,
+                        "already_rsvped": true,
+                        "previous_requests": 1,
+                        "previous_rejected": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_credentials": {
+                    "summary": "Missing or invalid JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meetup or request not found in this organization",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_found": {
+                    "summary": "Same answer for another org, another meetup or a missing id",
+                    "value": {
+                      "detail": "Cannot find meetup f1e2d3c4-b5a6-4789-9abc-def012345678 in this organization. List the meetup's requests via GET /organizations/{org_id}/meetups/f1e2d3c4-b5a6-4789-9abc-def012345678/registration-requests."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot decide",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "already_decided": {
+                    "summary": "Another staff member decided first",
+                    "value": {
+                      "detail": "already_decided"
+                    }
+                  },
+                  "meetup_finalized": {
+                    "summary": "The meetup is finalized",
+                    "value": {
+                      "detail": "meetup_finalized"
+                    }
+                  },
+                  "guest_banned": {
+                    "summary": "The phone's guest is banned; lift the ban first",
+                    "value": {
+                      "detail": "guest_banned"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -12026,6 +13531,310 @@
         ],
         "title": "AgeGroupPublic",
         "description": "One age group of attendances, keyed by a StatsAgeBucket. attended_share\nis null when nobody attended."
+      },
+      "ApiToken": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenPermission"
+            },
+            "type": "array",
+            "title": "Permissions"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApiTokenStatus"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "created_by_id": {
+            "type": "integer",
+            "title": "Created By Id"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "prev_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "permissions",
+          "status",
+          "expires_at",
+          "created_at",
+          "created_by_id",
+          "last_used_at",
+          "prev_expires_at"
+        ],
+        "title": "ApiToken",
+        "description": "An org API token as admins see it: never the secret."
+      },
+      "ApiTokenCreateRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^\\S(.*\\S)?$",
+            "title": "Name"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenPermission"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Permissions"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "permissions"
+        ],
+        "title": "ApiTokenCreateRequest",
+        "description": "Body of POST /organizations/{org_id}/api-tokens."
+      },
+      "ApiTokenCreated": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenPermission"
+            },
+            "type": "array",
+            "title": "Permissions"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApiTokenStatus"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "created_by_id": {
+            "type": "integer",
+            "title": "Created By Id"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "prev_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Expires At"
+          },
+          "secret": {
+            "type": "string",
+            "title": "Secret"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "permissions",
+          "status",
+          "expires_at",
+          "created_at",
+          "created_by_id",
+          "last_used_at",
+          "prev_expires_at",
+          "secret"
+        ],
+        "title": "ApiTokenCreated",
+        "description": "A token just created or rolled, with its secret. Shown once: store it now."
+      },
+      "ApiTokenPermission": {
+        "type": "string",
+        "enum": [
+          "registrations:create"
+        ],
+        "title": "ApiTokenPermission",
+        "description": "What an org API token may do. One permission per real integration need."
+      },
+      "ApiTokenRollRequest": {
+        "properties": {
+          "grace_seconds": {
+            "type": "integer",
+            "maximum": 2592000.0,
+            "minimum": 0.0,
+            "title": "Grace Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "grace_seconds"
+        ],
+        "title": "ApiTokenRollRequest",
+        "description": "Body of POST .../api-tokens/{token_id}/roll: how long the old secret keeps working."
+      },
+      "ApiTokenStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "disabled",
+          "deleted"
+        ],
+        "title": "ApiTokenStatus",
+        "description": "Lifecycle of an org API token. DELETED is logical: the row stays for the audit trail."
+      },
+      "ApiTokenUpdateRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "^\\S(.*\\S)?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "disabled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "title": "ApiTokenUpdateRequest",
+        "description": "Body of PATCH .../api-tokens/{token_id}: partial, by model_fields_set.\n\nstatus can only toggle between active and disabled; deleting is DELETE.\nexpires_at sent as null removes the expiry."
+      },
+      "ApiTokenVerifyResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "active",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "ApiTokenVerifyResponse",
+        "description": "Answer of GET /api-tokens/verify: the token is valid, and nothing else."
       },
       "ApproveUserRequest": {
         "properties": {
@@ -13003,6 +14812,26 @@
         "title": "EventActorPublic",
         "description": "Minimal staff representation in event logs.\n\nShows who performed an action without exposing sensitive account details."
       },
+      "EventActorTokenPublic": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "EventActorTokenPublic",
+        "description": "The API token that did the action, when no user did (actor is then null)."
+      },
       "EventGuestPublic": {
         "properties": {
           "id": {
@@ -13104,6 +14933,16 @@
               }
             ]
           },
+          "actor_token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventActorTokenPublic"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "guest": {
             "anyOf": [
               {
@@ -13141,10 +14980,11 @@
         "required": [
           "id",
           "event_type",
-          "timestamp"
+          "timestamp",
+          "actor_token"
         ],
         "title": "EventLogPublic",
-        "description": "Single event log entry for API responses.\n\nContains the full context of what happened: who did what to whom,\nwhen, and why. Relationships are expanded for convenience.\n\nFields:\n  - id: Unique event identifier\n  - event_type: What happened (see EventType in app/models/models.py for the full list)\n  - timestamp: When it happened (UTC)\n  - actor: Staff member who performed the action\n  - guest: Guest who was affected (if applicable)\n  - meetup_id: Related meetup UUID (for check-in events)\n  - reason: Why the action was taken (required for bans, optional for undos)"
+        "description": "Single event log entry for API responses.\n\nContains the full context of what happened: who did what to whom,\nwhen, and why. Relationships are expanded for convenience.\n\nFields:\n  - id: Unique event identifier\n  - event_type: What happened (see EventType in app/models/models.py for the full list)\n  - timestamp: When it happened (UTC)\n  - actor: Staff member who performed the action\n  - actor_token: API token that performed the action, when no staff member did\n  - guest: Guest who was affected (if applicable)\n  - meetup_id: Related meetup UUID (for check-in events)\n  - reason: Why the action was taken (required for bans, optional for undos)"
       },
       "FirstTimerPublic": {
         "properties": {
@@ -13607,6 +15447,17 @@
             ],
             "title": "Instagram Username"
           },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
           "mazmo_profile": {
             "anyOf": [
               {
@@ -13624,10 +15475,11 @@
           "mazmo_user_id",
           "mazmo_handle",
           "displayname",
-          "instagram_username"
+          "instagram_username",
+          "phone"
         ],
         "title": "GuestPublic",
-        "description": "A guest's identity (cached locally, may or may not have a Mazmo account).\n\nIdentity-only - no RSVP or ban state. Bans are per-org and are\nincluded only in org-scoped endpoints via GuestWithBanPublic.\n\nmazmo_profile is None both for guests never linked to Mazmo, and for\nlinked guests that haven't appeared in a sync or link-mazmo call yet\n- two different situations, same null result here."
+        "description": "A guest's identity (cached locally, may or may not have a Mazmo account).\n\nIdentity-only - no RSVP or ban state. Bans are per-org and are\nincluded only in org-scoped endpoints via GuestWithBanPublic.\n\nmazmo_profile is None both for guests never linked to Mazmo, and for\nlinked guests that haven't appeared in a sync or link-mazmo call yet\n- two different situations, same null result here.\n\nphone is E.164, or None when staff never set one."
       },
       "GuestType": {
         "type": "string",
@@ -13756,6 +15608,17 @@
             ],
             "title": "Instagram Username"
           },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
           "mazmo_profile": {
             "anyOf": [
               {
@@ -13778,7 +15641,8 @@
           "mazmo_user_id",
           "mazmo_handle",
           "displayname",
-          "instagram_username"
+          "instagram_username",
+          "phone"
         ],
         "title": "GuestWithBanPublic",
         "description": "Guest identity with org-scoped ban status.\n\nUsed in meetup guest lists and org-specific guest endpoints where\nthe frontend needs to know if this guest is banned in the current org."
@@ -14252,6 +16116,10 @@
               }
             ],
             "title": "Longitude"
+          },
+          "pending_requests_count": {
+            "type": "integer",
+            "title": "Pending Requests Count"
           }
         },
         "type": "object",
@@ -14267,10 +16135,11 @@
           "excerpt",
           "location_label",
           "latitude",
-          "longitude"
+          "longitude",
+          "pending_requests_count"
         ],
         "title": "MeetupPublic",
-        "description": "Public representation of a meetup.\n\nReturned when fetching meetup details. The mazmo_meetup_url is the\nsource URL used for syncing RSVPs from the Mazmo platform."
+        "description": "Public representation of a meetup.\n\nReturned when fetching meetup details. The mazmo_meetup_url is the\nsource URL used for syncing RSVPs from the Mazmo platform.\npending_requests_count is how many registration requests from the\nwebsite wait for staff."
       },
       "MeetupStatsPublic": {
         "properties": {
@@ -14405,6 +16274,22 @@
         ],
         "title": "MeetupWeatherStatusPublic",
         "description": "Weather of a meetup plus where it stands.\n\nstatus is OK (weather is set), NO_LOCATION (no coordinates), PENDING\n(located, but the window is not over plus 2 hours) or NOT_FETCHED (ready,\nno row yet). weather is null unless status is OK. ready is true when the\nmeetup has coordinates and its window ended at least 2 hours ago, whether\nor not a row exists."
+      },
+      "MergeGuestsRequest": {
+        "properties": {
+          "absorb_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Absorb Id",
+            "description": "Guest of the same org to merge in and delete"
+          }
+        },
+        "type": "object",
+        "required": [
+          "absorb_id"
+        ],
+        "title": "MergeGuestsRequest",
+        "description": "Request body for merging a guest of the org (absorb_id) into the one in the path."
       },
       "NightGuestPublic": {
         "properties": {
@@ -15200,6 +17085,11 @@
       },
       "PublicAlter": {
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
           "short_name": {
             "type": "string",
             "title": "Short Name"
@@ -15238,19 +17128,25 @@
               }
             ],
             "title": "Excerpt"
+          },
+          "accepts_registrations": {
+            "type": "boolean",
+            "title": "Accepts Registrations"
           }
         },
         "type": "object",
         "required": [
+          "id",
           "short_name",
           "title",
           "date",
           "mazmo_url",
           "cover_url",
-          "excerpt"
+          "excerpt",
+          "accepts_registrations"
         ],
         "title": "PublicAlter",
-        "description": "One alter as shown on the public site. Never includes venue or attendee data."
+        "description": "One alter as shown on the public site. Never includes venue or attendee data.\n\naccepts_registrations is true only for the next open alter, the one the\nsite's registration form offers (and sends back as meetup_id)."
       },
       "PublicAltersResponse": {
         "properties": {
@@ -15285,6 +17181,200 @@
           "code"
         ],
         "title": "RecoveryCodeResponse"
+      },
+      "RegistrationCreateRequest": {
+        "properties": {
+          "meetup_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Meetup Id"
+          },
+          "alias": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Alias"
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Phone"
+          },
+          "referred_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referred By"
+          },
+          "accepted_rules": {
+            "type": "boolean",
+            "const": true,
+            "title": "Accepted Rules"
+          },
+          "confirmed_adult": {
+            "type": "boolean",
+            "const": true,
+            "title": "Confirmed Adult"
+          }
+        },
+        "type": "object",
+        "required": [
+          "meetup_id",
+          "alias",
+          "phone",
+          "accepted_rules",
+          "confirmed_adult"
+        ],
+        "title": "RegistrationCreateRequest",
+        "description": "Body of POST /integrations/registrations, sent by the website's Worker.\n\nphone is taken as the person wrote it; the backend normalizes it to\nE.164. Both consents must be true. An empty referred_by is null."
+      },
+      "RegistrationRequestOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "alias": {
+            "type": "string",
+            "title": "Alias"
+          },
+          "phone": {
+            "type": "string",
+            "title": "Phone"
+          },
+          "referred_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referred By"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RegistrationStatus"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Id"
+          },
+          "guest_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Id"
+          },
+          "signals": {
+            "$ref": "#/components/schemas/RegistrationSignalsPublic"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "alias",
+          "phone",
+          "referred_by",
+          "status",
+          "created_at",
+          "decided_at",
+          "decided_by_id",
+          "guest_id",
+          "signals"
+        ],
+        "title": "RegistrationRequestOut",
+        "description": "A registration request as staff see it in Velvet, with its signals."
+      },
+      "RegistrationSignalsPublic": {
+        "properties": {
+          "guest_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Id"
+          },
+          "guest_banned": {
+            "type": "boolean",
+            "title": "Guest Banned"
+          },
+          "already_rsvped": {
+            "type": "boolean",
+            "title": "Already Rsvped"
+          },
+          "previous_requests": {
+            "type": "integer",
+            "title": "Previous Requests"
+          },
+          "previous_rejected": {
+            "type": "integer",
+            "title": "Previous Rejected"
+          }
+        },
+        "type": "object",
+        "required": [
+          "guest_id",
+          "guest_banned",
+          "already_rsvped",
+          "previous_requests",
+          "previous_rejected"
+        ],
+        "title": "RegistrationSignalsPublic",
+        "description": "What staff should know about the request's phone before deciding."
+      },
+      "RegistrationStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected",
+          "expired"
+        ],
+        "title": "RegistrationStatus",
+        "description": "State of a registration request from the website. EXPIRED: still pending when the meetup was finalized."
       },
       "ResetPasswordRequest": {
         "properties": {
@@ -15569,10 +17659,8 @@
             ],
             "title": "Arrival Order"
           },
-          "is_walkin": {
-            "type": "boolean",
-            "title": "Is Walkin",
-            "default": false
+          "source": {
+            "$ref": "#/components/schemas/RsvpSource"
           },
           "has_paid": {
             "type": "boolean",
@@ -15595,16 +17683,34 @@
             "type": "string",
             "title": "Guest Type",
             "default": "NORMAL"
+          },
+          "is_walkin": {
+            "type": "boolean",
+            "title": "Is Walkin",
+            "description": "True for an RSVP added by staff at the door (source WALKIN).",
+            "readOnly": true
           }
         },
         "type": "object",
         "required": [
           "rsvp_time",
           "cancelled_rsvp",
-          "has_arrived"
+          "has_arrived",
+          "source",
+          "is_walkin"
         ],
         "title": "RsvpPublic",
-        "description": "Event-specific RSVP state for a guest at a meetup.\n\narrival_time and arrival_order are set by a database trigger when\nhas_arrived flips to True during check-in. guest_type defaults to\nNORMAL and is only ever changed via PATCH .../guests/{id}/type."
+        "description": "Event-specific RSVP state for a guest at a meetup.\n\narrival_time and arrival_order are set by a database trigger when\nhas_arrived flips to True during check-in. guest_type defaults to\nNORMAL and is only ever changed via PATCH .../guests/{id}/type.\nsource says where the RSVP came from; is_walkin is derived from it\n(source == WALKIN) and kept for clients that predate source."
+      },
+      "RsvpSource": {
+        "type": "string",
+        "enum": [
+          "MAZMO",
+          "WALKIN",
+          "WEB"
+        ],
+        "title": "RsvpSource",
+        "description": "Where an RSVP came from. Stored as a string in meetup_rsvps.source.\n\nMAZMO:  synced from the meetup's RSVP list on Mazmo. The sync cancels it\n        when the guest leaves that list.\nWALKIN: added by staff at the door, without signing up.\nWEB:    a request from the website approved by staff. The guest signed\n        up ahead of the night, so it counts like a Mazmo RSVP, but it is\n        not on Mazmo: the sync never cancels it. If Mazmo lists the\n        guest later, the sync turns it into MAZMO."
       },
       "SegmentAgeRowPublic": {
         "properties": {
@@ -16351,11 +18457,23 @@
               }
             ],
             "title": "Instagram Username"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
           }
         },
         "type": "object",
         "title": "UpdateGuestRequest",
-        "description": "Request body for editing a guest's displayname and/or Instagram handle.\n\nBoth fields are optional (partial update). Whether an omitted key\nmeans \"don't touch\" vs. an explicit null meaning \"clear it\" is\nresolved by the router via payload.model_fields_set, not by this\nschema - see update_guest() in app/routers/guests.py."
+        "description": "Request body for editing a guest's displayname, Instagram handle and/or phone.\n\nEvery field is optional (partial update). Whether an omitted key\nmeans \"don't touch\" or an explicit null means \"clear it\" is\nresolved by the router via payload.model_fields_set, not by this\nschema - see update_guest() in app/routers/guests.py.\n\nphone is taken in any format the person wrote it in; the router\nnormalizes it to E.164 (app.services.phone)."
       },
       "UserPublic": {
         "properties": {
@@ -16860,6 +18978,10 @@
             "tokenUrl": "/auth/token"
           }
         }
+      },
+      "ApiToken": {
+        "type": "http",
+        "scheme": "bearer"
       }
     }
   },

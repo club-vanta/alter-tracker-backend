@@ -69,6 +69,13 @@ class EventGuestPublic(BaseModel):
     displayname: str
 
 
+class EventActorTokenPublic(BaseModel):
+    """The API token that did the action, when no user did (actor is then null)."""
+
+    id: uuid.UUID
+    name: str
+
+
 # ── Event log response ────────────────────────────────────────────────────────
 
 
@@ -84,6 +91,7 @@ class EventLogPublic(BaseModel):
       - event_type: What happened (see EventType in app/models/models.py for the full list)
       - timestamp: When it happened (UTC)
       - actor: Staff member who performed the action
+      - actor_token: API token that performed the action, when no staff member did
       - guest: Guest who was affected (if applicable)
       - meetup_id: Related meetup UUID (for check-in events)
       - reason: Why the action was taken (required for bans, optional for undos)
@@ -95,6 +103,7 @@ class EventLogPublic(BaseModel):
     event_type: str
     timestamp: datetime
     actor: EventActorPublic | None = None
+    actor_token: EventActorTokenPublic | None
     guest: EventGuestPublic | None = None
     meetup_id: str | None = None  # UUID as string for JSON serialization
     reason: str | None = None

@@ -3,7 +3,19 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import DDL, JSON, Column, DateTime, ForeignKeyConstraint, Integer, UniqueConstraint, event
+from sqlalchemy import (
+    ARRAY,
+    DDL,
+    JSON,
+    Column,
+    DateTime,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    event,
+)
 from sqlmodel import Field, Relationship, SQLModel
 
 if TYPE_CHECKING:
@@ -59,6 +71,15 @@ class EventType(StrEnum):
     PAYMENT_REQUIREMENT_ENABLED = "PAYMENT_REQUIREMENT_ENABLED"
     PAYMENT_REQUIREMENT_DISABLED = "PAYMENT_REQUIREMENT_DISABLED"
     GUEST_TYPE_CHANGED = "GUEST_TYPE_CHANGED"
+    GUEST_PHONE_CHANGED = "GUEST_PHONE_CHANGED"
+    GUESTS_MERGED = "GUESTS_MERGED"
+    API_TOKEN_CREATED = "API_TOKEN_CREATED"
+    API_TOKEN_ROLLED = "API_TOKEN_ROLLED"
+    API_TOKEN_UPDATED = "API_TOKEN_UPDATED"
+    API_TOKEN_DELETED = "API_TOKEN_DELETED"
+    REGISTRATION_REQUESTED = "REGISTRATION_REQUESTED"
+    REGISTRATION_APPROVED = "REGISTRATION_APPROVED"
+    REGISTRATION_REJECTED = "REGISTRATION_REJECTED"
 
 
 class GuestType(StrEnum):
@@ -78,6 +99,46 @@ class GuestType(StrEnum):
     INVITED = "INVITED"
     VENDOR = "VENDOR"
     STAFF = "STAFF"
+
+
+class ApiTokenStatus(StrEnum):
+    """Lifecycle of an org API token. DELETED is logical: the row stays for the audit trail."""
+
+    ACTIVE = "active"
+    DISABLED = "disabled"
+    DELETED = "deleted"
+
+
+class ApiTokenPermission(StrEnum):
+    """What an org API token may do. One permission per real integration need."""
+
+    REGISTRATIONS_CREATE = "registrations:create"
+
+
+class RegistrationStatus(StrEnum):
+    """State of a registration request from the website. EXPIRED: still pending when the meetup was finalized."""
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
+
+
+class RsvpSource(StrEnum):
+    """Where an RSVP came from. Stored as a string in meetup_rsvps.source.
+
+    MAZMO:  synced from the meetup's RSVP list on Mazmo. The sync cancels it
+            when the guest leaves that list.
+    WALKIN: added by staff at the door, without signing up.
+    WEB:    a request from the website approved by staff. The guest signed
+            up ahead of the night, so it counts like a Mazmo RSVP, but it is
+            not on Mazmo: the sync never cancels it. If Mazmo lists the
+            guest later, the sync turns it into MAZMO.
+    """
+
+    MAZMO = "MAZMO"
+    WALKIN = "WALKIN"
+    WEB = "WEB"
 
 
 class GuestAttendanceStatus(StrEnum):
@@ -384,6 +445,10 @@ class MeetupRsvp(SQLModel, table=True):
     guest_type defaults to NORMAL and is curated by hand by an org admin,
     same as has_paid - the sync never sets or changes it.
 
+    source says where the RSVP came from (see RsvpSource). The sync only
+    cancels MAZMO RSVPs, and turns a WEB RSVP into MAZMO when Mazmo lists
+    the guest. A walk-in is source == WALKIN.
+
     arrival_order represents the sequence of arrival for this specific meetup.
     """
 
@@ -418,7 +483,8 @@ class MeetupRsvp(SQLModel, table=True):
     arrival_time: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
     arrival_order: int | None = Field(default=None)
 
-    is_walkin: bool = Field(default=False)
+    # See RsvpSource. The sync only ever changes WEB to MAZMO.
+    source: str = Field(default=RsvpSource.MAZMO.value, max_length=8)
 
     checked_in_by_id: int | None = Field(default=None, foreign_key="users.id")
 
@@ -455,8 +521,11 @@ class Guest(SQLModel, table=True):
 
     Each org has its own guests: the same Mazmo account can be a guest of
     several orgs (one row per org, unique on (org_id, mazmo_user_id)).
-    displayname, instagram_username and mazmo_handle are the org's data.
-    The Mazmo profile is shared by account (see MazmoProfile).
+    displayname, instagram_username, mazmo_handle and phone are the org's
+    data. The Mazmo profile is shared by account (see MazmoProfile).
+
+    phone is E.164 (app.services.phone.normalize_phone), unique per org
+    like the Mazmo account.
 
     displayname is highly mutable; mazmo_handle is effectively constant
     while a guest is linked.
@@ -465,6 +534,7 @@ class Guest(SQLModel, table=True):
     __tablename__ = "guests"  # type: ignore[assignment]
     __table_args__ = (
         UniqueConstraint("org_id", "mazmo_user_id", name="uq_guests_org_mazmo_user_id"),
+        UniqueConstraint("org_id", "phone", name="uq_guests_org_phone"),
         # Target of the composite FKs from meetup_rsvps, organization_bans
         # and event_log.
         UniqueConstraint("id", "org_id", name="uq_guests_id_org_id"),
@@ -476,6 +546,7 @@ class Guest(SQLModel, table=True):
     mazmo_handle: str | None = Field(default=None, index=True)
     displayname: str
     instagram_username: str | None = Field(default=None, max_length=64)
+    phone: str | None = Field(default=None, max_length=16)
 
     # rsvps and org_bans write org_id, which other relationships write too.
     rsvps: list["MeetupRsvp"] = Relationship(
@@ -555,6 +626,9 @@ class OrganizationBan(SQLModel, table=True):
             name="fk_organization_bans_guest_org",
             ondelete="CASCADE",
         ),
+        # Created by migrations 0012 and 0016; declared here so create_all
+        # (the test database) has it too.
+        UniqueConstraint("org_id", "guest_id", name="uq_organization_bans_org_guest"),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -718,6 +792,94 @@ class MeetupWeather(SQLModel, table=True):
 # ── Event Log ─────────────────────────────────────────────────────────────────
 
 
+class OrgApiToken(SQLModel, table=True):
+    """
+    An API token of an organization, for integrations (the website's Worker).
+
+    Modeled on Cloudflare's account API tokens: owned by the org, not by a
+    user; permissions from ApiTokenPermission; optional expiry; the secret
+    is shown once and only its SHA-256 is stored (app.services.api_tokens).
+    A roll keeps the previous secret valid until prev_expires_at.
+
+    Named OrgApiToken because ApiToken is the response schema. Deleting is
+    logical (status = deleted) so events keep pointing at the row.
+    """
+
+    __tablename__ = "api_tokens"  # type: ignore[assignment]
+    __table_args__ = (
+        # Target of the composite FK from event_log.actor_token_id.
+        UniqueConstraint("id", "org_id", name="uq_api_tokens_id_org_id"),
+        UniqueConstraint("secret_hash", name="uq_api_tokens_secret_hash"),
+        UniqueConstraint("prev_secret_hash", name="uq_api_tokens_prev_secret_hash"),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    org_id: uuid.UUID = Field(foreign_key="organizations.id", index=True)
+    name: str = Field(max_length=100)
+    permissions: list[str] = Field(sa_column=Column(ARRAY(String(64)), nullable=False))
+    expires_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    status: str = Field(default=ApiTokenStatus.ACTIVE.value, max_length=16)
+    secret_hash: str = Field(max_length=64)
+    prev_secret_hash: str | None = Field(default=None, max_length=64)
+    prev_expires_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    created_by_id: int = Field(foreign_key="users.id")
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    last_used_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+
+
+class RegistrationRequest(SQLModel, table=True):
+    """
+    A request from the website to go to the org's next open alter, by
+    someone without a Mazmo account. Staff approve or reject it; approving
+    links it to a guest (found by phone, or created) and gives them a WEB
+    RSVP.
+
+    One row per (meetup, phone): the same person asking twice is one
+    request. The composite FKs keep the meetup, the guest and the token in
+    the request's org. Phones are kept, also for rejected or expired ones.
+    """
+
+    __tablename__ = "registration_requests"  # type: ignore[assignment]
+    __table_args__ = (
+        UniqueConstraint("meetup_id", "phone", name="uq_registration_requests_meetup_phone"),
+        ForeignKeyConstraint(
+            ["meetup_id", "org_id"],
+            ["meetups.id", "meetups.org_id"],
+            name="fk_registration_requests_meetup_org",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["guest_id", "org_id"], ["guests.id", "guests.org_id"], name="fk_registration_requests_guest_org"
+        ),
+        ForeignKeyConstraint(
+            ["created_via_token_id", "org_id"],
+            ["api_tokens.id", "api_tokens.org_id"],
+            name="fk_registration_requests_token_org",
+        ),
+        # For the approval signals: earlier requests of the same phone in the org.
+        Index("ix_registration_requests_org_phone", "org_id", "phone"),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    org_id: uuid.UUID = Field(foreign_key="organizations.id")
+    meetup_id: uuid.UUID
+    phone: str = Field(max_length=16)
+    alias: str = Field(max_length=64)
+    referred_by: str | None = Field(default=None, max_length=200)
+    accepted_rules_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    confirmed_adult_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    status: str = Field(default=RegistrationStatus.PENDING.value, max_length=16)
+    guest_id: uuid.UUID | None = Field(default=None)
+    decided_by_id: int | None = Field(default=None, foreign_key="users.id")
+    decided_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    created_via_token_id: uuid.UUID
+
+
 class EventLog(SQLModel, table=True):
     """
     Audit log entry for trackable events, scoped to an organization.
@@ -731,9 +893,21 @@ class EventLog(SQLModel, table=True):
     its org_id. SQLAlchemy cannot express that column list, so the FKs are
     created as raw DDL after create_all (see below) and the guest/meetup
     relationships spell out their join.
+
+    actor_token_id is set when an API token, not a user, did the action.
+    Its composite FK to api_tokens (id, org_id) keeps an event from naming
+    another org's token; tokens are deleted logically, so it needs no
+    ON DELETE and is a plain ForeignKeyConstraint.
     """
 
     __tablename__ = "event_log"  # type: ignore[assignment]
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["actor_token_id", "org_id"],
+            ["api_tokens.id", "api_tokens.org_id"],
+            name="fk_event_log_actor_token_org",
+        ),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     event_type: str = Field(max_length=32, index=True)
@@ -746,9 +920,18 @@ class EventLog(SQLModel, table=True):
     guest_id: uuid.UUID | None = Field(default=None, index=True)
     meetup_id: uuid.UUID | None = Field(default=None, index=True)
     reason: str | None = Field(default=None, max_length=500)
+    actor_token_id: uuid.UUID | None = Field(default=None)
 
     org: Organization = Relationship()
     actor: Optional["User"] = Relationship()
+    # viewonly: the composite FK includes org_id, which EventLog.org writes.
+    actor_token: Optional["OrgApiToken"] = Relationship(
+        sa_relationship_kwargs={
+            "primaryjoin": "EventLog.actor_token_id == OrgApiToken.id",
+            "foreign_keys": "[EventLog.actor_token_id]",
+            "viewonly": True,
+        }
+    )
     guest: Optional["Guest"] = Relationship(
         sa_relationship_kwargs={"primaryjoin": "EventLog.guest_id == Guest.id", "foreign_keys": "[EventLog.guest_id]"}
     )

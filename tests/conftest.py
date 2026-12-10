@@ -35,13 +35,17 @@ from app.models.models import (
     MeetupRsvp,
     Organization,
     OrganizationBan,
+    OrgApiToken,
     OrgRole,
     PossibleRoles,
+    RegistrationRequest,
     Role,
+    RsvpSource,
     User,
     UserOrganization,
 )
 from app.schemas import MazmoAvatarEntry
+from app.services.api_tokens import generate_secret, hash_secret
 from app.services.mazmo import MazmoUserWithId
 from app.services.mazmo_event import MazmoEventDetails
 
@@ -300,12 +304,14 @@ def make_guest(
     mazmo_handle: str | None = "guestuser",
     displayname: str = "Guest User",
     instagram_username: str | None = None,
+    phone: str | None = None,
 ) -> Guest:
     """
     Helper to create a Guest (identity only) directly in the test session.
 
     Defaults to a Mazmo-linked guest (matches most existing tests). Pass
     mazmo_user_id=None, mazmo_handle=None for a manual (no-Mazmo) guest.
+    phone is stored as given: pass it already in E.164.
     Without org, the guest belongs to the default "test-org" (the same org
     as the `org` fixture).
     """
@@ -317,6 +323,7 @@ def make_guest(
         mazmo_handle=mazmo_handle,
         displayname=displayname,
         instagram_username=instagram_username,
+        phone=phone,
     )
     session.add(guest)
     session.flush()
@@ -366,7 +373,7 @@ def make_rsvp(
     paid_by_id: int | None = None,
     guest_type: str = "NORMAL",
     cancelled_rsvp: bool = False,
-    is_walkin: bool = False,
+    source: RsvpSource = RsvpSource.MAZMO,
     rsvp_time: datetime | None = None,
 ) -> MeetupRsvp:
     """Helper to create a MeetupRsvp directly in the test session."""
@@ -376,7 +383,7 @@ def make_rsvp(
         org_id=meetup.org_id,
         rsvp_time=rsvp_time or datetime.now(UTC),
         cancelled_rsvp=cancelled_rsvp,
-        is_walkin=is_walkin,
+        source=source,
         has_arrived=has_arrived,
         arrival_order=arrival_order,
         arrival_time=arrival_time,
@@ -410,6 +417,61 @@ def make_ban(
     session.add(ban)
     session.flush()
     return ban
+
+
+def make_api_token(
+    session: Session,
+    *,
+    org: Organization,
+    created_by: User,
+    permissions: tuple[str, ...] = ("registrations:create",),
+    status: str = "active",
+    expires_at: datetime | None = None,
+    name: str = "Test token",
+) -> tuple[OrgApiToken, str]:
+    """Helper to create an API token of org; returns the row and its secret."""
+    secret = generate_secret()
+    assert created_by.id is not None
+    token = OrgApiToken(
+        org_id=org.id,
+        name=name,
+        permissions=list(permissions),
+        status=status,
+        expires_at=expires_at,
+        secret_hash=hash_secret(secret),
+        created_by_id=created_by.id,
+    )
+    session.add(token)
+    session.flush()
+    return token, secret
+
+
+def make_registration_request(
+    session: Session,
+    *,
+    meetup: Meetup,
+    token: OrgApiToken,
+    phone: str,
+    alias: str = "Alias",
+    status: str = "pending",
+    created_at: datetime | None = None,
+) -> RegistrationRequest:
+    """Helper to create a registration request of meetup's org, as if token had sent it."""
+    created_at = created_at or datetime.now(UTC)
+    request = RegistrationRequest(
+        org_id=meetup.org_id,
+        meetup_id=meetup.id,
+        phone=phone,
+        alias=alias,
+        accepted_rules_at=created_at,
+        confirmed_adult_at=created_at,
+        status=status,
+        created_at=created_at,
+        created_via_token_id=token.id,
+    )
+    session.add(request)
+    session.flush()
+    return request
 
 
 def get_auth_headers(client: TestClient, username: str, password: str) -> dict:
@@ -478,6 +540,13 @@ def staff_headers(client: TestClient, staff_user: User) -> dict:
 def org_staff_headers(client: TestClient, session: Session, staff_user: User, org: Organization) -> dict:
     """Headers of `staff_user` as a STAFF member of the default `org`, for routes behind get_org_member."""
     make_org_member(session, org=org, user=staff_user)
+    return get_auth_headers(client, "staff", "a-very-secure-passphrase")
+
+
+@pytest.fixture()
+def org_admin_headers(client: TestClient, session: Session, staff_user: User, org: Organization) -> dict:
+    """Headers of `staff_user` as an ADMIN of the default `org`, for routes behind get_org_admin."""
+    make_org_member(session, org=org, user=staff_user, role=OrgRole.ADMIN)
     return get_auth_headers(client, "staff", "a-very-secure-passphrase")
 
 

@@ -11,7 +11,14 @@ from sqlmodel import Session, col, select
 
 from app.core.config import get_settings
 from app.domain_types import MazmoUserId
-from app.models.models import EventLog, EventType, Guest, GuestDisplaynameHistory, GuestDisplaynameSource
+from app.models.models import (
+    EventLog,
+    EventType,
+    Guest,
+    GuestDisplaynameHistory,
+    GuestDisplaynameSource,
+    RsvpSource,
+)
 from app.schemas import MazmoRsvpEntry, MazmoUserEntry
 from app.services.mazmo import MazmoAPIError, MazmoNetworkError
 from app.services.mazmo_event import MazmoEventDetails
@@ -176,21 +183,19 @@ def test_update_cancelled_rsvps_only_affects_current_meetup(session: Session):
     assert rsvp_b.cancelled_rsvp is False  # unaffected in meetup_b
 
 
-def test_update_cancelled_rsvps_skips_walkins(session: Session):
+@pytest.mark.parametrize("source", [RsvpSource.WALKIN, RsvpSource.WEB])
+def test_update_cancelled_rsvps_skips_walkins(session: Session, source: RsvpSource):
     """
-    Verify that walk-in RSVPs are never marked as cancelled.
+    Verify that WALKIN and WEB RSVPs are never marked as cancelled.
 
-    WHY: staff adds walk-ins at the door, so they are never on Mazmo's RSVP
-    list. Treating that absence as a cancellation showed every walk-in as
-    cancelled after the next sync.
+    WHY: staff adds walk-ins at the door and WEB RSVPs come from the website,
+    so they are never on Mazmo's RSVP list. Treating that absence as a
+    cancellation showed every walk-in as cancelled after the next sync.
     """
     org = make_org(session, name="Org 7", slug="org-7")
     meetup = make_meetup(session, org=org)
     walkin = make_guest(session, org=org, mazmo_user_id=701, mazmo_handle="walkin_skip")
-    rsvp = make_rsvp(session, meetup=meetup, guest=walkin)
-    rsvp.is_walkin = True
-    session.add(rsvp)
-    session.flush()
+    rsvp = make_rsvp(session, meetup=meetup, guest=walkin, source=source)
 
     syncer = GuestSyncer(session, get_settings(), meetup)
     syncer._update_cancelled_rsvps({})

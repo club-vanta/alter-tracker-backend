@@ -7,7 +7,21 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from app.core.config import get_settings
 from app.core.logging import setup_logging
 from app.middleware import RequestContextMiddleware
-from app.routers import auth, events, guests, meetups, meta, organizations, public, staff, stats, users
+from app.routers import (
+    api_tokens,
+    auth,
+    events,
+    guests,
+    integrations,
+    meetups,
+    meta,
+    organizations,
+    public,
+    registration_requests,
+    staff,
+    stats,
+    users,
+)
 
 settings = get_settings()
 
@@ -146,3 +160,6 @@ app.include_router(stats.router)
 app.include_router(users.router)
 app.include_router(meta.router)
 app.include_router(public.router)
+app.include_router(api_tokens.router)
+app.include_router(integrations.router)
+app.include_router(registration_requests.router)

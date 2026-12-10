@@ -14,6 +14,7 @@ from app.models.models import (
     Meetup,
     Organization,
     OrgRole,
+    RsvpSource,
     StatsAgeBucket,
     StatsComparisonKind,
 )
@@ -139,7 +140,7 @@ def test_demographics_drops_gender_groups_nobody_attended(session: Session):
     _rsvp(session, meetup, profile=True, gender="MALE", has_arrived=True)
     _rsvp(session, meetup, profile=True, gender="FEMALE", cancelled_rsvp=True)
     _rsvp(session, meetup, profile=True, gender="WOMAN_TRANS")  # expected, but a no-show
-    _rsvp(session, meetup, profile=True, gender="WOMAN_CIS", is_walkin=True)
+    _rsvp(session, meetup, profile=True, gender="WOMAN_CIS", source=RsvpSource.WALKIN)
 
     stats = demographic_stats(session, org.id, ALL_TIME, None)
 
@@ -209,7 +210,7 @@ def test_demographics_only_staff_is_empty(session: Session):
 def test_demographic_counts_walkin_counts_attended_but_not_expected(session: Session):
     org = make_org(session)
     meetup = _finalized_meetup(session, org, APRIL)
-    _rsvp(session, meetup, profile=True, gender="MALE", has_arrived=True, is_walkin=True)
+    _rsvp(session, meetup, profile=True, gender="MALE", has_arrived=True, source=RsvpSource.WALKIN)
     _rsvp(session, meetup, profile=True, gender="MALE", cancelled_rsvp=True)
 
     counts = demographic_counts(session, *finalized_meetup_conditions(org.id, ALL_TIME))
@@ -256,7 +257,7 @@ def test_demographics_totals_match_attendance_stats(session: Session):
     org = make_org(session)
     meetup = _finalized_meetup(session, org, APRIL)
     _rsvp(session, meetup, profile=True, gender="MALE", age=25, has_arrived=True)
-    _rsvp(session, meetup, profile=True, gender="FEMALE", age=31, has_arrived=True, is_walkin=True)
+    _rsvp(session, meetup, profile=True, gender="FEMALE", age=31, has_arrived=True, source=RsvpSource.WALKIN)
     _rsvp(session, meetup, has_arrived=True, guest_type=GuestType.INVITED)
     _rsvp(session, meetup, profile=True, gender="MALE", age=40, cancelled_rsvp=True, has_arrived=True)
     _rsvp(session, meetup, profile=True, gender="FEMALE", age=22)
@@ -387,7 +388,7 @@ def test_demographic_stats_returns_200_with_exact_aggregate_body(
     meetup = _finalized_meetup(session, org, APRIL)
     _rsvp(session, meetup, profile=True, gender="MALE", age=22, has_arrived=True)
     _rsvp(session, meetup, profile=True, gender="MALE", age=31)
-    _rsvp(session, meetup, has_arrived=True, is_walkin=True)
+    _rsvp(session, meetup, has_arrived=True, source=RsvpSource.WALKIN)
 
     resp = client.get(_demographics_url(org), headers=admin_headers)
 

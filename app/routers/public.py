@@ -4,6 +4,8 @@ Public router (no auth, read-only, only the org set in PUBLIC_ALTERS_ORG_SLUG)
 GET /public/alters  -> upcoming and past alters of the configured org, newest first
 """
 
+from datetime import UTC, datetime
+
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlmodel import Session, select
@@ -61,8 +63,9 @@ async def list_alters(
     List the alters of the one organization named in `PUBLIC_ALTERS_ORG_SLUG`.
 
     No authentication. Newest first. Never includes venue or attendee data.
-    The response carries `Cache-Control: public, max-age=300`.
+    The response carries `Cache-Control: public, max-age=300`, so
+    accepts_registrations can be that stale.
     """
     org = _get_public_org_or_404(session, settings)
     response.headers["Cache-Control"] = CACHE_CONTROL
-    return PublicAltersResponse(alters=list_public_alters(session, org))
+    return PublicAltersResponse(alters=list_public_alters(session, org, datetime.now(UTC)))

@@ -11,6 +11,14 @@ the submodules directly or from this package:
 """
 
 from app.schemas.admin import ApproveUserRequest, DisableUserRequest, RoleRequest
+from app.schemas.api_tokens import (
+    ApiToken,
+    ApiTokenCreated,
+    ApiTokenCreateRequest,
+    ApiTokenRollRequest,
+    ApiTokenUpdateRequest,
+    ApiTokenVerifyResponse,
+)
 from app.schemas.auth import (
     OrgMembershipPublic,
     RecoveryCodeResponse,
@@ -24,6 +32,7 @@ from app.schemas.auth import (
 )
 from app.schemas.events import (
     EventActorPublic,
+    EventActorTokenPublic,
     EventGuestPublic,
     EventLogListResponse,
     EventLogPublic,
@@ -51,6 +60,7 @@ from app.schemas.guests import (
     LinkMazmoRequest,
     MeetupGuestListResponse,
     MeetupGuestPublic,
+    MergeGuestsRequest,
     PaymentResponse,
     RsvpPublic,
     UpdateGuestRequest,
@@ -83,6 +93,11 @@ from app.schemas.organizations import (
     OrgUpdate,
 )
 from app.schemas.public import PublicAlter, PublicAltersResponse
+from app.schemas.registrations import (
+    RegistrationCreateRequest,
+    RegistrationRequestOut,
+    RegistrationSignalsPublic,
+)
 from app.schemas.stats import (
     AfterwardsMeetupPublic,
     AgeGroupPublic,
@@ -144,6 +159,12 @@ __all__ = [
     "AddOrgMemberRequest",
     "AfterwardsMeetupPublic",
     "AgeGroupPublic",
+    "ApiToken",
+    "ApiTokenCreateRequest",
+    "ApiTokenCreated",
+    "ApiTokenRollRequest",
+    "ApiTokenUpdateRequest",
+    "ApiTokenVerifyResponse",
     "ApproveUserRequest",
     "ArrivalBucketPublic",
     "ArrivalStatsPublic",
@@ -168,6 +189,7 @@ __all__ = [
     "DemographicSummaryPublic",
     "DisableUserRequest",
     "EventActorPublic",
+    "EventActorTokenPublic",
     "EventGuestPublic",
     "EventLogListResponse",
     "EventLogPublic",
@@ -207,6 +229,7 @@ __all__ = [
     "MeetupStatsPublic",
     "MeetupWeatherPublic",
     "MeetupWeatherStatusPublic",
+    "MergeGuestsRequest",
     "NightGuestPublic",
     "NoShowAgeGroupPublic",
     "NoShowGenderGroupPublic",
@@ -230,6 +253,9 @@ __all__ = [
     "PublicAlter",
     "PublicAltersResponse",
     "RecoveryCodeResponse",
+    "RegistrationCreateRequest",
+    "RegistrationRequestOut",
+    "RegistrationSignalsPublic",
     "ResetPasswordRequest",
     "ResetPasswordResponse",
     "RetentionNightPublic",

@@ -12,12 +12,14 @@ from app.openapi_examples._error_responses import ResponsesDict, merge_error_res
 PUBLIC_ALTERS_EXAMPLE = {
     "alters": [
         {
+            "id": "f1e2d3c4-b5a6-4789-9abc-def012345678",
             "short_name": "Discreet",
             "title": "Alter San Telmo - D I S C R E E T",
             "date": "2026-12-12T22:00:00Z",
             "mazmo_url": "https://mazmo.net/club-vanta/alter-san-telmo-d-i-s-c-r-e-e-t-123456",
             "cover_url": "https://cdn.mazmo.net/covers/discreet.jpg",
             "excerpt": "Una noche para charlar sin apuro, con la discrecion de siempre.",
+            "accepts_registrations": True,
         }
     ]
 }
