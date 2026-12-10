@@ -602,6 +602,7 @@ Cada bullet costó tiempo una vez. Cada sesión suma acá lo que el código no e
 - Los mappers ya estan configurados (y sus warnings ya salieron) cuando corre un test: un test de `configure_mappers()` sin warnings tiene que correr en un subprocess (ver `tests/test_guest_org_integrity.py`).
 - El fixture `staff_user` no es miembro de ninguna org: contra una ruta con `get_org_member` da 403. Usar el fixture `org_staff_headers` (lo suma como STAFF a `org`), o sumarlo con `make_org_member` antes de usar sus headers.
 - Para probar una rama `except IntegrityError` que llama `session.rollback()`, hacer `monkeypatch` de `session.commit` (que lance el error) y de `session.rollback` (no-op): el rollback real cierra la transaccion del test y deja el SAWarning "transaction already deassociated". El `orig` puede ser un `SimpleNamespace(diag=SimpleNamespace(constraint_name=...))`.
+- Un test de "no toca la otra org" puede pasar sin el filtro por `org_id`: un dict por `mazmo_user_id` se queda con la ultima fila, que suele ser la de la org correcta. Crear el guest de la otra org despues del propio, o darle a la otra org una cuenta que la propia no tiene, y comprobar que el test falla al sacar el filtro.
 
 **Migraciones**
 

@@ -1,7 +1,12 @@
 """
 Sync service - orchestrates the full guest list refresh for a specific
 meetup (sync_guests), and the Mazmo data refresh for every linked guest
-(refresh_mazmo_guests).
+of one organization (refresh_mazmo_guests).
+
+Guests are per organization: both work only on the guests of their own
+org (the meetup's org, or the org being refreshed) and never propagate a
+name to the guest of another org with the same Mazmo account. The Mazmo
+profile is per account and shared by every org.
 
 Kept separate from the router so the logic can be unit-tested or called from
 a scheduled job in the future without going through HTTP.
@@ -9,16 +14,17 @@ a scheduled job in the future without going through HTTP.
 Upsert strategy
 ---------------
 Guest table:
-  INSERT ... ON CONFLICT (mazmo_user_id) DO UPDATE SET displayname = ...
+  INSERT ... ON CONFLICT (org_id, mazmo_user_id) DO UPDATE SET displayname = ...
   WHERE guests.displayname IS DISTINCT FROM EXCLUDED.displayname
   RETURNING id, displayname, (xmax = 0) AS was_insert - atomic against
-  concurrent syncs of different meetups sharing the same guest. Only
-  displayname is ever updated; mazmo_handle and other identity fields
-  never change via sync. Every row that appears in RETURNING (new
-  insert or real displayname change) gets a GuestDisplaynameHistory row.
-  Rows where was_insert is False (an existing guest's value changed)
-  also get an EventLog(GUEST_DISPLAYNAME_CHANGED, org_id=None) - a
-  brand new guest's first value is not a "change" worth an audit event.
+  concurrent syncs of different meetups of the org sharing the same
+  guest. Only displayname is ever updated; mazmo_handle and other
+  identity fields never change via sync. Every row that appears in
+  RETURNING (new insert or real displayname change) gets a
+  GuestDisplaynameHistory row. Rows where was_insert is False (an
+  existing guest's value changed) also get an
+  EventLog(GUEST_DISPLAYNAME_CHANGED) with the org's org_id - a brand new
+  guest's first value is not a "change" worth an audit event.
 
 MeetupRsvp table:
   INSERT ... ON CONFLICT (meetup_id, guest_id) DO UPDATE - updates rsvp_time and
@@ -27,14 +33,18 @@ MeetupRsvp table:
   paid_by_id), or guest_type.
 
 MazmoProfile table:
-  INSERT ... ON CONFLICT (guest_id) DO UPDATE - unconditional, unlike the
-  Guest table's displayname upsert: every guest in the sync batch gets
-  this table refreshed (avatar_url, age, gender, pronoun,
-  mazmo_suspended, mazmo_banned, synced_at) on every sync, whether or
-  not their displayname changed - these fields can change independently
-  of displayname. Runs after _fetch_guest_id_map(), since it needs the
-  resolved internal guest_id for every guest in the batch, not just the
-  ones _upsert_guests()'s RETURNING clause reported as changed/inserted.
+  INSERT ... ON CONFLICT (mazmo_user_id) DO UPDATE - unconditional,
+  unlike the Guest table's displayname upsert: every account in the sync
+  batch gets its row refreshed (avatar_url, age, gender, pronoun,
+  mazmo_suspended, mazmo_banned, mazmo_deleted, synced_at) on every sync,
+  whether or not its displayname changed - these fields can change
+  independently of displayname. Keyed by the Mazmo account, so syncs of
+  several orgs with the same account share one row.
+
+Both batch upserts insert their rows ordered by mazmo_user_id, so two
+concurrent syncs (of different orgs on mazmo_profiles, or of the same org
+on guests) lock the rows they share in the same order and cannot
+deadlock each other.
 
 Accounts Mazmo anonymized (is_anonymized(): deleted, or banned with
 a hashed name) come back with a hashed displayname and cleared profile
@@ -122,7 +132,7 @@ class GuestSyncer:
         # UUID, not the raw mazmo_user_id.
         self._upsert_guests(guests_to_insert, _anonymized_ids(user_details))
         guest_id_map = self._fetch_guest_id_map(list(rsvps.keys()))
-        self._upsert_mazmo_profiles(guest_id_map, user_details)
+        upsert_mazmo_profiles(self._session, user_details)
         rsvps_to_upsert = self._build_rsvps(rsvps, user_details, guest_id_map)
         inserted = self._upsert_rsvps(rsvps_to_upsert)
         self._update_cancelled_rsvps(guest_id_map)
@@ -182,8 +192,9 @@ class GuestSyncer:
         user_details: dict[MazmoUserId, MazmoUserEntry],
     ) -> list[Guest]:
         """
-        Build Guest model instances (identity only) from Mazmo data.
-        Skips any RSVP whose user details couldn't be fetched.
+        Build Guest model instances (identity only) of the meetup's org
+        from Mazmo data. Skips any RSVP whose user details couldn't be
+        fetched.
         """
         guests: list[Guest] = []
         for user_id in rsvps:
@@ -193,6 +204,7 @@ class GuestSyncer:
                 continue
             guests.append(
                 Guest(
+                    org_id=self._meetup.org_id,
                     mazmo_user_id=user_id,
                     mazmo_handle=user.username,
                     displayname=user.displayname,
@@ -202,13 +214,17 @@ class GuestSyncer:
 
     def _fetch_guest_id_map(self, mazmo_user_ids: list[MazmoUserId]) -> dict[MazmoUserId, uuid.UUID]:
         """
-        Resolve mazmo_user_id -> internal guest.id for a batch of Mazmo IDs.
+        Resolve mazmo_user_id -> internal guest.id of the meetup's org for
+        a batch of Mazmo IDs. Guests of other orgs with the same accounts
+        are left out.
 
         Must run AFTER _upsert_guests, so it covers both guests that
         already existed and ones just inserted by that upsert.
         """
         rows = self._session.exec(
-            select(Guest.mazmo_user_id, Guest.id).where(Guest.mazmo_user_id.in_(mazmo_user_ids))  # type: ignore[union-attr]
+            select(Guest.mazmo_user_id, Guest.id)
+            .where(Guest.org_id == self._meetup.org_id)
+            .where(Guest.mazmo_user_id.in_(mazmo_user_ids))  # type: ignore[union-attr]
         ).all()
         # Guest.mazmo_user_id is nullable at the type level (manual guests have
         # none), but every row here matched the .in_() filter above, so it can
@@ -237,6 +253,7 @@ class GuestSyncer:
                 MeetupRsvp(
                     meetup_id=self._meetup.id,
                     guest_id=guest_id,
+                    org_id=self._meetup.org_id,
                     rsvp_time=rsvp.joinedAt,
                     cancelled_rsvp=False,
                 )
@@ -244,21 +261,8 @@ class GuestSyncer:
         return result
 
     def _upsert_guests(self, guests: list[Guest], anonymized_ids: AbstractSet[MazmoUserId] = frozenset()) -> None:
-        """See upsert_guest_displaynames."""
-        upsert_guest_displaynames(self._session, guests, anonymized_ids)
-
-    def _upsert_mazmo_profiles(
-        self,
-        guest_id_map: dict[MazmoUserId, uuid.UUID],
-        user_details: dict[MazmoUserId, MazmoUserEntry],
-    ) -> None:
-        """
-        See upsert_mazmo_profiles. Must run after _fetch_guest_id_map(),
-        not right after _upsert_guests(): it needs the internal guest_id of
-        every guest in the batch, not just the ones _upsert_guests reported
-        as changed/inserted - see the caller in sync().
-        """
-        upsert_mazmo_profiles(self._session, guest_id_map, user_details)
+        """See upsert_guest_displaynames; upserts into the meetup's org."""
+        upsert_guest_displaynames(self._session, self._meetup.org_id, guests, anonymized_ids)
 
     def _upsert_rsvps(self, rsvps: list[MeetupRsvp]) -> int:
         """
@@ -343,13 +347,16 @@ class GuestSyncer:
 
 def upsert_guest_displaynames(
     session: Session,
+    org_id: uuid.UUID,
     guests: list[Guest],
     anonymized_ids: AbstractSet[MazmoUserId] = frozenset(),
 ) -> None:
     """
-    Upsert guests via Postgres ON CONFLICT DO UPDATE, atomic against
-    concurrent syncs of different meetups sharing the same guest
-    (Guest is a global, not per-org, table).
+    Upsert the guests of org_id via Postgres ON CONFLICT
+    (org_id, mazmo_user_id) DO UPDATE, atomic against concurrent syncs of
+    different meetups of the org sharing the same guest. Every row is
+    written with org_id, whatever the Guest instances carry, so a guest
+    of another org with the same Mazmo account is never touched.
 
     Only displayname is ever updated on conflict - mazmo_handle and
     other identity fields are immutable via sync. Guests whose
@@ -359,8 +366,8 @@ def upsert_guest_displaynames(
     Every row that DOES appear in RETURNING gets a
     GuestDisplaynameHistory row with source=SYNC. Only rows where
     was_insert is False (the guest already existed) additionally
-    get an EventLog(GUEST_DISPLAYNAME_CHANGED, org_id=None) - a
-    brand new guest's first displayname is not a "change".
+    get an EventLog(GUEST_DISPLAYNAME_CHANGED) with org_id - a brand
+    new guest's first displayname is not a "change".
 
     Guests in anonymized_ids (accounts Mazmo anonymized) are only
     inserted, never updated: Mazmo replaces their displayname with a
@@ -371,8 +378,11 @@ def upsert_guest_displaynames(
     if not guests:
         return
 
-    live = [g for g in guests if g.mazmo_user_id not in anonymized_ids]
-    anonymized = [g for g in guests if g.mazmo_user_id in anonymized_ids]
+    # Ordered by mazmo_user_id so concurrent upserts lock shared rows in
+    # the same order.
+    ordered = sorted(guests, key=lambda g: g.mazmo_user_id or 0)
+    live = [g for g in ordered if g.mazmo_user_id not in anonymized_ids]
+    anonymized = [g for g in ordered if g.mazmo_user_id in anonymized_ids]
 
     # Referencing the underlying sa.Table (Guest.__table__) instead of
     # Guest.displayname/Guest.id directly: SQLModel's class-level field
@@ -384,9 +394,9 @@ def upsert_guest_displaynames(
     table = Guest.__table__  # type: ignore[attr-defined]
 
     if live:
-        stmt = pg_insert(Guest).values([g.model_dump(exclude={"rsvps", "meetups"}) for g in live])
+        stmt = pg_insert(Guest).values(_guest_rows(org_id, live))
         stmt = stmt.on_conflict_do_update(
-            index_elements=["mazmo_user_id"],
+            index_elements=["org_id", "mazmo_user_id"],
             set_={"displayname": stmt.excluded.displayname},
             where=table.c.displayname.is_distinct_from(stmt.excluded.displayname),
         ).returning(
@@ -397,6 +407,7 @@ def upsert_guest_displaynames(
         for guest_id, displayname, was_insert in session.exec(stmt).all():  # type: ignore[arg-type]
             _record_displayname(
                 session,
+                org_id,
                 guest_id,
                 displayname,
                 event_reason=None if was_insert else f"Displayname changed to '{displayname[:400]}' via Mazmo sync",
@@ -405,19 +416,33 @@ def upsert_guest_displaynames(
     if anonymized:
         stmt = (
             pg_insert(Guest)
-            .values([g.model_dump(exclude={"rsvps", "meetups"}) for g in anonymized])
-            .on_conflict_do_nothing(index_elements=["mazmo_user_id"])
+            .values(_guest_rows(org_id, anonymized))
+            .on_conflict_do_nothing(index_elements=["org_id", "mazmo_user_id"])
             .returning(table.c.id, table.c.displayname)
         )
         for guest_id, displayname in session.exec(stmt).all():  # type: ignore[arg-type]
-            _record_displayname(session, guest_id, displayname, event_reason=None)
-        _restore_names_hidden_by_hash(session, anonymized)
+            _record_displayname(session, org_id, guest_id, displayname, event_reason=None)
+        _restore_names_hidden_by_hash(
+            session,
+            org_id,
+            {g.mazmo_user_id: g.displayname for g in anonymized if g.mazmo_user_id is not None},
+        )
 
     session.commit()
 
 
-def _record_displayname(session: Session, guest_id: uuid.UUID, displayname: str, event_reason: str | None) -> None:
-    """Add a SYNC history row, plus a GUEST_DISPLAYNAME_CHANGED event when event_reason is given."""
+def _guest_rows(org_id: uuid.UUID, guests: list[Guest]) -> list[dict[str, object]]:
+    """Insert values of guests, all written into org_id whatever org_id the instances carry."""
+    return [{**g.model_dump(exclude={"rsvps"}), "org_id": org_id} for g in guests]
+
+
+def _record_displayname(
+    session: Session, org_id: uuid.UUID, guest_id: uuid.UUID, displayname: str, event_reason: str | None
+) -> None:
+    """
+    Add a SYNC history row, plus a GUEST_DISPLAYNAME_CHANGED event of
+    org_id (the guest's org) when event_reason is given.
+    """
     now = datetime.now(UTC)
     session.add(
         GuestDisplaynameHistory(
@@ -432,7 +457,7 @@ def _record_displayname(session: Session, guest_id: uuid.UUID, displayname: str,
         session.add(
             EventLog(
                 event_type=EventType.GUEST_DISPLAYNAME_CHANGED,
-                org_id=None,
+                org_id=org_id,
                 actor_id=None,
                 guest_id=guest_id,
                 timestamp=now,
@@ -441,10 +466,15 @@ def _record_displayname(session: Session, guest_id: uuid.UUID, displayname: str,
         )
 
 
-def _restore_names_hidden_by_hash(session: Session, anonymized: list[Guest]) -> None:
+def _restore_names_hidden_by_hash(
+    session: Session, org_id: uuid.UUID, hash_by_mazmo_id: dict[MazmoUserId, str]
+) -> None:
     """
-    Give back the last real displayname to anonymized-account guests
-    whose stored displayname is still Mazmo's hash.
+    Give back the last real displayname to the anonymized-account guests
+    of org_id whose stored displayname is still Mazmo's hash.
+
+    hash_by_mazmo_id maps each anonymized account to the hashed
+    displayname Mazmo now returns for it.
 
     Syncs that ran before anonymized accounts were detected stored that hash like
     any rename. The guest's history still has the name it replaced, so the
@@ -452,12 +482,11 @@ def _restore_names_hidden_by_hash(session: Session, anonymized: list[Guest]) -> 
     as a regular SYNC history row and audit event. Guests with no other
     value in their history are left as they are.
     """
-    hash_by_mazmo_id = {g.mazmo_user_id: g.displayname for g in anonymized}
     stored = session.exec(
-        select(Guest).where(Guest.mazmo_user_id.in_(list(hash_by_mazmo_id)))  # type: ignore[union-attr]
+        select(Guest).where(Guest.org_id == org_id).where(Guest.mazmo_user_id.in_(list(hash_by_mazmo_id)))  # type: ignore[union-attr]
     ).all()
     for guest in stored:
-        if guest.displayname != hash_by_mazmo_id[guest.mazmo_user_id]:
+        if guest.mazmo_user_id is None or guest.displayname != hash_by_mazmo_id[guest.mazmo_user_id]:
             continue
         previous = session.exec(
             select(GuestDisplaynameHistory.displayname)
@@ -472,6 +501,7 @@ def _restore_names_hidden_by_hash(session: Session, anonymized: list[Guest]) -> 
         session.add(guest)
         _record_displayname(
             session,
+            org_id,
             guest.id,
             previous,
             event_reason=f"Displayname restored to '{previous[:400]}': Mazmo anonymized the account",
@@ -479,17 +509,17 @@ def _restore_names_hidden_by_hash(session: Session, anonymized: list[Guest]) -> 
         log.info("Restored displayname of anonymized Mazmo account", guest_id=str(guest.id))
 
 
-def upsert_mazmo_profiles(
-    session: Session,
-    guest_id_map: dict[MazmoUserId, uuid.UUID],
-    user_details: dict[MazmoUserId, MazmoUserEntry],
-) -> None:
+def upsert_mazmo_profiles(session: Session, user_details: dict[MazmoUserId, MazmoUserEntry]) -> None:
     """
-    Unconditionally upsert MazmoProfile for every guest in
-    guest_id_map that has an entry in user_details - unlike
+    Unconditionally upsert the MazmoProfile of every account in
+    user_details, keyed by mazmo_user_id - unlike
     upsert_guest_displaynames, there is no "only if changed" gate:
     mazmo_suspended/age/gender/pronoun/avatar_url can all change
-    independently of displayname.
+    independently of displayname. The profile is per account, not per
+    org: every org's guest with that account reads the same row.
+
+    Rows are inserted ordered by mazmo_user_id, so syncs of different
+    orgs sharing accounts lock those rows in the same order.
 
     For an account Mazmo anonymized (deleted, or banned with a hashed
     name) only the account flags and synced_at are updated: Mazmo clears
@@ -499,12 +529,9 @@ def upsert_mazmo_profiles(
     now = datetime.now(UTC)
     live: list[MazmoProfile] = []
     anonymized: list[MazmoProfile] = []
-    for mazmo_user_id, guest_id in guest_id_map.items():
-        user = user_details.get(mazmo_user_id)
-        if user is None:
-            continue
+    for mazmo_user_id, user in sorted(user_details.items()):
         profile = MazmoProfile(
-            guest_id=guest_id,
+            mazmo_user_id=mazmo_user_id,
             avatar_url=user.avatar.default if user.avatar else None,
             age=user.age,
             gender=user.gender[:32] if user.gender else None,
@@ -534,9 +561,9 @@ def upsert_mazmo_profiles(
     ):
         if not profiles:
             continue
-        stmt = pg_insert(MazmoProfile).values([p.model_dump(exclude={"guest"}) for p in profiles])
+        stmt = pg_insert(MazmoProfile).values([p.model_dump() for p in profiles])
         stmt = stmt.on_conflict_do_update(
-            index_elements=["guest_id"],
+            index_elements=["mazmo_user_id"],
             set_={column: stmt.excluded[column] for column in updated_columns},
         )
         session.exec(stmt)  # type: ignore[arg-type]
@@ -555,42 +582,51 @@ async def sync_guests(session: Session, settings: Settings, meetup: Meetup) -> S
     return await GuestSyncer(session, settings, meetup).sync()
 
 
-async def refresh_mazmo_guests(session: Session, settings: Settings) -> GuestMazmoRefreshResponse:
+async def refresh_mazmo_guests(session: Session, settings: Settings, org_id: uuid.UUID) -> GuestMazmoRefreshResponse:
     """
-    Refresh displayname and MazmoProfile for every Mazmo-linked guest.
+    Refresh displayname and MazmoProfile for every Mazmo-linked guest of
+    org_id. Guests of other orgs with the same accounts are not touched,
+    and the counts cover only this org's guests.
 
-    Covers guests synced before MazmoProfile existed and guests who
+    Covers guests synced before their MazmoProfile existed and guests who
     haven't RSVPed to a recently synced meetup. Never touches RSVPs.
     Guests that Mazmo's /users endpoint leaves out of its response are
     counted as not_found and left as they are.
     """
     rows = session.exec(
-        select(Guest.id, Guest.mazmo_user_id, Guest.mazmo_handle).where(Guest.mazmo_user_id.is_not(None))  # type: ignore[union-attr]
+        select(Guest.mazmo_user_id, Guest.mazmo_handle)
+        .where(Guest.org_id == org_id)
+        .where(Guest.mazmo_user_id.is_not(None))  # type: ignore[union-attr]
     ).all()
-    guest_id_map: dict[MazmoUserId, uuid.UUID] = {
-        MazmoUserId(mazmo_user_id): guest_id for guest_id, mazmo_user_id, _ in rows if mazmo_user_id is not None
-    }
-    handles = {MazmoUserId(mazmo_user_id): handle for _, mazmo_user_id, handle in rows if mazmo_user_id is not None}
+    # One guest per account within an org (uq_guests_org_mazmo_user_id).
+    handles = {MazmoUserId(mazmo_user_id): handle for mazmo_user_id, handle in rows if mazmo_user_id is not None}
 
     async with MazmoClient(settings) as client:
-        user_details = await client.fetch_users(list(guest_id_map.keys()))
+        user_details = await client.fetch_users(list(handles))
+    # Only accounts we asked for: an unexpected extra entry must not
+    # create a guest or a profile.
+    user_details = {mazmo_user_id: user for mazmo_user_id, user in user_details.items() if mazmo_user_id in handles}
 
     # mazmo_handle comes from our own row, not Mazmo's response: the
     # upsert never updates it on conflict, and every guest here exists.
     upsert_guest_displaynames(
         session,
+        org_id,
         [
-            Guest(mazmo_user_id=mazmo_user_id, mazmo_handle=handles[mazmo_user_id], displayname=user.displayname)
+            Guest(
+                org_id=org_id,
+                mazmo_user_id=mazmo_user_id,
+                mazmo_handle=handles[mazmo_user_id],
+                displayname=user.displayname,
+            )
             for mazmo_user_id, user in user_details.items()
-            if mazmo_user_id in guest_id_map
         ],
         _anonymized_ids(user_details),
     )
-    upsert_mazmo_profiles(session, guest_id_map, user_details)
+    upsert_mazmo_profiles(session, user_details)
 
-    refreshed = sum(1 for mazmo_user_id in guest_id_map if mazmo_user_id in user_details)
     return GuestMazmoRefreshResponse(
-        total=len(guest_id_map),
-        refreshed=refreshed,
-        not_found=len(guest_id_map) - refreshed,
+        total=len(handles),
+        refreshed=len(user_details),
+        not_found=len(handles) - len(user_details),
     )
