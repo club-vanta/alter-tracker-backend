@@ -183,8 +183,10 @@ rm -f "/tmp/$BACKUP" /tmp/counts-before.txt /tmp/counts-after.txt /tmp/counts-ba
 Mergear el PR a `main` dispara `cd.yml` (construye las imagenes) y despues `deploy.yml`, que corre en el servidor `alter-deploy <sha>`. En ese deploy el servicio `migrate` corre `alembic upgrade head`, y `seed`, `app` y `weather-worker` esperan a que termine bien (`depends_on: service_completed_successfully`).
 
 ```bash
-gh run list --workflow deploy.yml --limit 3
+gh run list --workflow cd.yml --limit 3
 ```
+
+El deploy automatico corre como job dentro del run de `cd.yml` (`workflow_call`): `gh run list --workflow deploy.yml` solo muestra los deploys lanzados a mano.
 
 Anota el sha que desplegaste y el sha anterior (el ultimo deploy bueno): lo vas a necesitar si hay que volver.
 
