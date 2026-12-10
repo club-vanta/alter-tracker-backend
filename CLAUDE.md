@@ -624,6 +624,10 @@ Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no expli
 - Un test de "no toca la otra org" puede pasar sin el filtro por `org_id`: un dict por `mazmo_user_id` se queda con la ultima fila, que suele ser la de la org correcta. Crear el guest de la otra org despues del propio, o darle a la otra org una cuenta que la propia no tiene, y comprobar que el test falla al sacar el filtro.
 - Los fakes de `MazmoClient.fetch_user_by_username` tienen que ser `MazmoUserWithId` reales (con `MazmoAvatarEntry`), no `SimpleNamespace`: el router llama `as_entry()` para escribir el perfil con `write_mazmo_profiles`.
 
+**Schemas**
+
+- Un `BeforeValidator` que vuelve `None` un texto vacio no va al lado de `StringConstraints` en el mismo `Annotated`: las constraints se aplican igual al `None` y da un `TypeError` (500). Poner las constraints en el `str` interno: `Annotated[Annotated[str, StringConstraints(...)] | None, BeforeValidator(...)]` (ver `referred_by` en `app/schemas/registrations.py`).
+
 **Migraciones**
 
 - Una base armada con las migraciones no es igual a los modelos: `compare_metadata` sobre `alembic upgrade head` muestra drift viejo (`ondelete` de las FKs a `users`, las FKs con `CASCADE` a `organizations` en `user_organizations` y `organization_bans`, `ix_event_log_guest_meetup`, `ix_guest_displayname_history_guest_recorded`, `ix_user_organizations_org_id`). Por eso `alembic check` sale con error aunque el cambio no tenga drift: para ver lo propio, imprimir las ops de `compare_metadata` contra la base migrada y descartar esa lista. Revisar cada op de un `--autogenerate` y borrar las que no son del cambio. Para probar una migracion contra el esquema de produccion, correr la cadena real en una base descartable (`alembic upgrade <rev anterior>`, sembrar, `alembic upgrade head`), no solo el test con `create_all`.
