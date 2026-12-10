@@ -12107,7 +12107,7 @@
           "public"
         ],
         "summary": "List the public alters",
-        "description": "List the alters of the one organization named in `PUBLIC_ALTERS_ORG_SLUG`.\n\nNo authentication. Newest first. Never includes venue or attendee data.\nThe response carries `Cache-Control: public, max-age=300`.",
+        "description": "List the alters of the one organization named in `PUBLIC_ALTERS_ORG_SLUG`.\n\nNo authentication. Newest first. Never includes venue or attendee data.\nThe response carries `Cache-Control: public, max-age=300`, so\naccepts_registrations can be that stale.",
         "operationId": "list_alters_public_alters_get",
         "responses": {
           "200": {
@@ -12123,12 +12123,14 @@
                     "value": {
                       "alters": [
                         {
+                          "id": "f1e2d3c4-b5a6-4789-9abc-def012345678",
                           "short_name": "Discreet",
                           "title": "Alter San Telmo - D I S C R E E T",
                           "date": "2026-12-12T22:00:00Z",
                           "mazmo_url": "https://mazmo.net/club-vanta/alter-san-telmo-d-i-s-c-r-e-e-t-123456",
                           "cover_url": "https://cdn.mazmo.net/covers/discreet.jpg",
-                          "excerpt": "Una noche para charlar sin apuro, con la discrecion de siempre."
+                          "excerpt": "Una noche para charlar sin apuro, con la discrecion de siempre.",
+                          "accepts_registrations": true
                         }
                       ]
                     }
@@ -16537,6 +16539,11 @@
       },
       "PublicAlter": {
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
           "short_name": {
             "type": "string",
             "title": "Short Name"
@@ -16575,19 +16582,25 @@
               }
             ],
             "title": "Excerpt"
+          },
+          "accepts_registrations": {
+            "type": "boolean",
+            "title": "Accepts Registrations"
           }
         },
         "type": "object",
         "required": [
+          "id",
           "short_name",
           "title",
           "date",
           "mazmo_url",
           "cover_url",
-          "excerpt"
+          "excerpt",
+          "accepts_registrations"
         ],
         "title": "PublicAlter",
-        "description": "One alter as shown on the public site. Never includes venue or attendee data."
+        "description": "One alter as shown on the public site. Never includes venue or attendee data.\n\naccepts_registrations is true only for the next open alter, the one the\nsite's registration form offers (and sends back as meetup_id)."
       },
       "PublicAltersResponse": {
         "properties": {

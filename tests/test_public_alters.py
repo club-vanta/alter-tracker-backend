@@ -1,7 +1,8 @@
 """Tests for GET /public/alters (public, read-only, one configured org)."""
 
+import uuid
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import status
@@ -10,7 +11,7 @@ from sqlmodel import Session, select
 
 from app.core.config import Settings, get_settings
 from app.main import app
-from app.models.models import Organization
+from app.models.models import Meetup, Organization
 from tests.conftest import make_meetup, make_org
 
 SettingsFactory = Callable[[str | None], None]
@@ -155,7 +156,16 @@ def test_public_alters_shape_has_exactly_public_fields(client: TestClient, sessi
     resp = client.get("/public/alters")
 
     alter = resp.json()["alters"][0]
-    assert set(alter) == {"short_name", "title", "date", "mazmo_url", "cover_url", "excerpt"}
+    assert set(alter) == {
+        "id",
+        "short_name",
+        "title",
+        "date",
+        "mazmo_url",
+        "cover_url",
+        "excerpt",
+        "accepts_registrations",
+    }
     assert alter["mazmo_url"] == "https://mazmo.net/c/uno-1"
     assert "Chile 419" not in resp.text
     assert "-34.6123" not in resp.text
@@ -255,3 +265,71 @@ def test_public_alters_sets_cache_control(client: TestClient, public_settings: N
     resp = client.get("/public/alters")
 
     assert resp.headers["cache-control"] == "public, max-age=300"
+
+
+# -- id and accepts_registrations --
+
+
+def _alter(session: Session, name: str, date: datetime, *, is_finalized: bool = False, id: uuid.UUID | None = None):
+    meetup = Meetup(
+        id=id or uuid.uuid4(),
+        org_id=_club(session).id,
+        name=name,
+        mazmo_meetup_url=f"https://mazmo.net/c/{name.replace(' ', '-').lower()}",
+        date=date,
+        is_finalized=is_finalized,
+    )
+    session.add(meetup)
+    session.flush()
+    return meetup
+
+
+def _accepting(client: TestClient) -> list[str]:
+    return [a["title"] for a in client.get("/public/alters").json()["alters"] if a["accepts_registrations"]]
+
+
+def test_public_alters_include_id(client: TestClient, session: Session, public_settings: None):
+    """WHY: The site sends the meetup id of the alter it showed with each registration."""
+    meetup = _alter(session, "Alter Uno", datetime.now(UTC) + timedelta(days=3))
+
+    [alter] = client.get("/public/alters").json()["alters"]
+
+    assert alter["id"] == str(meetup.id)
+
+
+def test_only_next_open_alter_accepts_registrations(client: TestClient, session: Session, public_settings: None):
+    """WHY: Requests are only for the next open alter; the form must not offer any other."""
+    now = datetime.now(UTC)
+    _alter(session, "Pasado", now - timedelta(days=7))
+    _alter(session, "Finalizado", now + timedelta(days=1), is_finalized=True)
+    _alter(session, "En tres dias", now + timedelta(days=3))
+    _alter(session, "En cinco dias", now + timedelta(days=5))
+
+    assert _accepting(client) == ["En tres dias"]
+
+
+def test_started_alter_does_not_accept_registrations(client: TestClient, session: Session, public_settings: None):
+    """WHY: Once an alter starts, the backend rejects requests for it; the page must not show the form."""
+    now = datetime.now(UTC)
+    _alter(session, "Empezado", now - timedelta(hours=1))
+    _alter(session, "En una semana", now + timedelta(days=7))
+
+    assert _accepting(client) == ["En una semana"]
+
+
+def test_same_date_tie_goes_to_lowest_id(client: TestClient, session: Session, public_settings: None):
+    """WHY: One rule, deterministic: the backend and the page must pick the same alter."""
+    date = datetime.now(UTC) + timedelta(days=3)
+    _alter(session, "Dos", date, id=uuid.UUID(int=2))
+    _alter(session, "Uno", date, id=uuid.UUID(int=1))
+
+    assert _accepting(client) == ["Uno"]
+
+
+def test_no_open_alter_means_none_accepts(client: TestClient, session: Session, public_settings: None):
+    """WHY: Without an open alter the page says there is no date, instead of a form that fails."""
+    now = datetime.now(UTC)
+    _alter(session, "Pasado", now - timedelta(days=7))
+    _alter(session, "Mas pasado", now - timedelta(days=14))
+
+    assert _accepting(client) == []
