@@ -126,6 +126,14 @@ staff: User = Depends(get_approved_user)
 admin: User = Depends(get_admin_user)
 ```
 
+### Guests por organizacion
+
+Un guest pertenece a una sola org (`Guest.org_id`). Toda ruta que recibe un `guest_id` lo busca con `get_guest_in_org_or_404` (`app/routers/guest_access.py`), nunca con `session.get(Guest, ...)`: un guest de otra org responde 404 igual que uno inexistente. Las rutas de guests viven bajo `/organizations/{org_id}/guests/...`.
+
+```python
+guest = get_guest_in_org_or_404(session, org_id, guest_id)
+```
+
 ### HTTP status codes
 
 | Situación | Status |
@@ -600,6 +608,7 @@ Cada bullet costó tiempo una vez. Cada sesión suma acá lo que el código no e
 - La base de tests se arma con `SQLModel.metadata.create_all`, no con las migraciones: lo que solo está en una migración (`ondelete`, `server_default`, triggers) no existe en los tests. Declararlo también en el modelo, o hacerlo explícito en el SQL (un `DELETE` en vez de confiar en `CASCADE`, un `now()` en vez del default).
 - Un test que espera `IntegrityError` en un `flush()` deja rota la transaccion del fixture `session` (warning "transaction already deassociated" al final). Hacer el flush dentro de `with pytest.raises(IntegrityError), session.begin_nested():`, que solo deshace el savepoint. El nombre de la constraint esta en `exc.orig.diag.constraint_name`.
 - Los mappers ya estan configurados (y sus warnings ya salieron) cuando corre un test: un test de `configure_mappers()` sin warnings tiene que correr en un subprocess (ver `tests/test_guest_org_integrity.py`).
+- Un guest es de una sola org. Un RSVP o EventLog de otra org necesita un guest de esa org: `make_guest(session, org=...)`. Sin `org=`, `make_guest` usa "test-org" y el FK compuesto `fk_meetup_rsvps_guest_org` falla con `ForeignKeyViolation`.
 - El fixture `staff_user` no es miembro de ninguna org: contra una ruta con `get_org_member` da 403. Usar el fixture `org_staff_headers` (lo suma como STAFF a `org`), o sumarlo con `make_org_member` antes de usar sus headers.
 - Para probar una rama `except IntegrityError` que llama `session.rollback()`, hacer `monkeypatch` de `session.commit` (que lance el error) y de `session.rollback` (no-op): el rollback real cierra la transaccion del test y deja el SAWarning "transaction already deassociated". El `orig` puede ser un `SimpleNamespace(diag=SimpleNamespace(constraint_name=...))`.
 - Un test de "no toca la otra org" puede pasar sin el filtro por `org_id`: un dict por `mazmo_user_id` se queda con la ultima fila, que suele ser la de la org correcta. Crear el guest de la otra org despues del propio, o darle a la otra org una cuenta que la propia no tiene, y comprobar que el test falla al sacar el filtro.

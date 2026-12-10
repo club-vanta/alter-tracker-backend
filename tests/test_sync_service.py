@@ -389,7 +389,7 @@ def test_sync_never_downgrades_manual_or_link_history(session: Session):
     manual edit.
 
     WHY: Sync has no awareness of GuestDisplaynameHistory rows created
-    by PATCH /guests/{id} or link-mazmo. If Mazmo reports a different
+    by PATCH /organizations/{org_id}/guests/{id} or link-mazmo. If Mazmo reports a different
     name than what we have, sync writes a new SYNC row regardless of who
     or what set the current value - it does not try to "protect" a
     manual edit. Placed here (service-level) rather than via HTTP so the

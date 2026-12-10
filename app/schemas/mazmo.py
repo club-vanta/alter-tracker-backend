@@ -79,7 +79,7 @@ class MazmoUserEntry(BaseModel):
     avatar/age/gender/pronoun/suspended/banned/deleted are all optional
     (or default to a safe value) since Mazmo may not have them set for a
     given user. suspended/banned are Mazmo's own account-level flags,
-    unrelated to this app's own ban system - see GuestMazmoProfile in
+    unrelated to this app's own ban system - see MazmoProfile in
     app/models/models.py.
 
     Mazmo anonymizes deleted accounts and at least some banned ones: the

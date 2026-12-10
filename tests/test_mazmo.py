@@ -365,7 +365,7 @@ def test_mazmo_user_entry_parses_new_profile_fields():
     Verify MazmoUserEntry.model_validate() extracts avatar.default, age,
     gender, pronoun, suspended, and banned from a full Mazmo user payload.
 
-    WHY: These 6 fields feed GuestMazmoProfile - this is the first
+    WHY: These 6 fields feed MazmoProfile - this is the first
     parsing step in the whole feature's data path.
     """
     payload = {

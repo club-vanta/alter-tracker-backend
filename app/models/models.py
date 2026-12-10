@@ -231,7 +231,7 @@ class GuestDisplaynameSource(StrEnum):
     had stored, or inserted a brand new guest with this as its first
     value. MANUAL_EDIT: a staff/admin actively set it - either by
     editing an existing guest via PATCH /organizations/{org_id}/guests/{id}, or by registering
-    a new one via POST /organizations/{org_id}/guests/mazmo or /guests/manual (there is no
+    a new one via POST /organizations/{org_id}/guests/mazmo or /organizations/{org_id}/guests/manual (there is no
     better-fitting source for "a human set this value directly").
     MAZMO_LINK: the value was set/overwritten by linking a Mazmo profile
     to a guest via PATCH /organizations/{org_id}/guests/{id}/link-mazmo. BACKFILL: historical

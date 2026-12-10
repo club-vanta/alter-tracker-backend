@@ -572,7 +572,7 @@ async def add_walkin_guest(
     Creates a MeetupRsvp row with the current time as rsvp_time.
     The guest must already belong to this organization (fetched via a sync of
     one of its meetups, or registered via POST /organizations/{org_id}/guests/mazmo
-    or /guests/manual).
+    or /organizations/{org_id}/guests/manual).
 
     Returns 404 if the guest isn't in this organization.
     Returns 409 if the guest already has an RSVP for this meetup.
@@ -711,8 +711,7 @@ async def checkin_guest(
                 f"Cannot check in: guest '{rsvp.guest.displayname}' (id={guest_id}) "
                 f"is already checked in. They arrived at {rsvp.arrival_time} "
                 f"(arrival #{rsvp.arrival_order}). "
-                f"To undo this, use PATCH /organizations/{org_id}/meetups/{meetup_id}"
-                f"/guests/{guest_id}/undo-checkin."
+                f"To undo this, use PATCH /organizations/{org_id}/meetups/{meetup_id}/guests/{guest_id}/undo-checkin."
             ),
         )
 
@@ -722,9 +721,10 @@ async def checkin_guest(
             detail=(
                 f"Cannot check in: guest '{rsvp.guest.displayname}' (id={guest_id}) "
                 f"has not paid the entrance fee for '{meetup.name}'. "
-                f"Mark the payment first via PATCH /organizations/{org_id}/meetups/{meetup_id}"
-                f"/guests/{guest_id}/payment, or reclassify them via PATCH /organizations/{org_id}"
-                f"/meetups/{meetup_id}/guests/{guest_id}/type if they should be exempt."
+                f"Mark the payment first via PATCH "
+                f"/organizations/{org_id}/meetups/{meetup_id}/guests/{guest_id}/payment, "
+                f"or reclassify them via PATCH /organizations/{org_id}/meetups/{meetup_id}/guests/{guest_id}/type "
+                f"if they should be exempt."
             ),
         )
 
@@ -1012,8 +1012,7 @@ async def mark_guest_paid(
             detail=(
                 f"Cannot mark payment: guest '{rsvp.guest.displayname}' (id={guest_id}) "
                 f"already paid at {rsvp.paid_at}. "
-                f"To undo this, use PATCH /organizations/{org_id}/meetups/{meetup_id}"
-                f"/guests/{guest_id}/payment/undo."
+                f"To undo this, use PATCH /organizations/{org_id}/meetups/{meetup_id}/guests/{guest_id}/payment/undo."
             ),
         )
 

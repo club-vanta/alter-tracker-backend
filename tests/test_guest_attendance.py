@@ -306,7 +306,9 @@ def test_list_guest_meetups_excludes_other_orgs(
     """
     # Arrange
     other = make_org(session, name="Other Org", slug="other-org")
-    make_rsvp(session, meetup=_meetup_in(session, other, "Elsewhere", 3, is_finalized=True), guest=guest)
+    # The same Mazmo account is a separate guest row in each org.
+    other_guest = make_guest(session, org=other, mazmo_user_id=guest.mazmo_user_id)
+    make_rsvp(session, meetup=_meetup_in(session, other, "Elsewhere", 3, is_finalized=True), guest=other_guest)
     make_rsvp(session, meetup=_meetup_in(session, org, "Here", 3, is_finalized=True), guest=guest)
 
     # Act
@@ -355,7 +357,7 @@ def test_list_guest_meetups_returns_404_for_unknown_guest(client: TestClient, ad
 
     # Assert
     assert resp.status_code == status.HTTP_404_NOT_FOUND
-    assert resp.json()["detail"].startswith(f"Cannot list meetups: guest id={guest_id} does not exist")
+    assert resp.json()["detail"].startswith(f"Guest with id={guest_id} does not exist in this organization.")
 
 
 def test_list_guest_meetups_returns_404_for_unknown_org(client: TestClient, admin_headers: dict, guest: Guest):

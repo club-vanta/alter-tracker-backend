@@ -76,7 +76,9 @@ def test_current_meetup_does_not_count_itself(session: Session) -> None:
 def test_other_org_meetups_do_not_count(session: Session) -> None:
     _, tonight, guest = _setup(session)
     other = make_org(session, name="Other Org", slug="other-org")
-    make_rsvp(session, meetup=_meetup(session, other, days=-30), guest=guest, has_arrived=True)
+    # Same Mazmo account, another org: a different guest row.
+    other_guest = make_guest(session, org=other, mazmo_user_id=1)
+    make_rsvp(session, meetup=_meetup(session, other, days=-30), guest=other_guest, has_arrived=True)
 
     assert prior_visits_by_guest(session, tonight, [guest.id]) == {guest.id: 0}
 

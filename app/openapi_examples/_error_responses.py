@@ -1093,7 +1093,7 @@ def error_422_validation_guest_type() -> ResponsesDict:
 
 
 def error_422_validation_username() -> ResponsesDict:
-    """422 - Empty username. Only for POST /guests/ (create by username)."""
+    """422 - Empty username. Only for POST /organizations/{org_id}/guests/mazmo (create by username)."""
     return {
         422: {
             "description": "Validation error",
@@ -1274,7 +1274,7 @@ def error_504_mazmo_sync() -> ResponsesDict:
 
 
 def error_504_mazmo_create_guest() -> ResponsesDict:
-    """504 - Mazmo unreachable during guest creation. Only for POST /guests/."""
+    """504 - Mazmo unreachable during guest creation. Only for POST /organizations/{org_id}/guests/mazmo."""
     return {
         504: {
             "description": "Mazmo API timeout",

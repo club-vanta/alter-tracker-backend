@@ -35,7 +35,7 @@ class GuestMazmoProfilePublic(BaseModel):
     the account no longer exists on Mazmo (its mazmo.net link 404s).
 
     The profile is shared by every org with a guest on this account, so
-    synced_at is left out: it would tell one org when another synced.
+    the last-sync time is left out: it would tell one org when another synced.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -179,7 +179,7 @@ class PaymentResponse(BaseModel):
 
 
 class CreateGuestRequest(BaseModel):
-    """Request body for creating a guest by Mazmo username (POST /guests/mazmo)."""
+    """Request body for creating a guest by Mazmo username (POST /organizations/{org_id}/guests/mazmo)."""
 
     username: str = Field(
         min_length=1,
@@ -192,7 +192,7 @@ class CreateGuestRequest(BaseModel):
 
 
 class CreateManualGuestRequest(BaseModel):
-    """Request body for creating a guest without a Mazmo account (POST /guests/manual)."""
+    """Request body for creating a guest without a Mazmo account (POST /organizations/{org_id}/guests/manual)."""
 
     displayname: str = Field(min_length=1, max_length=255)
     instagram_username: str | None = Field(default=None, max_length=64)
