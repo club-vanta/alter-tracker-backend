@@ -93,6 +93,7 @@ from app.schemas.organizations import (
     OrgUpdate,
 )
 from app.schemas.public import PublicAlter, PublicAltersResponse
+from app.schemas.registrations import RegistrationCreateRequest
 from app.schemas.stats import (
     AfterwardsMeetupPublic,
     AgeGroupPublic,
@@ -248,6 +249,7 @@ __all__ = [
     "PublicAlter",
     "PublicAltersResponse",
     "RecoveryCodeResponse",
+    "RegistrationCreateRequest",
     "ResetPasswordRequest",
     "ResetPasswordResponse",
     "RetentionNightPublic",

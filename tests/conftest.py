@@ -38,6 +38,7 @@ from app.models.models import (
     OrgApiToken,
     OrgRole,
     PossibleRoles,
+    RegistrationRequest,
     Role,
     RsvpSource,
     User,
@@ -443,6 +444,34 @@ def make_api_token(
     session.add(token)
     session.flush()
     return token, secret
+
+
+def make_registration_request(
+    session: Session,
+    *,
+    meetup: Meetup,
+    token: OrgApiToken,
+    phone: str,
+    alias: str = "Alias",
+    status: str = "pending",
+    created_at: datetime | None = None,
+) -> RegistrationRequest:
+    """Helper to create a registration request of meetup's org, as if token had sent it."""
+    created_at = created_at or datetime.now(UTC)
+    request = RegistrationRequest(
+        org_id=meetup.org_id,
+        meetup_id=meetup.id,
+        phone=phone,
+        alias=alias,
+        accepted_rules_at=created_at,
+        confirmed_adult_at=created_at,
+        status=status,
+        created_at=created_at,
+        created_via_token_id=token.id,
+    )
+    session.add(request)
+    session.flush()
+    return request
 
 
 def get_auth_headers(client: TestClient, username: str, password: str) -> dict:

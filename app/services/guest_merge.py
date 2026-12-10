@@ -36,6 +36,7 @@ from app.models.models import (
     GuestType,
     MeetupRsvp,
     OrganizationBan,
+    RegistrationRequest,
     RsvpSource,
 )
 
@@ -84,6 +85,9 @@ def merge_guests(session: Session, *, org_id: uuid.UUID, keep: Guest, absorb: Gu
         .values(guest_id=keep.id)
     )
     session.execute(update(EventLog).where(col(EventLog.guest_id) == absorb.id).values(guest_id=keep.id))
+    session.execute(
+        update(RegistrationRequest).where(col(RegistrationRequest.guest_id) == absorb.id).values(guest_id=keep.id)
+    )
     # Core DELETE: nothing points at absorb anymore, and the ORM would
     # otherwise load its (now empty) relationships to null them out.
     session.execute(delete(Guest).where(col(Guest.id) == absorb.id))

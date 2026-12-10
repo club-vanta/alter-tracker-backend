@@ -26,11 +26,21 @@ from app.models.models import (
     MeetupRsvp,
     Organization,
     OrganizationBan,
+    RegistrationRequest,
     RsvpSource,
     User,
 )
 from app.services.org_lock import org_lock_key
-from tests.conftest import make_ban, make_guest, make_meetup, make_org, make_rsvp, test_engine
+from tests.conftest import (
+    make_api_token,
+    make_ban,
+    make_guest,
+    make_meetup,
+    make_org,
+    make_registration_request,
+    make_rsvp,
+    test_engine,
+)
 
 T = datetime(2026, 3, 20, 23, 0, tzinfo=UTC)
 PHONE = "+5491144445555"
@@ -391,3 +401,28 @@ def test_sync_after_merge_keeps_rsvp_on_keep(
     ).all()
     assert rsvp.source == "MAZMO"
     assert rsvp.cancelled_rsvp is False
+
+
+def test_merge_moves_registration_requests_to_keep(
+    client: TestClient,
+    org_staff_headers: dict,
+    session: Session,
+    org: Organization,
+    meetup: Meetup,
+    admin_user: User,
+):
+    """WHY: An approved request names its guest; the merge must not break that FK or lose the link."""
+    keep = _manual(session, org, "Keep")
+    absorb = _manual(session, org, "Absorb", phone=PHONE)
+    token, _ = make_api_token(session, org=org, created_by=admin_user)
+    request = make_registration_request(session, meetup=meetup, token=token, phone=PHONE, status="approved")
+    request.guest_id = absorb.id
+    session.add(request)
+    session.flush()
+
+    assert _merge(client, org_staff_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+
+    session.expire_all()
+    stored = session.get(RegistrationRequest, request.id)
+    assert stored is not None
+    assert stored.guest_id == keep.id

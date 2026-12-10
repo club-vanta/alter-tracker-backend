@@ -105,6 +105,7 @@ from app.schemas import (
 )
 from app.services.mazmo import MazmoAPIError, MazmoClient, MazmoNetworkError
 from app.services.payment import PaymentStanding, payment_standing
+from app.services.registrations import expire_pending_requests
 from app.services.sync import sync_guests
 from app.services.visits import prior_visits_by_guest
 from app.services.weather import (
@@ -133,9 +134,19 @@ router = APIRouter(tags=["meetups"])
 # -- Helpers ------------------------------------------------------------------
 
 
-def _get_meetup_or_404_in_org(session: Session, meetup_id: uuid.UUID, org_id: uuid.UUID) -> Meetup:
-    """Fetch a meetup by ID, verify it belongs to org_id, or raise 404."""
-    meetup = session.get(Meetup, meetup_id)
+def _get_meetup_or_404_in_org(
+    session: Session, meetup_id: uuid.UUID, org_id: uuid.UUID, *, for_update: bool = False
+) -> Meetup:
+    """Fetch a meetup by ID, verify it belongs to org_id, or raise 404. for_update locks the row (FOR UPDATE)."""
+    if for_update:
+        meetup = session.exec(
+            select(Meetup)
+            .where(Meetup.id == meetup_id, Meetup.org_id == org_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).first()
+    else:
+        meetup = session.get(Meetup, meetup_id)
     if not meetup or meetup.org_id != org_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1382,9 +1393,13 @@ async def finalize_meetup(
     """
     Mark a meetup as finalized. No further check-ins or syncs will be allowed.
 
+    Its pending registration requests expire in the same commit. The meetup
+    is read FOR UPDATE: a registration request reads it FOR SHARE, so none
+    can land as pending once this commits.
+
     Returns 409 if the meetup is already finalized.
     """
-    meetup = _get_meetup_or_404_in_org(session, meetup_id, org_id)
+    meetup = _get_meetup_or_404_in_org(session, meetup_id, org_id, for_update=True)
 
     if meetup.is_finalized:
         raise HTTPException(
@@ -1394,8 +1409,10 @@ async def finalize_meetup(
             ),
         )
 
+    now = datetime.now(UTC)
     meetup.is_finalized = True
-    meetup.finalized_at = datetime.now(UTC)
+    meetup.finalized_at = now
+    expired = expire_pending_requests(session, meetup_id, now)
 
     event = EventLog(
         event_type=EventType.MEETUP_FINALIZED,
@@ -1415,6 +1432,7 @@ async def finalize_meetup(
         meetup_id=str(meetup_id),
         meetup_name=meetup.name,
         org_id=str(org_id),
+        expired_requests=expired,
     )
     return meetup
 
@@ -1435,7 +1453,10 @@ async def unfinalize_meetup(
     staff: User = Depends(get_org_admin),
 ) -> Meetup:
     """
-    Revert a meetup's finalized status (e.g., finalized by accident).
+    Revert a meetup's finalized status (for example, finalized by accident).
+
+    Registration requests that expired at finalize stay expired: nobody
+    wrote to those people, and there is no one to tell.
 
     Returns 409 if the meetup is not finalized.
     """

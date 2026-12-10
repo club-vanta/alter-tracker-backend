@@ -26,6 +26,7 @@ from app.models.models import (
     MeetupRsvp,
     Organization,
     OrganizationBan,
+    RegistrationRequest,
 )
 from tests.conftest import make_api_token, make_guest, make_meetup, make_org, make_user
 
@@ -131,6 +132,65 @@ def test_event_cannot_name_token_of_other_org(session: Session):
     )
 
     assert constraint == "fk_event_log_actor_token_org"
+
+
+def test_request_cannot_point_to_meetup_of_other_org(session: Session):
+    """
+    A registration request of org A for a meetup of org B is rejected.
+
+    WHY: A request only ever reaches the staff of the org whose token sent it.
+    """
+    org_a, org_b = _two_orgs(session)
+    admin = make_user(session, username="token-admin")
+    token, _ = make_api_token(session, org=org_a, created_by=admin)
+    meetup_b = make_meetup(session, org=org_b)
+    now = datetime.now(UTC)
+
+    constraint = _violated_constraint(
+        session,
+        RegistrationRequest(
+            org_id=org_a.id,
+            meetup_id=meetup_b.id,
+            phone="+5491144445555",
+            alias="X",
+            accepted_rules_at=now,
+            confirmed_adult_at=now,
+            created_via_token_id=token.id,
+        ),
+    )
+
+    assert constraint == "fk_registration_requests_meetup_org"
+
+
+def test_request_cannot_point_to_guest_of_other_org(session: Session):
+    """
+    An approved request of org A cannot name a guest of org B.
+
+    WHY: Approving must never attach another org's guest.
+    """
+    org_a, org_b = _two_orgs(session)
+    admin = make_user(session, username="token-admin")
+    token, _ = make_api_token(session, org=org_a, created_by=admin)
+    meetup_a = make_meetup(session, org=org_a)
+    guest_b = make_guest(session, org=org_b)
+    now = datetime.now(UTC)
+
+    constraint = _violated_constraint(
+        session,
+        RegistrationRequest(
+            org_id=org_a.id,
+            meetup_id=meetup_a.id,
+            phone="+5491144445555",
+            alias="X",
+            accepted_rules_at=now,
+            confirmed_adult_at=now,
+            status="approved",
+            guest_id=guest_b.id,
+            created_via_token_id=token.id,
+        ),
+    )
+
+    assert constraint == "fk_registration_requests_guest_org"
 
 
 def test_event_cannot_point_to_meetup_of_other_org(session: Session):

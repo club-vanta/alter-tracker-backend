@@ -10,6 +10,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKeyConstraint,
+    Index,
     Integer,
     String,
     UniqueConstraint,
@@ -76,6 +77,9 @@ class EventType(StrEnum):
     API_TOKEN_ROLLED = "API_TOKEN_ROLLED"
     API_TOKEN_UPDATED = "API_TOKEN_UPDATED"
     API_TOKEN_DELETED = "API_TOKEN_DELETED"
+    REGISTRATION_REQUESTED = "REGISTRATION_REQUESTED"
+    REGISTRATION_APPROVED = "REGISTRATION_APPROVED"
+    REGISTRATION_REJECTED = "REGISTRATION_REJECTED"
 
 
 class GuestType(StrEnum):
@@ -109,6 +113,15 @@ class ApiTokenPermission(StrEnum):
     """What an org API token may do. One permission per real integration need."""
 
     REGISTRATIONS_CREATE = "registrations:create"
+
+
+class RegistrationStatus(StrEnum):
+    """State of a registration request from the website. EXPIRED: still pending when the meetup was finalized."""
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
 
 
 class RsvpSource(StrEnum):
@@ -814,6 +827,57 @@ class OrgApiToken(SQLModel, table=True):
         default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
     )
     last_used_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+
+
+class RegistrationRequest(SQLModel, table=True):
+    """
+    A request from the website to go to the org's next open alter, by
+    someone without a Mazmo account. Staff approve or reject it; approving
+    links it to a guest (found by phone, or created) and gives them a WEB
+    RSVP.
+
+    One row per (meetup, phone): the same person asking twice is one
+    request. The composite FKs keep the meetup, the guest and the token in
+    the request's org. Phones are kept, also for rejected or expired ones.
+    """
+
+    __tablename__ = "registration_requests"  # type: ignore[assignment]
+    __table_args__ = (
+        UniqueConstraint("meetup_id", "phone", name="uq_registration_requests_meetup_phone"),
+        ForeignKeyConstraint(
+            ["meetup_id", "org_id"],
+            ["meetups.id", "meetups.org_id"],
+            name="fk_registration_requests_meetup_org",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["guest_id", "org_id"], ["guests.id", "guests.org_id"], name="fk_registration_requests_guest_org"
+        ),
+        ForeignKeyConstraint(
+            ["created_via_token_id", "org_id"],
+            ["api_tokens.id", "api_tokens.org_id"],
+            name="fk_registration_requests_token_org",
+        ),
+        # For the approval signals: earlier requests of the same phone in the org.
+        Index("ix_registration_requests_org_phone", "org_id", "phone"),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    org_id: uuid.UUID = Field(foreign_key="organizations.id")
+    meetup_id: uuid.UUID
+    phone: str = Field(max_length=16)
+    alias: str = Field(max_length=64)
+    referred_by: str | None = Field(default=None, max_length=200)
+    accepted_rules_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    confirmed_adult_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    status: str = Field(default=RegistrationStatus.PENDING.value, max_length=16)
+    guest_id: uuid.UUID | None = Field(default=None)
+    decided_by_id: int | None = Field(default=None, foreign_key="users.id")
+    decided_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    created_via_token_id: uuid.UUID
 
 
 class EventLog(SQLModel, table=True):
