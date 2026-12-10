@@ -26,15 +26,14 @@ from typing import Annotated
 import httpx
 import structlog
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
-from psycopg.errors import UniqueViolation
 from sqlalchemy import or_
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from sqlmodel import Session, select
 
 from app.core.config import Settings, get_settings
 from app.core.database import get_session
+from app.core.db_errors import violated_constraint
 from app.core.deps import get_org_member
 from app.models.models import (
     EventLog,
@@ -42,7 +41,6 @@ from app.models.models import (
     Guest,
     GuestDisplaynameHistory,
     GuestDisplaynameSource,
-    MazmoProfile,
     OrganizationBan,
     User,
 )
@@ -76,39 +74,12 @@ from app.schemas import (
 )
 from app.schemas.events import EventActorPublic
 from app.services.mazmo import MazmoAPIError, MazmoClient, MazmoNetworkError, MazmoUserWithId
-from app.services.sync import refresh_mazmo_guests
+from app.services.sync import refresh_mazmo_guests, write_mazmo_profiles
 
 log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/organizations/{org_id}/guests", tags=["guests"])
 
 GUEST_ORG_MAZMO_UNIQUE_CONSTRAINT = "uq_guests_org_mazmo_user_id"
-
-
-def _upsert_mazmo_profile(session: Session, mazmo_user: MazmoUserWithId, now: datetime) -> None:
-    """
-    Write the Mazmo profile of this account from a lookup already in memory.
-
-    The profile is global by account: another org's guest with the same
-    mazmo_user_id may have created the row already, so this is an upsert
-    keyed on mazmo_user_id. Runs in the caller's transaction.
-    """
-    values = {
-        "mazmo_user_id": mazmo_user.mazmo_user_id,
-        "avatar_url": mazmo_user.avatar.default if mazmo_user.avatar else None,
-        "age": mazmo_user.age,
-        "gender": mazmo_user.gender[:32] if mazmo_user.gender else None,
-        "pronoun": mazmo_user.pronoun[:32] if mazmo_user.pronoun else None,
-        "mazmo_suspended": mazmo_user.suspended,
-        "mazmo_banned": mazmo_user.banned,
-        "mazmo_deleted": mazmo_user.deleted,
-        "synced_at": now,
-    }
-    stmt = pg_insert(MazmoProfile).values(values)
-    stmt = stmt.on_conflict_do_update(
-        index_elements=["mazmo_user_id"],
-        set_={column: stmt.excluded[column] for column in values if column != "mazmo_user_id"},
-    )
-    session.exec(stmt)  # type: ignore[arg-type]
 
 
 def _upsert_profile_and_commit(
@@ -117,6 +88,9 @@ def _upsert_profile_and_commit(
     """
     Upsert the Mazmo profile and commit the caller's pending guest changes.
 
+    The profile is shared by every org's guest with this account, so it
+    goes through the sync's write_mazmo_profiles: an account Mazmo
+    anonymized keeps its last known avatar, age, gender and pronoun.
     The upsert autoflushes the pending guest insert or update, so both
     statements are inside the try. A violation of
     uq_guests_org_mazmo_user_id means a concurrent request gave this
@@ -125,13 +99,11 @@ def _upsert_profile_and_commit(
     integrity error is a bug, not a conflict to report, and is re-raised.
     """
     try:
-        _upsert_mazmo_profile(session, mazmo_user, now)
+        write_mazmo_profiles(session, {mazmo_user.mazmo_user_id: mazmo_user.as_entry()}, now)
         session.commit()
     except IntegrityError as exc:
         session.rollback()
-        if not (
-            isinstance(exc.orig, UniqueViolation) and exc.orig.diag.constraint_name == GUEST_ORG_MAZMO_UNIQUE_CONSTRAINT
-        ):
+        if violated_constraint(exc) != GUEST_ORG_MAZMO_UNIQUE_CONSTRAINT:
             raise
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=conflict_detail) from None
 
@@ -190,7 +162,9 @@ async def create_guest_from_mazmo(
     pronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup
     response - same commit as the Guest and EventLog(GUEST_CREATED, ...)
     rows, no extra call to Mazmo. The profile may already exist when
-    another organization has a guest with the same Mazmo account.
+    another organization has a guest with the same Mazmo account; an
+    account Mazmo anonymized keeps its last known avatar, age, gender
+    and pronoun.
 
     Returns 404 if the organization does not exist or the username doesn't exist on Mazmo.
     Returns 409 if that mazmo_user_id is already registered in this organization.
@@ -498,6 +472,8 @@ async def link_guest_to_mazmo(
     pronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup
     response - unconditionally, not just when the displayname changed,
     and without any extra call to Mazmo. Same commit as everything else.
+    An account Mazmo anonymized keeps its last known avatar, age, gender
+    and pronoun.
 
     Returns 404 if the guest doesn't exist in this organization.
     Returns 409 if the guest is already linked, or if the Mazmo account

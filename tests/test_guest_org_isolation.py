@@ -19,6 +19,7 @@ from sqlmodel import Session, select
 
 from app.domain_types import MazmoUserId
 from app.models.models import EventLog, EventType, Guest, MazmoProfile, Organization, OrgRole, PossibleRoles, User
+from app.services.mazmo import MazmoUserWithId
 from tests.conftest import (
     get_auth_headers,
     make_ban,
@@ -50,7 +51,7 @@ def two_orgs(client: TestClient, session: Session) -> TwoOrgs:
     ga = make_guest(
         session,
         org=org_a,
-        mazmo_user_id=ACCOUNT_ID,
+        mazmo_user_id=MazmoUserId(ACCOUNT_ID),
         mazmo_handle="alpha_handle",
         displayname=A_DISPLAYNAME,
     )
@@ -63,8 +64,8 @@ def two_orgs(client: TestClient, session: Session) -> TwoOrgs:
 @pytest.fixture()
 def mazmo_account_7001(mock_mazmo_for_guests: Any) -> Any:
     """Mazmo lookups return account 7001."""
-    mock_mazmo_for_guests.fetch_user_by_username.return_value = SimpleNamespace(
-        mazmo_user_id=ACCOUNT_ID,
+    mock_mazmo_for_guests.fetch_user_by_username.return_value = MazmoUserWithId(
+        mazmo_user_id=MazmoUserId(ACCOUNT_ID),
         username="alpha_handle",
         displayname="Alpha On Mazmo",
         avatar=None,
@@ -220,7 +221,11 @@ def test_unlink_ignores_ban_in_other_org(client: TestClient, two_orgs: TwoOrgs, 
     # Arrange
     make_ban(session, org=two_orgs.org_a, guest=two_orgs.ga, banned_by=_ban_admin(session), reason=A_BAN_REASON)
     gb = make_guest(
-        session, org=two_orgs.org_b, mazmo_user_id=ACCOUNT_ID, mazmo_handle="alpha_handle", displayname="Beta"
+        session,
+        org=two_orgs.org_b,
+        mazmo_user_id=MazmoUserId(ACCOUNT_ID),
+        mazmo_handle="alpha_handle",
+        displayname="Beta",
     )
 
     # Act
@@ -245,7 +250,11 @@ def test_unlink_blocked_by_ban_in_own_org(client: TestClient, two_orgs: TwoOrgs,
     admin = _ban_admin(session)
     make_ban(session, org=two_orgs.org_a, guest=two_orgs.ga, banned_by=admin, reason=A_BAN_REASON)
     gb = make_guest(
-        session, org=two_orgs.org_b, mazmo_user_id=ACCOUNT_ID, mazmo_handle="alpha_handle", displayname="Beta"
+        session,
+        org=two_orgs.org_b,
+        mazmo_user_id=MazmoUserId(ACCOUNT_ID),
+        mazmo_handle="alpha_handle",
+        displayname="Beta",
     )
     make_ban(session, org=two_orgs.org_b, guest=gb, banned_by=admin, reason="Reason of org B")
 
@@ -272,7 +281,11 @@ def test_unlink_keeps_mazmo_profile(client: TestClient, two_orgs: TwoOrgs, sessi
     # Arrange
     session.add(MazmoProfile(mazmo_user_id=MazmoUserId(ACCOUNT_ID), age=33))
     gb = make_guest(
-        session, org=two_orgs.org_b, mazmo_user_id=ACCOUNT_ID, mazmo_handle="alpha_handle", displayname="Beta"
+        session,
+        org=two_orgs.org_b,
+        mazmo_user_id=MazmoUserId(ACCOUNT_ID),
+        mazmo_handle="alpha_handle",
+        displayname="Beta",
     )
 
     # Act
@@ -287,6 +300,74 @@ def test_unlink_keeps_mazmo_profile(client: TestClient, two_orgs: TwoOrgs, sessi
     profile = session.get(MazmoProfile, ACCOUNT_ID)
     assert profile is not None
     assert profile.age == 33
+
+
+ANONYMIZED_HASH = "02fb52d32422e1c93478344c2a65f648a503cba3588b396b06d0862fa52163d3"
+
+
+@pytest.mark.parametrize("action", ["create", "link"])
+def test_create_or_link_of_anonymized_account_keeps_shared_profile(
+    client: TestClient, two_orgs: TwoOrgs, session: Session, mock_mazmo_for_guests: Any, action: str
+):
+    """
+    Verify create and link in org B keep the profile fields of an account Mazmo anonymized.
+
+    WHY: the profile is shared by account. Writing Mazmo's cleared
+    avatar/age/gender/pronoun would wipe what org A shows at the door.
+    """
+    # Arrange
+    session.add(
+        MazmoProfile(
+            mazmo_user_id=MazmoUserId(ACCOUNT_ID),
+            avatar_url="https://a.jpg",
+            age=33,
+            gender="FEMALE",
+            pronoun="FEMALE",
+        )
+    )
+    session.flush()
+    mock_mazmo_for_guests.fetch_user_by_username.return_value = MazmoUserWithId(
+        mazmo_user_id=MazmoUserId(ACCOUNT_ID),
+        username=ANONYMIZED_HASH,
+        displayname=ANONYMIZED_HASH,
+        avatar=None,
+        age=None,
+        gender=None,
+        pronoun=None,
+        suspended=False,
+        banned=False,
+        deleted=True,
+    )
+
+    # Act
+    if action == "create":
+        resp = client.post(
+            f"/organizations/{two_orgs.org_b.id}/guests/mazmo",
+            json={"username": "alpha_handle"},
+            headers=two_orgs.staff_b_headers,
+        )
+        expected_status = status.HTTP_201_CREATED
+    else:
+        gb = make_guest(session, org=two_orgs.org_b, mazmo_user_id=None, mazmo_handle=None, displayname="Beta")
+        resp = client.patch(
+            f"/organizations/{two_orgs.org_b.id}/guests/{gb.id}/link-mazmo",
+            json={"username": "alpha_handle"},
+            headers=two_orgs.staff_b_headers,
+        )
+        expected_status = status.HTTP_200_OK
+
+    # Assert
+    assert resp.status_code == expected_status
+    session.expire_all()
+    profile = session.get(MazmoProfile, ACCOUNT_ID)
+    assert profile is not None
+    assert (profile.avatar_url, profile.age, profile.gender, profile.pronoun) == (
+        "https://a.jpg",
+        33,
+        "FEMALE",
+        "FEMALE",
+    )
+    assert profile.mazmo_deleted is True
 
 
 def test_site_admin_unknown_org_returns_404(client: TestClient, site_admin_headers: dict):
@@ -350,7 +431,11 @@ def test_profile_response_has_no_synced_at(client: TestClient, two_orgs: TwoOrgs
     # Arrange
     session.add(MazmoProfile(mazmo_user_id=MazmoUserId(ACCOUNT_ID), age=33))
     gb = make_guest(
-        session, org=two_orgs.org_b, mazmo_user_id=ACCOUNT_ID, mazmo_handle="alpha_handle", displayname="Beta"
+        session,
+        org=two_orgs.org_b,
+        mazmo_user_id=MazmoUserId(ACCOUNT_ID),
+        mazmo_handle="alpha_handle",
+        displayname="Beta",
     )
 
     # Act
@@ -461,7 +546,11 @@ def test_event_log_only_shows_own_org_events(
         )
     )
     gb = make_guest(
-        session, org=two_orgs.org_b, mazmo_user_id=ACCOUNT_ID, mazmo_handle="alpha_handle", displayname="Beta"
+        session,
+        org=two_orgs.org_b,
+        mazmo_user_id=MazmoUserId(ACCOUNT_ID),
+        mazmo_handle="alpha_handle",
+        displayname="Beta",
     )
     make_ban(session, org=two_orgs.org_b, guest=gb, banned_by=_ban_admin(session), reason="Reason of org B")
     session.add(EventLog(event_type=EventType.BAN, actor_id=None, guest_id=gb.id, org_id=two_orgs.org_b.id))

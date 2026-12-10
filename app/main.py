@@ -135,6 +135,7 @@ app.add_middleware(RequestContextMiddleware)
 
 # ── Routers ───────────────────────────────────────────────────────────────────
 app.include_router(auth.router)
+# Before guests.router: GET /organizations/{org_id}/guests/banned must win over /{guest_id}.
 app.include_router(organizations.router)
 app.include_router(staff.router)
 app.include_router(guests.router)

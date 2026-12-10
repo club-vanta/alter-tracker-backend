@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlmodel import Session, select
 
+from app.domain_types import MazmoUserId
 from app.models.models import (
     EventLog,
     EventType,
@@ -27,6 +28,7 @@ from app.models.models import (
     Organization,
 )
 from app.schemas import EventTypeFilter
+from app.services.mazmo import MazmoUserWithId
 from tests.conftest import make_guest
 
 # ── GuestDisplaynameSource enum ────────────────────────────────────────────────
@@ -229,8 +231,8 @@ def test_link_mazmo_with_same_displayname_creates_no_history_row(
     client: TestClient, org_staff_headers: dict, session: Session, mock_mazmo_for_guests, org: Organization
 ):
     """Verify linking to Mazmo with a matching displayname writes no history row."""
-    mock_mazmo_for_guests.fetch_user_by_username.return_value = SimpleNamespace(
-        mazmo_user_id=39119,
+    mock_mazmo_for_guests.fetch_user_by_username.return_value = MazmoUserWithId(
+        mazmo_user_id=MazmoUserId(39119),
         username="cindydark",
         displayname="Matching Name",
         avatar=None,
@@ -281,8 +283,8 @@ def test_link_mazmo_with_unchanged_displayname_creates_only_mazmo_linked_eventlo
     client: TestClient, org_staff_headers: dict, session: Session, mock_mazmo_for_guests, org: Organization
 ):
     """Verify linking without a name change writes only GUEST_MAZMO_LINKED, not GUEST_DISPLAYNAME_CHANGED."""
-    mock_mazmo_for_guests.fetch_user_by_username.return_value = SimpleNamespace(
-        mazmo_user_id=39119,
+    mock_mazmo_for_guests.fetch_user_by_username.return_value = MazmoUserWithId(
+        mazmo_user_id=MazmoUserId(39119),
         username="cindydark",
         displayname="Matching Name",
         avatar=None,
@@ -565,8 +567,8 @@ def test_link_mazmo_with_name_change_end_to_end(
     profile with displayname "Ana Garcia" - verify 2 history rows and
     both GUEST_MAZMO_LINKED + GUEST_DISPLAYNAME_CHANGED in the same commit.
     """
-    mock_mazmo_for_guests.fetch_user_by_username.return_value = SimpleNamespace(
-        mazmo_user_id=50001,
+    mock_mazmo_for_guests.fetch_user_by_username.return_value = MazmoUserWithId(
+        mazmo_user_id=MazmoUserId(50001),
         username="ana_garcia",
         displayname="Ana Garcia",
         avatar=None,

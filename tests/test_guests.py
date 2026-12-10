@@ -1159,7 +1159,7 @@ def test_link_mazmo_reraises_integrity_error_of_other_constraints(
         session.exec(insert)  # type: ignore[call-overload]
 
     with (
-        patch("app.routers.guests._upsert_mazmo_profile", side_effect=_violate_mazmo_profiles_pkey),
+        patch("app.routers.guests.write_mazmo_profiles", side_effect=_violate_mazmo_profiles_pkey),
         pytest.raises(IntegrityError) as exc_info,
     ):
         client.patch(

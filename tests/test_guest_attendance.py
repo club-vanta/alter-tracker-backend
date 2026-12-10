@@ -301,8 +301,8 @@ def test_list_guest_meetups_excludes_other_orgs(
     """
     Verify RSVPs of the same guest in another organization never appear.
 
-    WHY: guests are global but meetups are per org; one org must not see
-    another org's attendance.
+    WHY: the same Mazmo account has a separate guest row in each org; one
+    org must not see another org's attendance through it.
     """
     # Arrange
     other = make_org(session, name="Other Org", slug="other-org")

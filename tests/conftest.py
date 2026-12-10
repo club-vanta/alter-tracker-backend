@@ -41,6 +41,8 @@ from app.models.models import (
     User,
     UserOrganization,
 )
+from app.schemas import MazmoAvatarEntry
+from app.services.mazmo import MazmoUserWithId
 from app.services.mazmo_event import MazmoEventDetails
 
 settings = get_settings()
@@ -563,11 +565,11 @@ def mock_mazmo_for_guests():
         mock_instance = AsyncMock()
 
         # Default happy-path: cindydark found on Mazmo, full profile
-        mock_instance.fetch_user_by_username.return_value = SimpleNamespace(
-            mazmo_user_id=39119,
+        mock_instance.fetch_user_by_username.return_value = MazmoUserWithId(
+            mazmo_user_id=MazmoUserId(39119),
             username="cindydark",
             displayname="⚜️Lissandra⚜️",
-            avatar=SimpleNamespace(default="https://cdn.mazmo.net/avatars/39119/default.jpg"),
+            avatar=MazmoAvatarEntry(default="https://cdn.mazmo.net/avatars/39119/default.jpg"),
             age=29,
             gender="female",
             pronoun="she/her",

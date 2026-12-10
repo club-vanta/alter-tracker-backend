@@ -38,6 +38,7 @@ from sqlmodel import Session, col, delete, select
 
 from app.core.config import Settings, get_settings
 from app.core.database import SessionFactory, get_session, get_session_factory
+from app.core.db_errors import violated_constraint
 from app.core.deps import get_org_admin, get_org_member
 from app.models.models import (
     EventLog,
@@ -621,8 +622,7 @@ async def add_walkin_guest(
         session.rollback()
         # Only the primary key means "already has an RSVP". Anything else, such
         # as fk_meetup_rsvps_guest_org, is a bug and must not read as a duplicate.
-        diag = getattr(exc.orig, "diag", None)
-        if getattr(diag, "constraint_name", None) != RSVP_PKEY_CONSTRAINT:
+        if violated_constraint(exc) != RSVP_PKEY_CONSTRAINT:
             raise
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

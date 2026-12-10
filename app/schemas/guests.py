@@ -84,7 +84,7 @@ class GuestWithBanPublic(GuestPublic):
 
 class GuestListResponse(BaseModel):
     """
-    Response for listing all known guests (global, no org context).
+    Response for listing the guests of one organization.
 
     Returns identity-only data. For RSVP state at a specific meetup,
     use the /organizations/{org_id}/meetups/{id}/guests endpoint instead.

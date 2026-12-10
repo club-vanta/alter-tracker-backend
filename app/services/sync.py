@@ -53,7 +53,9 @@ older sync already replaced with the hash), and the MazmoProfile
 upsert only updates the account flags and synced_at.
 
 Both upserts live in module-level functions (upsert_guest_displaynames,
-upsert_mazmo_profiles) so refresh_mazmo_guests reuses them as is.
+upsert_mazmo_profiles) so refresh_mazmo_guests reuses them as is. The
+guests router writes a single profile with write_mazmo_profiles, the
+non-committing core of upsert_mazmo_profiles.
 """
 
 import uuid
@@ -510,13 +512,23 @@ def _restore_names_hidden_by_hash(
 
 
 def upsert_mazmo_profiles(session: Session, user_details: dict[MazmoUserId, MazmoUserEntry]) -> None:
+    """Write the MazmoProfile of every account in user_details and commit. See write_mazmo_profiles."""
+    write_mazmo_profiles(session, user_details, datetime.now(UTC))
+    session.commit()
+
+
+def write_mazmo_profiles(
+    session: Session, user_details: dict[MazmoUserId, MazmoUserEntry], synced_at: datetime
+) -> None:
     """
     Unconditionally upsert the MazmoProfile of every account in
-    user_details, keyed by mazmo_user_id - unlike
-    upsert_guest_displaynames, there is no "only if changed" gate:
-    mazmo_suspended/age/gender/pronoun/avatar_url can all change
-    independently of displayname. The profile is per account, not per
-    org: every org's guest with that account reads the same row.
+    user_details, keyed by mazmo_user_id, without committing: the caller
+    owns the transaction. Unlike upsert_guest_displaynames, there is no
+    "only if changed" gate: mazmo_suspended/age/gender/pronoun/avatar_url
+    can all change independently of displayname. The profile is per
+    account, not per org: every org's guest with that account reads the
+    same row. The single-guest routes (create by Mazmo, link) call this
+    with one entry, so there is one mapping from Mazmo data to profile.
 
     Rows are inserted ordered by mazmo_user_id, so syncs of different
     orgs sharing accounts lock those rows in the same order.
@@ -524,9 +536,8 @@ def upsert_mazmo_profiles(session: Session, user_details: dict[MazmoUserId, Mazm
     For an account Mazmo anonymized (deleted, or banned with a hashed
     name) only the account flags and synced_at are updated: Mazmo clears
     avatar/age/gender/pronoun, and the last known values are more useful
-    at the door than blanks.
+    at the door than blanks. A first insert still stores what Mazmo sent.
     """
-    now = datetime.now(UTC)
     live: list[MazmoProfile] = []
     anonymized: list[MazmoProfile] = []
     for mazmo_user_id, user in sorted(user_details.items()):
@@ -539,7 +550,7 @@ def upsert_mazmo_profiles(session: Session, user_details: dict[MazmoUserId, Mazm
             mazmo_suspended=user.suspended,
             mazmo_banned=user.banned,
             mazmo_deleted=user.deleted,
-            synced_at=now,
+            synced_at=synced_at,
         )
         (anonymized if is_anonymized(user) else live).append(profile)
 
@@ -567,7 +578,6 @@ def upsert_mazmo_profiles(session: Session, user_details: dict[MazmoUserId, Mazm
             set_={column: stmt.excluded[column] for column in updated_columns},
         )
         session.exec(stmt)  # type: ignore[arg-type]
-    session.commit()
 
 
 def _anonymized_ids(user_details: dict[MazmoUserId, MazmoUserEntry]) -> set[MazmoUserId]:
