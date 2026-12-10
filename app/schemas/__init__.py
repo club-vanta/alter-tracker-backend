@@ -11,6 +11,7 @@ the submodules directly or from this package:
 """
 
 from app.schemas.admin import ApproveUserRequest, DisableUserRequest, RoleRequest
+from app.schemas.api_tokens import ApiTokenVerifyResponse
 from app.schemas.auth import (
     OrgMembershipPublic,
     RecoveryCodeResponse,
@@ -145,6 +146,7 @@ __all__ = [
     "AddOrgMemberRequest",
     "AfterwardsMeetupPublic",
     "AgeGroupPublic",
+    "ApiTokenVerifyResponse",
     "ApproveUserRequest",
     "ArrivalBucketPublic",
     "ArrivalStatsPublic",

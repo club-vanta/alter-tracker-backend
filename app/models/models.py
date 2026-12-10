@@ -3,7 +3,18 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import DDL, JSON, Column, DateTime, ForeignKeyConstraint, Integer, UniqueConstraint, event
+from sqlalchemy import (
+    ARRAY,
+    DDL,
+    JSON,
+    Column,
+    DateTime,
+    ForeignKeyConstraint,
+    Integer,
+    String,
+    UniqueConstraint,
+    event,
+)
 from sqlmodel import Field, Relationship, SQLModel
 
 if TYPE_CHECKING:
@@ -61,6 +72,10 @@ class EventType(StrEnum):
     GUEST_TYPE_CHANGED = "GUEST_TYPE_CHANGED"
     GUEST_PHONE_CHANGED = "GUEST_PHONE_CHANGED"
     GUESTS_MERGED = "GUESTS_MERGED"
+    API_TOKEN_CREATED = "API_TOKEN_CREATED"
+    API_TOKEN_ROLLED = "API_TOKEN_ROLLED"
+    API_TOKEN_UPDATED = "API_TOKEN_UPDATED"
+    API_TOKEN_DELETED = "API_TOKEN_DELETED"
 
 
 class GuestType(StrEnum):
@@ -80,6 +95,20 @@ class GuestType(StrEnum):
     INVITED = "INVITED"
     VENDOR = "VENDOR"
     STAFF = "STAFF"
+
+
+class ApiTokenStatus(StrEnum):
+    """Lifecycle of an org API token. DELETED is logical: the row stays for the audit trail."""
+
+    ACTIVE = "active"
+    DISABLED = "disabled"
+    DELETED = "deleted"
+
+
+class ApiTokenPermission(StrEnum):
+    """What an org API token may do. One permission per real integration need."""
+
+    REGISTRATIONS_CREATE = "registrations:create"
 
 
 class RsvpSource(StrEnum):
@@ -750,6 +779,43 @@ class MeetupWeather(SQLModel, table=True):
 # ── Event Log ─────────────────────────────────────────────────────────────────
 
 
+class OrgApiToken(SQLModel, table=True):
+    """
+    An API token of an organization, for integrations (the website's Worker).
+
+    Modeled on Cloudflare's account API tokens: owned by the org, not by a
+    user; permissions from ApiTokenPermission; optional expiry; the secret
+    is shown once and only its SHA-256 is stored (app.services.api_tokens).
+    A roll keeps the previous secret valid until prev_expires_at.
+
+    Named OrgApiToken because ApiToken is the response schema. Deleting is
+    logical (status = deleted) so events keep pointing at the row.
+    """
+
+    __tablename__ = "api_tokens"  # type: ignore[assignment]
+    __table_args__ = (
+        # Target of the composite FK from event_log.actor_token_id.
+        UniqueConstraint("id", "org_id", name="uq_api_tokens_id_org_id"),
+        UniqueConstraint("secret_hash", name="uq_api_tokens_secret_hash"),
+        UniqueConstraint("prev_secret_hash", name="uq_api_tokens_prev_secret_hash"),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    org_id: uuid.UUID = Field(foreign_key="organizations.id", index=True)
+    name: str = Field(max_length=100)
+    permissions: list[str] = Field(sa_column=Column(ARRAY(String(64)), nullable=False))
+    expires_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    status: str = Field(default=ApiTokenStatus.ACTIVE.value, max_length=16)
+    secret_hash: str = Field(max_length=64)
+    prev_secret_hash: str | None = Field(default=None, max_length=64)
+    prev_expires_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    created_by_id: int = Field(foreign_key="users.id")
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    last_used_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+
+
 class EventLog(SQLModel, table=True):
     """
     Audit log entry for trackable events, scoped to an organization.
@@ -763,9 +829,21 @@ class EventLog(SQLModel, table=True):
     its org_id. SQLAlchemy cannot express that column list, so the FKs are
     created as raw DDL after create_all (see below) and the guest/meetup
     relationships spell out their join.
+
+    actor_token_id is set when an API token, not a user, did the action.
+    Its composite FK to api_tokens (id, org_id) keeps an event from naming
+    another org's token; tokens are deleted logically, so it needs no
+    ON DELETE and is a plain ForeignKeyConstraint.
     """
 
     __tablename__ = "event_log"  # type: ignore[assignment]
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["actor_token_id", "org_id"],
+            ["api_tokens.id", "api_tokens.org_id"],
+            name="fk_event_log_actor_token_org",
+        ),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     event_type: str = Field(max_length=32, index=True)
@@ -778,9 +856,18 @@ class EventLog(SQLModel, table=True):
     guest_id: uuid.UUID | None = Field(default=None, index=True)
     meetup_id: uuid.UUID | None = Field(default=None, index=True)
     reason: str | None = Field(default=None, max_length=500)
+    actor_token_id: uuid.UUID | None = Field(default=None)
 
     org: Organization = Relationship()
     actor: Optional["User"] = Relationship()
+    # viewonly: the composite FK includes org_id, which EventLog.org writes.
+    actor_token: Optional["OrgApiToken"] = Relationship(
+        sa_relationship_kwargs={
+            "primaryjoin": "EventLog.actor_token_id == OrgApiToken.id",
+            "foreign_keys": "[EventLog.actor_token_id]",
+            "viewonly": True,
+        }
+    )
     guest: Optional["Guest"] = Relationship(
         sa_relationship_kwargs={"primaryjoin": "EventLog.guest_id == Guest.id", "foreign_keys": "[EventLog.guest_id]"}
     )

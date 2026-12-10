@@ -35,6 +35,7 @@ from app.models.models import (
     MeetupRsvp,
     Organization,
     OrganizationBan,
+    OrgApiToken,
     OrgRole,
     PossibleRoles,
     Role,
@@ -43,6 +44,7 @@ from app.models.models import (
     UserOrganization,
 )
 from app.schemas import MazmoAvatarEntry
+from app.services.api_tokens import generate_secret, hash_secret
 from app.services.mazmo import MazmoUserWithId
 from app.services.mazmo_event import MazmoEventDetails
 
@@ -414,6 +416,33 @@ def make_ban(
     session.add(ban)
     session.flush()
     return ban
+
+
+def make_api_token(
+    session: Session,
+    *,
+    org: Organization,
+    created_by: User,
+    permissions: tuple[str, ...] = ("registrations:create",),
+    status: str = "active",
+    expires_at: datetime | None = None,
+    name: str = "Test token",
+) -> tuple[OrgApiToken, str]:
+    """Helper to create an API token of org; returns the row and its secret."""
+    secret = generate_secret()
+    assert created_by.id is not None
+    token = OrgApiToken(
+        org_id=org.id,
+        name=name,
+        permissions=list(permissions),
+        status=status,
+        expires_at=expires_at,
+        secret_hash=hash_secret(secret),
+        created_by_id=created_by.id,
+    )
+    session.add(token)
+    session.flush()
+    return token, secret
 
 
 def get_auth_headers(client: TestClient, username: str, password: str) -> dict:

@@ -27,7 +27,7 @@ from app.models.models import (
     Organization,
     OrganizationBan,
 )
-from tests.conftest import make_guest, make_meetup, make_org
+from tests.conftest import make_api_token, make_guest, make_meetup, make_org, make_user
 
 
 def _violated_constraint(session: Session, row: SQLModel) -> str | None:
@@ -114,6 +114,23 @@ def test_event_cannot_point_to_guest_of_other_org(session: Session):
     )
 
     assert constraint == "fk_event_log_guest_org"
+
+
+def test_event_cannot_name_token_of_other_org(session: Session):
+    """
+    An event of org A whose actor is an API token of org B is rejected.
+
+    WHY: The audit trail of one org must not name another org's tokens.
+    """
+    org_a, org_b = _two_orgs(session)
+    admin = make_user(session, username="token-admin")
+    token, _ = make_api_token(session, org=org_b, created_by=admin)
+
+    constraint = _violated_constraint(
+        session, EventLog(event_type=EventType.API_TOKEN_CREATED, org_id=org_a.id, actor_token_id=token.id)
+    )
+
+    assert constraint == "fk_event_log_actor_token_org"
 
 
 def test_event_cannot_point_to_meetup_of_other_org(session: Session):

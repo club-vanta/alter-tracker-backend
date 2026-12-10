@@ -10,6 +10,13 @@ Per-org dependency chain (org_id comes from the path parameter):
   get_org_member(org_id) -> approved user who is a member of the org (any role), or SITE_ADMIN
   get_org_admin(org_id)  -> approved user who is ADMIN in the org, or SITE_ADMIN
 
+API token chain (integrations, never users; app.services.api_tokens):
+  get_token_principal                -> valid API token of an org, returns TokenPrincipal
+  require_token_permission(perm)     -> calls get_token_principal + checks the permission
+
+JWT routes never accept an API token: its secret is not a JWT, so
+get_current_user rejects it with 401.
+
 Usage in a route:
   @router.post("/organizations/{org_id}/meetups/")
   async def create_meetup(
@@ -20,16 +27,20 @@ Usage in a route:
 """
 
 import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
 
 from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordBearer
 from sqlmodel import Session, select
 
 from app.core.database import get_session
 from app.core.security import decode_access_token
-from app.models.models import OrgRole, PossibleRoles, User, UserOrganization
+from app.models.models import ApiTokenPermission, OrgRole, PossibleRoles, User, UserOrganization
+from app.services.api_tokens import TokenPrincipal, find_valid_token, touch_last_used
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
+api_token_scheme = HTTPBearer(auto_error=False, scheme_name="ApiToken")
 
 
 def get_current_user(
@@ -145,3 +156,46 @@ def get_org_admin(
         )
 
     return current_user
+
+
+# -- API tokens --------------------------------------------------------------------
+
+
+def get_token_principal(
+    credentials: HTTPAuthorizationCredentials | None = Depends(api_token_scheme),
+    session: Session = Depends(get_session),
+) -> TokenPrincipal:
+    """
+    Authenticate an integration by its API token (Authorization: Bearer vnt_...).
+
+    401 if the header is missing, or the token is malformed, unknown,
+    disabled, deleted or expired. Records the use (last_used_at, at most
+    once per minute).
+    """
+    now = datetime.now(UTC)
+    token = find_valid_token(session, credentials.credentials, now) if credentials else None
+    if token is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate API token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    principal = TokenPrincipal(
+        token_id=token.id, org_id=token.org_id, name=token.name, permissions=frozenset(token.permissions)
+    )
+    touch_last_used(session, token.id, now)
+    return principal
+
+
+def require_token_permission(permission: ApiTokenPermission) -> Callable[[TokenPrincipal], TokenPrincipal]:
+    """Dependency factory: a valid API token that has `permission`, or 403."""
+
+    def check(principal: TokenPrincipal = Depends(get_token_principal)) -> TokenPrincipal:
+        if permission.value not in principal.permissions:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"This API token lacks the '{permission}' permission.",
+            )
+        return principal
+
+    return check
