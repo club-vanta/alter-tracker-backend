@@ -38,6 +38,7 @@ from app.models.models import (
     OrgRole,
     PossibleRoles,
     Role,
+    RsvpSource,
     User,
     UserOrganization,
 )
@@ -366,7 +367,7 @@ def make_rsvp(
     paid_by_id: int | None = None,
     guest_type: str = "NORMAL",
     cancelled_rsvp: bool = False,
-    is_walkin: bool = False,
+    source: RsvpSource = RsvpSource.MAZMO,
     rsvp_time: datetime | None = None,
 ) -> MeetupRsvp:
     """Helper to create a MeetupRsvp directly in the test session."""
@@ -376,7 +377,7 @@ def make_rsvp(
         org_id=meetup.org_id,
         rsvp_time=rsvp_time or datetime.now(UTC),
         cancelled_rsvp=cancelled_rsvp,
-        is_walkin=is_walkin,
+        source=source,
         has_arrived=has_arrived,
         arrival_order=arrival_order,
         arrival_time=arrival_time,

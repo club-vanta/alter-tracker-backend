@@ -6,10 +6,8 @@ the pre-0027 shape, seeds old-shape rows with raw SQL, and runs upgrade().
 Postgres DDL is transactional, so the test rollback restores the schema.
 """
 
-import importlib.util
 import uuid
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import ModuleType
 from typing import Any
 
@@ -25,18 +23,10 @@ from sqlmodel import Session, SQLModel
 from app.core.alembic_filters import include_object
 from app.models.models import OrgRole, User
 from tests.conftest import make_meetup, make_org, make_org_member, make_user
+from tests.migration_helpers import load_migration, run_downgrades_after, run_upgrades_after
 
 T0 = datetime(2026, 1, 10, 22, 0, tzinfo=UTC)
 COPY_REASON = "Split from a shared guest when guests became per organization"
-
-
-def _migration_0027() -> ModuleType:
-    path = Path(__file__).parent.parent / "alembic" / "versions" / "0027_guests_per_organization.py"
-    spec = importlib.util.spec_from_file_location("migration_0027", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _rows(session: Session, sql: str, **params: Any) -> list[Any]:
@@ -321,7 +311,9 @@ def _seed_old_shape(session: Session) -> dict[str, Any]:
 
 
 def _downgrade_and_seed(session: Session) -> tuple[ModuleType, dict[str, Any]]:
-    migration = _migration_0027()
+    migration = load_migration("0027")
+    # Later migrations first: 0027's downgrade expects the schema right after 0027.
+    run_downgrades_after(session, "0027")
     with Operations.context(MigrationContext.configure(session.connection())):
         migration.downgrade()
     return migration, _seed_old_shape(session)
@@ -569,7 +561,7 @@ def test_upgrade_aborts_when_a_ban_changes(session: Session):
 
 def test_downgrade_refuses_when_account_is_in_two_orgs(session: Session, migrated: dict[str, Any]):
     """WHY: Split guests cannot be merged back; the way back is the pre-migration backup."""
-    migration = _migration_0027()
+    migration = load_migration("0027")
 
     with (
         pytest.raises(RuntimeError, match="Restore the pre-migration backup"),
@@ -583,6 +575,7 @@ def test_upgraded_schema_matches_the_models(session: Session, migrated: dict[str
     WHY: Production gets its schema from this migration and tests from create_all;
     autogenerate must see no difference, or the two drift apart.
     """
+    run_upgrades_after(session, "0027")
     context = MigrationContext.configure(
         session.connection(), opts={"include_object": include_object, "compare_type": True}
     )

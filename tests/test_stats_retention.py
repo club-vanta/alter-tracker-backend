@@ -16,6 +16,7 @@ from app.models.models import (
     Meetup,
     Organization,
     OrgRole,
+    RsvpSource,
     StatsComparisonKind,
     StatsFrequencyBucket,
 )
@@ -160,8 +161,8 @@ def test_retention_walkin_counts_as_first_time(session: Session):
     org = make_org(session)
     march = _meetup(session, org, 3)
     walkin, never_checked_in = _guest(session), _guest(session)
-    _attend(session, walkin, march, is_walkin=True)
-    make_rsvp(session, meetup=march, guest=never_checked_in, is_walkin=True)
+    _attend(session, walkin, march, source=RsvpSource.WALKIN)
+    make_rsvp(session, meetup=march, guest=never_checked_in, source=RsvpSource.WALKIN)
 
     stats = _stats(session, org, MARCH)
 

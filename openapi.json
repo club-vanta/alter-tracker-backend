@@ -5378,6 +5378,7 @@
                             "has_arrived": true,
                             "arrival_time": "2024-03-23T20:05:32Z",
                             "arrival_order": 1,
+                            "source": "MAZMO",
                             "is_walkin": false,
                             "has_paid": false,
                             "guest_type": "NORMAL"
@@ -5396,6 +5397,7 @@
                             "rsvp_time": "2024-03-20T18:30:00Z",
                             "cancelled_rsvp": false,
                             "has_arrived": false,
+                            "source": "MAZMO",
                             "is_walkin": false,
                             "has_paid": false,
                             "guest_type": "NORMAL"
@@ -5426,6 +5428,7 @@
                             "has_arrived": true,
                             "arrival_time": "2024-03-23T20:05:32Z",
                             "arrival_order": 1,
+                            "source": "MAZMO",
                             "is_walkin": false,
                             "has_paid": false,
                             "guest_type": "NORMAL"
@@ -5444,6 +5447,7 @@
                             "rsvp_time": "2024-03-20T18:30:00Z",
                             "cancelled_rsvp": false,
                             "has_arrived": false,
+                            "source": "MAZMO",
                             "is_walkin": false,
                             "has_paid": false,
                             "guest_type": "NORMAL"
@@ -5735,7 +5739,7 @@
                 "examples": {
                   "walkin_added": {
                     "summary": "Guest added as walk-in",
-                    "description": "is_walkin=true distinguishes this RSVP from a Mazmo-synced one",
+                    "description": "source=WALKIN (is_walkin=true) tells this RSVP apart from a Mazmo-synced one",
                     "value": {
                       "guest": {
                         "id": "c9d0e1f2-a3b4-5678-cdef-789012345678",
@@ -5748,6 +5752,7 @@
                         "rsvp_time": "2024-03-23T20:05:32Z",
                         "cancelled_rsvp": false,
                         "has_arrived": false,
+                        "source": "WALKIN",
                         "is_walkin": true,
                         "has_paid": false,
                         "guest_type": "NORMAL"
@@ -6306,6 +6311,7 @@
                         "rsvp_time": "2024-03-20T18:30:00Z",
                         "cancelled_rsvp": false,
                         "has_arrived": false,
+                        "source": "MAZMO",
                         "is_walkin": false,
                         "has_paid": false,
                         "guest_type": "VENDOR"
@@ -15569,10 +15575,8 @@
             ],
             "title": "Arrival Order"
           },
-          "is_walkin": {
-            "type": "boolean",
-            "title": "Is Walkin",
-            "default": false
+          "source": {
+            "$ref": "#/components/schemas/RsvpSource"
           },
           "has_paid": {
             "type": "boolean",
@@ -15595,16 +15599,34 @@
             "type": "string",
             "title": "Guest Type",
             "default": "NORMAL"
+          },
+          "is_walkin": {
+            "type": "boolean",
+            "title": "Is Walkin",
+            "description": "True for an RSVP added by staff at the door (source WALKIN).",
+            "readOnly": true
           }
         },
         "type": "object",
         "required": [
           "rsvp_time",
           "cancelled_rsvp",
-          "has_arrived"
+          "has_arrived",
+          "source",
+          "is_walkin"
         ],
         "title": "RsvpPublic",
-        "description": "Event-specific RSVP state for a guest at a meetup.\n\narrival_time and arrival_order are set by a database trigger when\nhas_arrived flips to True during check-in. guest_type defaults to\nNORMAL and is only ever changed via PATCH .../guests/{id}/type."
+        "description": "Event-specific RSVP state for a guest at a meetup.\n\narrival_time and arrival_order are set by a database trigger when\nhas_arrived flips to True during check-in. guest_type defaults to\nNORMAL and is only ever changed via PATCH .../guests/{id}/type.\nsource says where the RSVP came from; is_walkin is derived from it\n(source == WALKIN) and kept for clients that predate source."
+      },
+      "RsvpSource": {
+        "type": "string",
+        "enum": [
+          "MAZMO",
+          "WALKIN",
+          "WEB"
+        ],
+        "title": "RsvpSource",
+        "description": "Where an RSVP came from. Stored as a string in meetup_rsvps.source.\n\nMAZMO:  synced from the meetup's RSVP list on Mazmo. The sync cancels it\n        when the guest leaves that list.\nWALKIN: added by staff at the door, without signing up.\nWEB:    a request from the website approved by staff. The guest signed\n        up ahead of the night, so it counts like a Mazmo RSVP, but it is\n        not on Mazmo: the sync never cancels it. If Mazmo lists the\n        guest later, the sync turns it into MAZMO."
       },
       "SegmentAgeRowPublic": {
         "properties": {

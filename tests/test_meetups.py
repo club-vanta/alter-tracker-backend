@@ -17,7 +17,17 @@ from sqlalchemy import event
 from sqlmodel import Session, select
 
 from app.domain_types import MazmoUserId
-from app.models.models import EventLog, EventType, MazmoProfile, Meetup, MeetupRsvp, Organization, OrgRole, User
+from app.models.models import (
+    EventLog,
+    EventType,
+    MazmoProfile,
+    Meetup,
+    MeetupRsvp,
+    Organization,
+    OrgRole,
+    RsvpSource,
+    User,
+)
 from app.services.mazmo import MazmoAPIError, MazmoNetworkError
 from app.services.mazmo_event import MazmoEventDetails
 from tests.conftest import make_guest, make_meetup, make_org_member, make_rsvp
@@ -499,6 +509,58 @@ def test_list_meetup_guests_includes_rsvp_and_checkin_state(
     guest_entry = resp.json()["guests"][0]
     assert guest_entry["rsvp"]["has_arrived"] is True
     assert guest_entry["rsvp"]["arrival_order"] == 1
+
+
+def test_list_meetup_guests_shows_source_and_derived_is_walkin(
+    client: TestClient,
+    staff_headers: dict,
+    session: Session,
+    meetup,
+    org_staff_member,
+):
+    """
+    Verify each RSVP carries its source and is_walkin derived from it.
+
+    WHY: Velvet tells WEB sign-ups apart from Mazmo ones; is_walkin stays for
+    the Velvet already deployed.
+    """
+    web = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Web Guest")
+    make_rsvp(session, meetup=meetup, guest=web, source=RsvpSource.WEB)
+
+    resp = client.get(
+        f"/organizations/{meetup.org_id}/meetups/{meetup.id}/guests",
+        headers=staff_headers,
+    )
+
+    assert resp.status_code == status.HTTP_200_OK
+    rsvp = resp.json()["guests"][0]["rsvp"]
+    assert rsvp["source"] == "WEB"
+    assert rsvp["is_walkin"] is False
+
+
+def test_meetup_stats_walkin_count_uses_source(
+    client: TestClient,
+    staff_headers: dict,
+    session: Session,
+    meetup,
+    org_staff_member,
+):
+    """
+    Verify walkin_count counts only WALKIN RSVPs, not WEB ones.
+
+    WHY: a WEB sign-up came through the website ahead of the night, not at the door.
+    """
+    walkin = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Door")
+    web = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Web")
+    make_rsvp(session, meetup=meetup, guest=walkin, source=RsvpSource.WALKIN)
+    make_rsvp(session, meetup=meetup, guest=web, source=RsvpSource.WEB)
+
+    resp = client.get(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/stats", headers=staff_headers)
+
+    assert resp.status_code == status.HTTP_200_OK
+    attendance = resp.json()["attendance"]
+    assert attendance["walkin_count"] == 1
+    assert attendance["total_rsvps"] == 2
 
 
 def test_list_meetup_guests_includes_is_banned_field(
@@ -1375,6 +1437,7 @@ def test_add_walkin_returns_201_with_is_walkin_true(
     data = resp.json()
     assert data["guest"]["mazmo_handle"] == "walkin_guest"
     assert data["rsvp"]["is_walkin"] is True
+    assert data["rsvp"]["source"] == "WALKIN"
 
 
 def test_add_walkin_writes_event_log_entry(

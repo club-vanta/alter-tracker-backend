@@ -30,7 +30,10 @@ MeetupRsvp table:
   INSERT ... ON CONFLICT (meetup_id, guest_id) DO UPDATE - updates rsvp_time and
   reactivates cancelled RSVPs. NEVER touches check-in fields (has_arrived,
   arrival_time, arrival_order), payment fields (has_paid, paid_at,
-  paid_by_id), or guest_type.
+  paid_by_id), or guest_type. New rows are source=MAZMO; on conflict a WEB
+  RSVP becomes MAZMO (Mazmo now lists the guest) and a WALKIN one stays
+  WALKIN. Only MAZMO RSVPs missing from Mazmo's list get cancelled: WALKIN
+  and WEB RSVPs never come from Mazmo.
 
 MazmoProfile table:
   INSERT ... ON CONFLICT (mazmo_user_id) DO UPDATE - unconditional,
@@ -66,7 +69,7 @@ from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime
 
 import structlog
-from sqlalchemy import literal_column
+from sqlalchemy import case, literal_column
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import Session, col, func, select
 
@@ -81,6 +84,7 @@ from app.models.models import (
     MazmoProfile,
     Meetup,
     MeetupRsvp,
+    RsvpSource,
 )
 from app.schemas import GuestMazmoRefreshResponse, MazmoRsvpEntry, MazmoUserEntry, SyncResponse
 from app.schemas.mazmo import is_anonymized
@@ -277,6 +281,9 @@ class GuestSyncer:
         Upsert RSVPs via Postgres ON CONFLICT DO UPDATE.
         Updates rsvp_time and reactivates cancelled RSVPs.
         NEVER touches check-in or payment fields.
+
+        New rows are source=MAZMO (the model default). An existing WEB RSVP
+        becomes MAZMO, since Mazmo now lists the guest; WALKIN stays WALKIN.
         """
         if not rsvps:
             return 0
@@ -298,12 +305,18 @@ class GuestSyncer:
         ]
         count_before = self._count_rsvps()
 
+        # The sa.Table, not MeetupRsvp.source: see upsert_guest_displaynames.
+        table = MeetupRsvp.__table__  # type: ignore[attr-defined]
         stmt = pg_insert(MeetupRsvp).values(rows)
         stmt = stmt.on_conflict_do_update(
             index_elements=["meetup_id", "guest_id"],
             set_={
                 "rsvp_time": stmt.excluded.rsvp_time,
                 "cancelled_rsvp": False,  # Re-RSVP reactivates
+                "source": case(
+                    (table.c.source == RsvpSource.WEB.value, RsvpSource.MAZMO.value),
+                    else_=table.c.source,
+                ),
             },
         )
         self._session.exec(stmt)  # type: ignore[arg-type]
@@ -318,14 +331,17 @@ class GuestSyncer:
           the latest Mazmo fetch) are marked as cancelled.
         Only writes rows where the status actually changed.
 
-        Walk-in RSVPs are skipped: staff added them at the door, so their
-        absence from Mazmo's list says nothing about whether they cancelled.
-        add-walkin refuses to create a walk-in over an existing RSVP row, so
-        a walk-in row never started out as a Mazmo RSVP.
+        Only MAZMO RSVPs are checked. WALKIN (added by staff at the door)
+        and WEB (approved from the website) RSVPs do not come from Mazmo, so
+        their absence from Mazmo's list says nothing about whether they
+        cancelled. add-walkin refuses to create a walk-in over an existing
+        RSVP row, so a walk-in row never started out as a Mazmo RSVP.
         """
         current_guest_ids = set(guest_id_map.values())
         all_rsvps = self._session.exec(
-            select(MeetupRsvp).where(MeetupRsvp.meetup_id == self._meetup.id).where(MeetupRsvp.is_walkin == False)  # noqa: E712
+            select(MeetupRsvp)
+            .where(MeetupRsvp.meetup_id == self._meetup.id)
+            .where(MeetupRsvp.source == RsvpSource.MAZMO.value)
         ).all()
         changed = 0
         for rsvp in all_rsvps:

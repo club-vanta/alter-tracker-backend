@@ -14,9 +14,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from sqlalchemy import ColumnElement, case, null
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
-from app.models.models import GuestAttendanceStatus, Meetup, MeetupRsvp
+from app.models.models import GuestAttendanceStatus, Meetup, MeetupRsvp, RsvpSource
 
 
 @dataclass(frozen=True)
@@ -46,8 +46,8 @@ def attendance_status(rsvp: MeetupRsvp, meetup: Meetup) -> GuestAttendanceStatus
     """
     Classify one RSVP. Checked in this order, first match wins:
 
-    1. Checked in: WALKIN if added at the door, ATTENDED otherwise. A
-       check-in beats a cancelled RSVP: whoever showed up went.
+    1. Checked in: WALKIN if added at the door (source WALKIN), ATTENDED
+       otherwise. A check-in beats a cancelled RSVP: whoever showed up went.
     2. Walk-in never checked in: None. Staff added them at the door but
        they never got in (or the check-in was undone), and they never
        signed up, so there is nothing to count either way.
@@ -55,10 +55,13 @@ def attendance_status(rsvp: MeetupRsvp, meetup: Meetup) -> GuestAttendanceStatus
     4. Meetup finalized: NO_SHOW. The door is closed, so no check-in means
        they did not come.
     5. Otherwise UPCOMING: they may still arrive.
+
+    A WEB RSVP (approved from the website) counts as someone who signed up,
+    the same as a MAZMO one.
     """
     if rsvp.has_arrived:
-        return GuestAttendanceStatus.WALKIN if rsvp.is_walkin else GuestAttendanceStatus.ATTENDED
-    if rsvp.is_walkin:
+        return GuestAttendanceStatus.WALKIN if rsvp.source == RsvpSource.WALKIN else GuestAttendanceStatus.ATTENDED
+    if rsvp.source == RsvpSource.WALKIN:
         return None
     if rsvp.cancelled_rsvp:
         return GuestAttendanceStatus.CANCELLED
@@ -87,11 +90,11 @@ def attendance_status_expr() -> ColumnElement[str | None]:
         (
             MeetupRsvp.has_arrived.is_(True),  # type: ignore[attr-defined]
             case(
-                (MeetupRsvp.is_walkin.is_(True), GuestAttendanceStatus.WALKIN.value),  # type: ignore[attr-defined]
+                (col(MeetupRsvp.source) == RsvpSource.WALKIN.value, GuestAttendanceStatus.WALKIN.value),
                 else_=GuestAttendanceStatus.ATTENDED.value,
             ),
         ),
-        (MeetupRsvp.is_walkin.is_(True), null()),  # type: ignore[attr-defined]
+        (col(MeetupRsvp.source) == RsvpSource.WALKIN.value, null()),
         (MeetupRsvp.cancelled_rsvp.is_(True), GuestAttendanceStatus.CANCELLED.value),  # type: ignore[attr-defined]
         (Meetup.is_finalized.is_(True), GuestAttendanceStatus.NO_SHOW.value),  # type: ignore[attr-defined]
         else_=GuestAttendanceStatus.UPCOMING.value,

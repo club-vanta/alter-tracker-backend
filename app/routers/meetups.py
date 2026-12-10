@@ -49,6 +49,7 @@ from app.models.models import (
     MeetupRsvp,
     MeetupWeather,
     OrganizationBan,
+    RsvpSource,
     User,
 )
 from app.openapi_examples.meetups_examples import (
@@ -492,7 +493,7 @@ async def get_meetup_stats(
         select(  # type: ignore[call-overload]  # sqlmodel's select() overloads stop at 4 typed columns
             MeetupRsvp.cancelled_rsvp,
             MeetupRsvp.has_arrived,
-            MeetupRsvp.is_walkin,
+            MeetupRsvp.source,
             MeetupRsvp.guest_type,
             MeetupRsvp.has_paid,
         ).where(MeetupRsvp.meetup_id == meetup_id)
@@ -507,7 +508,7 @@ async def get_meetup_stats(
     guest_types: Counter[str] = Counter()
     payments: Counter[PaymentStanding] = Counter()
 
-    for cancelled_rsvp, has_arrived, is_walkin, guest_type, has_paid in rows:
+    for cancelled_rsvp, has_arrived, source, guest_type, has_paid in rows:
         if cancelled_rsvp:
             cancelled_count += 1
             if has_paid:
@@ -519,7 +520,7 @@ async def get_meetup_stats(
             arrived_count += 1
         else:
             not_arrived_count += 1
-        if is_walkin:
+        if source == RsvpSource.WALKIN:
             walkin_count += 1
 
         guest_types[guest_type] += 1
@@ -603,7 +604,7 @@ async def add_walkin_guest(
         guest_id=guest_id,
         rsvp_time=datetime.now(UTC),
         cancelled_rsvp=False,
-        is_walkin=True,
+        source=RsvpSource.WALKIN,
     )
 
     event = EventLog(

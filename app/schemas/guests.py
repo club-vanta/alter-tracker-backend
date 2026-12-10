@@ -11,9 +11,9 @@ GuestWithBanPublic adds org-scoped ban status for endpoints that need it.
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
-from app.models.models import GuestAttendanceStatus, GuestType
+from app.models.models import GuestAttendanceStatus, GuestType, RsvpSource
 from app.schemas.events import EventActorPublic
 
 
@@ -101,6 +101,8 @@ class RsvpPublic(BaseModel):
     arrival_time and arrival_order are set by a database trigger when
     has_arrived flips to True during check-in. guest_type defaults to
     NORMAL and is only ever changed via PATCH .../guests/{id}/type.
+    source says where the RSVP came from; is_walkin is derived from it
+    (source == WALKIN) and kept for clients that predate source.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -110,10 +112,16 @@ class RsvpPublic(BaseModel):
     has_arrived: bool
     arrival_time: datetime | None = None
     arrival_order: int | None = None
-    is_walkin: bool = False
+    source: RsvpSource
     has_paid: bool = False
     paid_at: datetime | None = None
     guest_type: str = "NORMAL"
+
+    @computed_field
+    @property
+    def is_walkin(self) -> bool:
+        """True for an RSVP added by staff at the door (source WALKIN)."""
+        return self.source == RsvpSource.WALKIN
 
 
 class GuestTypeUpdateRequest(BaseModel):

@@ -6,7 +6,7 @@ from itertools import count
 
 from sqlmodel import Session
 
-from app.models.models import Guest, Meetup, Organization
+from app.models.models import Guest, Meetup, Organization, RsvpSource
 from app.services.visits import prior_visits_by_guest
 from tests.conftest import make_guest, make_meetup, make_org, make_rsvp
 
@@ -50,7 +50,7 @@ def test_only_rsvp_or_no_show_before_is_still_zero(session: Session) -> None:
 def test_attended_earlier_finalized_meetups_counts_them(session: Session) -> None:
     org, tonight, guest = _setup(session)
     make_rsvp(session, meetup=_meetup(session, org, days=-30), guest=guest, has_arrived=True)
-    make_rsvp(session, meetup=_meetup(session, org, days=-60), guest=guest, has_arrived=True, is_walkin=True)
+    make_rsvp(session, meetup=_meetup(session, org, days=-60), guest=guest, has_arrived=True, source=RsvpSource.WALKIN)
 
     assert prior_visits_by_guest(session, tonight, [guest.id]) == {guest.id: 2}
 

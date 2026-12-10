@@ -7,7 +7,7 @@ from fastapi import status
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
-from app.models.models import GuestType, Meetup, Organization, OrgRole, StatsComparisonKind
+from app.models.models import GuestType, Meetup, Organization, OrgRole, RsvpSource, StatsComparisonKind
 from app.services.stats.attendance import (
     MeetupAttendanceRow,
     attendance_stats,
@@ -58,8 +58,8 @@ def test_meetup_attendance_rows_counts_each_status(session: Session):
     _rsvp(session, meetup, cancelled_rsvp=True)
     for _ in range(2):
         _rsvp(session, meetup)
-    _rsvp(session, meetup, has_arrived=True, is_walkin=True)
-    _rsvp(session, meetup, is_walkin=True)
+    _rsvp(session, meetup, has_arrived=True, source=RsvpSource.WALKIN)
+    _rsvp(session, meetup, source=RsvpSource.WALKIN)
 
     [row] = meetup_attendance_rows(session, org.id, ALL_TIME)
 
@@ -244,8 +244,8 @@ def test_attendance_stats_returns_200_with_exact_totals(
     _rsvp(session, meetup, cancelled_rsvp=True)
     for _ in range(2):
         _rsvp(session, meetup)
-    _rsvp(session, meetup, has_arrived=True, is_walkin=True)
-    _rsvp(session, meetup, is_walkin=True)
+    _rsvp(session, meetup, has_arrived=True, source=RsvpSource.WALKIN)
+    _rsvp(session, meetup, source=RsvpSource.WALKIN)
 
     resp = client.get(_stats_url(org), headers=admin_headers)
 
@@ -288,7 +288,7 @@ def test_attendance_stats_returns_200_for_one_meetup_compared_with_period_averag
     _rsvp(session, selected, cancelled_rsvp=True)
     for _ in range(2):
         _rsvp(session, selected)
-    _rsvp(session, selected, has_arrived=True, is_walkin=True)
+    _rsvp(session, selected, has_arrived=True, source=RsvpSource.WALKIN)
     other = _finalized_meetup(session, org, datetime(2026, 4, 8, 22, tzinfo=UTC))
     for _ in range(2):
         _rsvp(session, other, has_arrived=True)

@@ -18,7 +18,17 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlmodel import Session, select
 
-from app.models.models import EventLog, EventType, GuestType, MazmoProfile, MeetupRsvp, Organization, OrgRole, User
+from app.models.models import (
+    EventLog,
+    EventType,
+    GuestType,
+    MazmoProfile,
+    MeetupRsvp,
+    Organization,
+    OrgRole,
+    RsvpSource,
+    User,
+)
 from app.schemas import GuestTypeUpdateRequest
 from tests.conftest import get_auth_headers, make_guest, make_meetup, make_org, make_org_member, make_rsvp, make_user
 
@@ -612,11 +622,11 @@ def test_meetup_stats_counts_arrived_and_not_arrived_correctly(
 def test_meetup_stats_counts_walkins_correctly(
     client: TestClient, staff_headers: dict, session: Session, meetup, org_staff_member
 ):
-    """Verify walkin_count only counts is_walkin=True RSVPs."""
+    """Verify walkin_count only counts source=RsvpSource.WALKIN RSVPs."""
     walkin = make_guest(session, mazmo_user_id=532, mazmo_handle="walkin_stats_guest")
     rsvped = make_guest(session, mazmo_user_id=533, mazmo_handle="rsvped_stats_guest")
     rsvp = make_rsvp(session, meetup=meetup, guest=walkin)
-    rsvp.is_walkin = True
+    rsvp.source = RsvpSource.WALKIN
     session.add(rsvp)
     session.flush()
     make_rsvp(session, meetup=meetup, guest=rsvped)
@@ -757,7 +767,7 @@ def test_meetup_stats_invariants_hold_across_mixed_fixture(
     cancelled_rsvp.cancelled_rsvp = True
     session.add(cancelled_rsvp)
     walkin_rsvp = make_rsvp(session, meetup=meetup, guest=walkin_guest)
-    walkin_rsvp.is_walkin = True
+    walkin_rsvp.source = RsvpSource.WALKIN
     session.add(walkin_rsvp)
     session.flush()
 

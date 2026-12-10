@@ -80,6 +80,23 @@ class GuestType(StrEnum):
     STAFF = "STAFF"
 
 
+class RsvpSource(StrEnum):
+    """Where an RSVP came from. Stored as a string in meetup_rsvps.source.
+
+    MAZMO:  synced from the meetup's RSVP list on Mazmo. The sync cancels it
+            when the guest leaves that list.
+    WALKIN: added by staff at the door, without signing up.
+    WEB:    a request from the website approved by staff. The guest signed
+            up ahead of the night, so it counts like a Mazmo RSVP, but it is
+            not on Mazmo: the sync never cancels it. If Mazmo lists the
+            guest later, the sync turns it into MAZMO.
+    """
+
+    MAZMO = "MAZMO"
+    WALKIN = "WALKIN"
+    WEB = "WEB"
+
+
 class GuestAttendanceStatus(StrEnum):
     """
     Outcome of one guest's RSVP to one meetup. Derived from the RSVP and
@@ -384,6 +401,10 @@ class MeetupRsvp(SQLModel, table=True):
     guest_type defaults to NORMAL and is curated by hand by an org admin,
     same as has_paid - the sync never sets or changes it.
 
+    source says where the RSVP came from (see RsvpSource). The sync only
+    cancels MAZMO RSVPs, and turns a WEB RSVP into MAZMO when Mazmo lists
+    the guest. A walk-in is source == WALKIN.
+
     arrival_order represents the sequence of arrival for this specific meetup.
     """
 
@@ -418,7 +439,8 @@ class MeetupRsvp(SQLModel, table=True):
     arrival_time: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
     arrival_order: int | None = Field(default=None)
 
-    is_walkin: bool = Field(default=False)
+    # See RsvpSource. The sync only ever changes WEB to MAZMO.
+    source: str = Field(default=RsvpSource.MAZMO.value, max_length=8)
 
     checked_in_by_id: int | None = Field(default=None, foreign_key="users.id")
 

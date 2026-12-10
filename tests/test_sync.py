@@ -28,6 +28,7 @@ from app.models.models import (
     MeetupRsvp,
     Organization,
     OrgRole,
+    RsvpSource,
 )
 from tests.conftest import make_guest, make_meetup, make_org, make_org_member, make_rsvp
 
@@ -916,3 +917,90 @@ def test_profile_upsert_is_one_row_per_account(
 
     profiles = session.exec(select(MazmoProfile).where(MazmoProfile.mazmo_user_id == 111)).all()
     assert len(profiles) == 1
+
+
+# -- RSVP source ---------------------------------------------------------------
+
+
+def _sync(client: TestClient, headers: dict, meetup: Meetup) -> None:
+    resp = client.post(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/sync", headers=headers)
+    assert resp.status_code == status.HTTP_200_OK
+
+
+def test_sync_does_not_cancel_web_rsvp_missing_from_mazmo(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """
+    Verify a WEB RSVP of a guest without Mazmo survives a sync that does not list it.
+
+    WHY: People approved from the website never RSVP on Mazmo; their absence
+    from Mazmo's list says nothing about whether they cancelled.
+    """
+    guest = make_guest(session, mazmo_user_id=None, mazmo_handle=None, displayname="Web Guest")
+    rsvp = make_rsvp(session, meetup=meetup, guest=guest, source=RsvpSource.WEB)
+
+    _sync(client, admin_headers, meetup)
+
+    session.refresh(rsvp)
+    assert rsvp.cancelled_rsvp is False
+    assert rsvp.source == "WEB"
+
+
+def test_sync_turns_web_rsvp_into_mazmo_when_listed(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """
+    Verify a WEB RSVP becomes MAZMO once Mazmo lists the guest, keeping door data.
+
+    WHY: Once the guest also RSVPs on Mazmo, Mazmo is the source of truth for
+    cancellations; check-in and payment are never touched by the sync.
+    """
+    guest = make_guest(session, mazmo_user_id=111, mazmo_handle="alice")
+    arrival = datetime(2026, 3, 17, 22, 0, tzinfo=UTC)
+    rsvp = make_rsvp(
+        session,
+        meetup=meetup,
+        guest=guest,
+        source=RsvpSource.WEB,
+        cancelled_rsvp=True,
+        has_arrived=True,
+        arrival_order=4,
+        arrival_time=arrival,
+        has_paid=True,
+    )
+
+    _sync(client, admin_headers, meetup)
+
+    session.refresh(rsvp)
+    assert rsvp.source == "MAZMO"
+    assert rsvp.cancelled_rsvp is False
+    assert rsvp.has_arrived is True
+    assert rsvp.arrival_order == 4
+    assert rsvp.arrival_time == arrival
+    assert rsvp.has_paid is True
+
+
+def test_sync_keeps_walkin_source_when_listed(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """WHY: A walk-in stays a walk-in for the stats even if they RSVP on Mazmo later."""
+    guest = make_guest(session, mazmo_user_id=111, mazmo_handle="alice")
+    rsvp = make_rsvp(session, meetup=meetup, guest=guest, source=RsvpSource.WALKIN)
+
+    _sync(client, admin_headers, meetup)
+
+    session.refresh(rsvp)
+    assert rsvp.source == "WALKIN"
+
+
+def test_sync_cancels_mazmo_rsvp_missing_from_list(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """WHY: A MAZMO RSVP missing from Mazmo's list was withdrawn on Mazmo."""
+    guest = make_guest(session, mazmo_user_id=333, mazmo_handle="carol")
+    rsvp = make_rsvp(session, meetup=meetup, guest=guest, source=RsvpSource.MAZMO)
+
+    _sync(client, admin_headers, meetup)
+
+    session.refresh(rsvp)
+    assert rsvp.cancelled_rsvp is True
