@@ -594,6 +594,7 @@ Cada punto fue un hallazgo real en un PR anterior. Revisarlos antes de pedir rev
 - **Cada fila de la tabla de reglas del spec tiene su test.** El caso walk-in sin check-in quedo sin test y aparecio como NO_SHOW incorrecto en el review.
 - **Tests de cada ruta nueva**: incluir `test_..._returns_401_without_auth`, y verificar valores concretos (timestamps, conteos), no solo `is not None`.
 - **Separadores de seccion en ASCII**: `# -- Seccion --`, no caracteres de dibujo de cajas.
+- **Path params UUID con converter (`{guest_id:uuid}`) cuando dos routers comparten prefijo.** Starlette prueba las rutas en orden de `include_router`: `organizations` va antes que `guests`, y `.../guests/{guest_id}/meetups` se comia `.../guests/by-mazmo-handle/meetups` (422).
 - **Regenerar `openapi.json` cuando cambia un schema o una ruta**: `PYTHONPATH=. uv run python scripts/generate_openapi.py`. Velvet genera sus tipos de ese archivo (`npm run generate:api`), asi que un `openapi.json` viejo rompe el PR del frontend.
 - **Estadisticas: reusar las reglas que ya existen en `app/services/stats/`** (`attendance_status_expr`, `age_bucket`, `frequency_bucket`, `lead_time_bucket`, `arrival_band`, `attendances_cte`) en vez de reescribirlas. Una pestania nueva o un segmento (`segments.py`) tiene que contar igual que las demas. Un RSVP hecho despues del inicio del meetup cuenta como 0 dias de anticipacion, tambien en medianas.
 
