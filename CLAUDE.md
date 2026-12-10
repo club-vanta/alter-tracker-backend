@@ -528,7 +528,8 @@ El README tiene la guia para humanos y `docs/runbooks/oci-migration.md` la migra
 Automatico: push a `main` -> `cd.yml` construye las imagenes -> `deploy.yml` crea un Run Command `sudo alter-deploy <sha>` -> el server baja el repo en ese commit y corre su `scripts/deploy.sh`. Nunca editar archivos a mano en el server: se pisan en el proximo deploy.
 
 ```bash
-gh run list --workflow deploy.yml --limit 3          # estado
+gh run list --workflow cd.yml --limit 3              # estado del deploy automatico (deploy.yml corre como job de cd.yml)
+gh run list --workflow deploy.yml --limit 3          # solo los deploys manuales (workflow_dispatch)
 gh workflow run deploy.yml -f sha=<sha completo>     # redeploy o rollback
 ```
 
