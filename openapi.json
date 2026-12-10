@@ -3419,7 +3419,8 @@
                     "value": {
                       "id": "a7b8c9d0-e1f2-3456-abcd-567890123456",
                       "displayname": "Recien Llegado Sin Mazmo",
-                      "instagram_username": "recien.llegado"
+                      "instagram_username": "recien.llegado",
+                      "phone": "+5491144445555"
                     }
                   }
                 }
@@ -3939,8 +3940,8 @@
         "tags": [
           "guests"
         ],
-        "summary": "Edit a guest's displayname and/or Instagram handle",
-        "description": "Edit a guest's displayname and/or instagram_username.\n\nA key omitted from the request body is left untouched. A key sent\nexplicitly as null clears it - but only for instagram_username.\ndisplayname is typed str | None on the request schema, so the schema\nitself accepts {\"displayname\": null} without a 422; it is this\nfunction's own guard (payload.displayname is not None) that silently\nignores an explicit null for displayname instead of clearing it,\nbecause Guest.displayname is non-nullable and cannot actually be\ncleared. This distinction uses payload.model_fields_set, since\npayload.instagram_username is None in both the \"omitted\" and\n\"explicitly cleared\" cases.\n\nmazmo_user_id and mazmo_handle cannot be changed here - use\nlink-mazmo/unlink-mazmo for that.\n\nA real displayname change (new value differs from the current one)\nwrites a GuestDisplaynameHistory row (source=MANUAL_EDIT) and an\nEventLog(GUEST_DISPLAYNAME_CHANGED) entry, in the same commit as the\nguest update. Omitting displayname, or \"changing\" it to its current\nvalue, writes neither - only a real change is audited.",
+        "summary": "Edit a guest's displayname, Instagram handle and/or phone",
+        "description": "Edit a guest's displayname, instagram_username and/or phone.\n\nA key omitted from the request body is left untouched. A key sent\nexplicitly as null clears it - but only for instagram_username and phone.\ndisplayname is typed str | None on the request schema, so the schema\nitself accepts {\"displayname\": null} without a 422; it is this\nfunction's own guard (payload.displayname is not None) that silently\nignores an explicit null for displayname instead of clearing it,\nbecause Guest.displayname is non-nullable and cannot actually be\ncleared. This distinction uses payload.model_fields_set, since\npayload.instagram_username is None in both the \"omitted\" and\n\"explicitly cleared\" cases.\n\nmazmo_user_id and mazmo_handle cannot be changed here - use\nlink-mazmo/unlink-mazmo for that.\n\nA real displayname change (new value differs from the current one)\nwrites a GuestDisplaynameHistory row (source=MANUAL_EDIT) and an\nEventLog(GUEST_DISPLAYNAME_CHANGED) entry, in the same commit as the\nguest update. Omitting displayname, or \"changing\" it to its current\nvalue, writes neither - only a real change is audited.\n\nphone is normalized to E.164 (422 \"invalid_phone\" if it is not a\nusable number). A real change (or clearing it) takes the org lock\nfirst, so it never races an approval creating a guest with the same\nnumber, then answers 409 phone_taken with the owner's id if another\nguest of the org has it, and writes EventLog(GUEST_PHONE_CHANGED)\nwith the number masked. The same number in another format is no change.",
         "operationId": "update_guest_organizations__org_id__guests__guest_id__patch",
         "security": [
           {
@@ -3993,6 +3994,13 @@
                   "summary": "Remove the Instagram handle",
                   "description": "Sending instagram_username as null clears it. Omitting the key entirely leaves it untouched.",
                   "value": {}
+                },
+                "set_phone": {
+                  "summary": "Set the phone, in any format",
+                  "description": "Stored as E.164; Argentine mobiles always as +549... Sending phone as null clears it.",
+                  "value": {
+                    "phone": "011 15 4444-5555"
+                  }
                 }
               }
             }
@@ -4078,12 +4086,35 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "409": {
+            "description": "Phone belongs to another guest of the org",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                "examples": {
+                  "phone_taken": {
+                    "summary": "Another guest of this organization has the number",
+                    "value": {
+                      "detail": {
+                        "code": "phone_taken",
+                        "guest_id": "f6a7b8c9-d0e1-2345-fabc-456789012345"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid phone",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_phone": {
+                    "summary": "Not a usable number (for example, a 15 without area code)",
+                    "value": {
+                      "detail": "invalid_phone"
+                    }
+                  }
                 }
               }
             }
@@ -4449,7 +4480,8 @@
                     "value": {
                       "id": "a7b8c9d0-e1f2-3456-abcd-567890123456",
                       "displayname": "Recien Llegado Sin Mazmo",
-                      "instagram_username": "recien.llegado"
+                      "instagram_username": "recien.llegado",
+                      "phone": "+5491144445555"
                     }
                   }
                 }
@@ -7940,10 +7972,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED"
           },
           {
             "name": "since",
@@ -8295,10 +8327,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED"
           },
           {
             "name": "since",
@@ -8546,10 +8578,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED"
           },
           {
             "name": "since",
@@ -8858,10 +8890,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED"
           },
           {
             "name": "since",
@@ -13613,6 +13645,17 @@
             ],
             "title": "Instagram Username"
           },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
           "mazmo_profile": {
             "anyOf": [
               {
@@ -13630,10 +13673,11 @@
           "mazmo_user_id",
           "mazmo_handle",
           "displayname",
-          "instagram_username"
+          "instagram_username",
+          "phone"
         ],
         "title": "GuestPublic",
-        "description": "A guest's identity (cached locally, may or may not have a Mazmo account).\n\nIdentity-only - no RSVP or ban state. Bans are per-org and are\nincluded only in org-scoped endpoints via GuestWithBanPublic.\n\nmazmo_profile is None both for guests never linked to Mazmo, and for\nlinked guests that haven't appeared in a sync or link-mazmo call yet\n- two different situations, same null result here."
+        "description": "A guest's identity (cached locally, may or may not have a Mazmo account).\n\nIdentity-only - no RSVP or ban state. Bans are per-org and are\nincluded only in org-scoped endpoints via GuestWithBanPublic.\n\nmazmo_profile is None both for guests never linked to Mazmo, and for\nlinked guests that haven't appeared in a sync or link-mazmo call yet\n- two different situations, same null result here.\n\nphone is E.164, or None when staff never set one."
       },
       "GuestType": {
         "type": "string",
@@ -13762,6 +13806,17 @@
             ],
             "title": "Instagram Username"
           },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
           "mazmo_profile": {
             "anyOf": [
               {
@@ -13784,7 +13839,8 @@
           "mazmo_user_id",
           "mazmo_handle",
           "displayname",
-          "instagram_username"
+          "instagram_username",
+          "phone"
         ],
         "title": "GuestWithBanPublic",
         "description": "Guest identity with org-scoped ban status.\n\nUsed in meetup guest lists and org-specific guest endpoints where\nthe frontend needs to know if this guest is banned in the current org."
@@ -16373,11 +16429,23 @@
               }
             ],
             "title": "Instagram Username"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
           }
         },
         "type": "object",
         "title": "UpdateGuestRequest",
-        "description": "Request body for editing a guest's displayname and/or Instagram handle.\n\nBoth fields are optional (partial update). Whether an omitted key\nmeans \"don't touch\" vs. an explicit null meaning \"clear it\" is\nresolved by the router via payload.model_fields_set, not by this\nschema - see update_guest() in app/routers/guests.py."
+        "description": "Request body for editing a guest's displayname, Instagram handle and/or phone.\n\nEvery field is optional (partial update). Whether an omitted key\nmeans \"don't touch\" or an explicit null means \"clear it\" is\nresolved by the router via payload.model_fields_set, not by this\nschema - see update_guest() in app/routers/guests.py.\n\nphone is taken in any format the person wrote it in; the router\nnormalizes it to E.164 (app.services.phone)."
       },
       "UserPublic": {
         "properties": {

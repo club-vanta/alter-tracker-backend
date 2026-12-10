@@ -59,6 +59,7 @@ class EventType(StrEnum):
     PAYMENT_REQUIREMENT_ENABLED = "PAYMENT_REQUIREMENT_ENABLED"
     PAYMENT_REQUIREMENT_DISABLED = "PAYMENT_REQUIREMENT_DISABLED"
     GUEST_TYPE_CHANGED = "GUEST_TYPE_CHANGED"
+    GUEST_PHONE_CHANGED = "GUEST_PHONE_CHANGED"
 
 
 class GuestType(StrEnum):
@@ -477,8 +478,11 @@ class Guest(SQLModel, table=True):
 
     Each org has its own guests: the same Mazmo account can be a guest of
     several orgs (one row per org, unique on (org_id, mazmo_user_id)).
-    displayname, instagram_username and mazmo_handle are the org's data.
-    The Mazmo profile is shared by account (see MazmoProfile).
+    displayname, instagram_username, mazmo_handle and phone are the org's
+    data. The Mazmo profile is shared by account (see MazmoProfile).
+
+    phone is E.164 (app.services.phone.normalize_phone), unique per org
+    like the Mazmo account.
 
     displayname is highly mutable; mazmo_handle is effectively constant
     while a guest is linked.
@@ -487,6 +491,7 @@ class Guest(SQLModel, table=True):
     __tablename__ = "guests"  # type: ignore[assignment]
     __table_args__ = (
         UniqueConstraint("org_id", "mazmo_user_id", name="uq_guests_org_mazmo_user_id"),
+        UniqueConstraint("org_id", "phone", name="uq_guests_org_phone"),
         # Target of the composite FKs from meetup_rsvps, organization_bans
         # and event_log.
         UniqueConstraint("id", "org_id", name="uq_guests_id_org_id"),
@@ -498,6 +503,7 @@ class Guest(SQLModel, table=True):
     mazmo_handle: str | None = Field(default=None, index=True)
     displayname: str
     instagram_username: str | None = Field(default=None, max_length=64)
+    phone: str | None = Field(default=None, max_length=16)
 
     # rsvps and org_bans write org_id, which other relationships write too.
     rsvps: list["MeetupRsvp"] = Relationship(

@@ -93,6 +93,7 @@ GUEST_NORMAL = {
     "mazmo_handle": "fiestero_feliz",
     "displayname": "Juan El Fiestero",
     "instagram_username": "juan.fiestero",
+    "phone": None,
 }
 
 GUEST_NORMAL_2 = {
@@ -101,6 +102,7 @@ GUEST_NORMAL_2 = {
     "mazmo_handle": "bailarina_nocturna",
     "displayname": "Ana Bailarina",
     "instagram_username": None,
+    "phone": None,
 }
 
 GUEST_MANUAL_UUID = "a7b8c9d0-e1f2-3456-abcd-567890123456"
@@ -111,6 +113,7 @@ GUEST_MANUAL = {
     "mazmo_handle": None,
     "displayname": "Recien Llegado Sin Mazmo",
     "instagram_username": "recien.llegado",
+    "phone": "+5491144445555",
 }
 
 # GuestWithBanPublic: identity + org-scoped ban flag (used in meetup guest lists)
@@ -127,6 +130,7 @@ GUEST_IN_ORG_BANNED = {
     "mazmo_handle": "usuario_problematico",
     "displayname": "Persona Conflictiva",
     "instagram_username": None,
+    "phone": None,
     "is_banned": True,
 }
 
@@ -322,6 +326,7 @@ MEETUP_GUEST_WALKIN = {
         "mazmo_handle": "recien_llegado",
         "displayname": "Recien Llegado",
         "instagram_username": None,
+        "phone": None,
         "is_banned": False,
     },
     "rsvp": RSVP_WALKIN,
@@ -335,6 +340,7 @@ MEETUP_GUEST_VENDOR_EXAMPLE = {
         "mazmo_handle": "fiestero_feliz",
         "displayname": "Juan El Fiestero",
         "instagram_username": None,
+        "phone": None,
         "is_banned": False,
     },
     "rsvp": {

@@ -301,12 +301,14 @@ def make_guest(
     mazmo_handle: str | None = "guestuser",
     displayname: str = "Guest User",
     instagram_username: str | None = None,
+    phone: str | None = None,
 ) -> Guest:
     """
     Helper to create a Guest (identity only) directly in the test session.
 
     Defaults to a Mazmo-linked guest (matches most existing tests). Pass
     mazmo_user_id=None, mazmo_handle=None for a manual (no-Mazmo) guest.
+    phone is stored as given: pass it already in E.164.
     Without org, the guest belongs to the default "test-org" (the same org
     as the `org` fixture).
     """
@@ -318,6 +320,7 @@ def make_guest(
         mazmo_handle=mazmo_handle,
         displayname=displayname,
         instagram_username=instagram_username,
+        phone=phone,
     )
     session.add(guest)
     session.flush()

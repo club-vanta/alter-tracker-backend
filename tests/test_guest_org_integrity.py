@@ -164,6 +164,30 @@ def test_same_mazmo_account_twice_in_one_org_fails(session: Session):
     assert constraint == "uq_guests_org_mazmo_user_id"
 
 
+def test_same_phone_twice_in_one_org_fails(session: Session):
+    """
+    The same phone cannot be two guests of one org.
+
+    WHY: Within an org a phone identifies exactly one guest, like a Mazmo account.
+    """
+    org_a = make_org(session, name="Org A", slug="org-a")
+    make_guest(session, org=org_a, mazmo_user_id=None, phone="+5491144445555")
+
+    constraint = _violated_constraint(session, Guest(org_id=org_a.id, displayname="Duplicate", phone="+5491144445555"))
+
+    assert constraint == "uq_guests_org_phone"
+
+
+def test_same_phone_allowed_in_two_orgs(session: Session):
+    """WHY: Each org keeps its own guest for the same person, phone included."""
+    org_a, org_b = _two_orgs(session)
+
+    guest_a = make_guest(session, org=org_a, mazmo_user_id=None, phone="+5491144445555")
+    guest_b = make_guest(session, org=org_b, mazmo_user_id=None, phone="+5491144445555")
+
+    assert guest_a.id != guest_b.id
+
+
 def test_deleting_guest_keeps_event_org(session: Session):
     """
     Deleting a guest nulls only event_log.guest_id, never its org_id.

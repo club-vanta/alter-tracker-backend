@@ -13,7 +13,7 @@ Endpoints:
   GET   /organizations/{org_id}/guests/by-mazmo-handle/{mazmo_handle} - Get a single guest by Mazmo handle
   PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo          - Link an existing guest to a Mazmo account
   PATCH /organizations/{org_id}/guests/{guest_id}/unlink-mazmo        - Unlink a guest's Mazmo account
-  PATCH /organizations/{org_id}/guests/{guest_id}                     - Edit displayname/instagram_username
+  PATCH /organizations/{org_id}/guests/{guest_id}                     - Edit displayname/instagram_username/phone
   GET   /organizations/{org_id}/guests/{guest_id}/displayname-history - Get a guest's displayname history
 
 Ban management lives in the organizations router:
@@ -33,6 +33,7 @@ from app.openapi_examples._constants import (
     TIMESTAMP_2024_03_23,
 )
 from app.openapi_examples._error_responses import (
+    ResponsesDict,
     error_401_invalid_credentials,
     error_403_not_approved,
     error_404_guest,
@@ -334,7 +335,51 @@ UPDATE_GUEST_REQUEST_EXAMPLES: dict[str, Any] = {
         "description": "Sending instagram_username as null clears it. Omitting the key entirely leaves it untouched.",
         "value": {"instagram_username": None},
     },
+    "set_phone": {
+        "summary": "Set the phone, in any format",
+        "description": "Stored as E.164; Argentine mobiles always as +549... Sending phone as null clears it.",
+        "value": {"phone": "011 15 4444-5555"},
+    },
 }
+
+
+def _error_409_phone_taken() -> ResponsesDict:
+    """409 - Another guest of the org has this phone: the client can offer to merge them."""
+    return {
+        409: {
+            "description": "Phone belongs to another guest of the org",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "phone_taken": {
+                            "summary": "Another guest of this organization has the number",
+                            "value": {"detail": {"code": "phone_taken", "guest_id": GUEST_NORMAL_2["id"]}},
+                        },
+                    }
+                }
+            },
+        }
+    }
+
+
+def _error_422_invalid_phone() -> ResponsesDict:
+    """422 - The phone cannot be normalized to a usable number."""
+    return {
+        422: {
+            "description": "Invalid phone",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "invalid_phone": {
+                            "summary": "Not a usable number (for example, a 15 without area code)",
+                            "value": {"detail": "invalid_phone"},
+                        },
+                    }
+                }
+            },
+        }
+    }
+
 
 UPDATE_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
     200: {
@@ -354,6 +399,8 @@ UPDATE_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
         error_401_invalid_credentials(),
         error_403_not_approved(),
         error_404_guest(),
+        _error_409_phone_taken(),
+        _error_422_invalid_phone(),
     ),
 }
 
