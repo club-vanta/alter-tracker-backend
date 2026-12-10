@@ -5,7 +5,7 @@
 --
 --   psql -d <db> -f scripts/sql/guests_per_org_report.sql
 --
--- What to look for: sections 3 and 4 must show 0 where marked. Anything else
+-- What to look for: sections 3b, 4 and 4b must show 0 where marked. Anything else
 -- is information about what the migration will do, not an error.
 --
 -- "Reference" of a guest to an org, as the migration defines it:
@@ -72,7 +72,7 @@ ORDER BY g.displayname, g.id;
 
 \echo
 \echo '== 3a. Events with org_id NULL, by event_type =='
-\echo 'These take the org of their guest during the migration.'
+\echo 'These take the org of their guest during the migration (except the orphans'' events, counted in 2a).'
 SELECT event_type,
        count(*) AS events,
        count(*) FILTER (WHERE guest_id IS NULL) AS without_guest_id
@@ -95,6 +95,14 @@ SELECT count(*) AS events_with_other_org_than_meetup
 FROM event_log e
 JOIN meetups m ON m.id = e.meetup_id
 WHERE e.org_id IS NOT NULL AND e.org_id <> m.org_id;
+
+\echo
+\echo '== 4b. Events with org_id NULL and a meetup_id (MUST BE 0) =='
+\echo 'The migration gives them the org of their guest or actor, which can differ from the org of the meetup:'
+\echo 'fk_event_log_meetup_org would fail and the migration abort. If not 0, list them and compare with the meetup org.'
+SELECT count(*) AS null_org_events_with_meetup
+FROM event_log
+WHERE org_id IS NULL AND meetup_id IS NOT NULL;
 
 \echo
 \echo '== 5. Foreign keys the migration drops and replaces =='

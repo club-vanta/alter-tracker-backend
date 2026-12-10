@@ -36,7 +36,7 @@ infra/oci/scripts/admin-ssh.sh "sudo docker exec alter-tracker-backup-1 sh -c 'r
 sha256sum "/tmp/$BACKUP"
 ```
 
-`gzip -t` tiene que dar `OK` y los dos `sha256sum` tienen que coincidir. A confirmar en el ensayo: que `admin-ssh.sh` deje pasar un binario por stdout sin corromperlo (si el hash no coincide, es eso: subi el archivo a un PAR como en el paso 9 de `docs/runbooks/oci-migration.md`).
+`gzip -t` tiene que dar `OK` y los dos `sha256sum` tienen que coincidir. A confirmar en el ensayo: que `admin-ssh.sh` deje pasar un binario por stdout sin corromperlo (si el hash no coincide, es eso: bajalo con tu perfil `DEFAULT` de OCI, `oci os object get --namespace ax7nqesq2qs0 --bucket-name alter-tracker-backend-db-backups --name "$BACKUP" --file "/tmp/$BACKUP"`).
 
 Es un dump de produccion con datos de personas: bajalo solo a tu maquina y borralo al terminar el paso 7.
 
@@ -67,8 +67,9 @@ docker exec -i guests-rehearsal psql -U "$DBUSER" -d alter_event_tracker -v ON_E
 
 Es solo lectura y esta escrito contra el esquema de antes de la migracion. Que mirar:
 
-- Seccion 3b ("MUST BE 0"): eventos sin `org_id` y sin `guest_id`. Si no es 0, la migracion aborta. Listalos con `SELECT * FROM event_log WHERE org_id IS NULL AND guest_id IS NULL` y asignales una org (a mano, en una migracion o script con test, nunca con un `UPDATE` suelto en produccion) ANTES del corte.
+- Seccion 3b ("MUST BE 0"): eventos sin `org_id` y sin `guest_id`. Si no es 0, la migracion aborta. Listalos con `SELECT * FROM event_log WHERE org_id IS NULL AND guest_id IS NULL` y asignales una org con una migracion o un script de `scripts/` con test (nunca con un `UPDATE` suelto en produccion) ANTES del corte.
 - Seccion 4 ("MUST BE 0"): eventos cuyo `org_id` no coincide con el de su meetup. Si no es 0, falla la FK `fk_event_log_meetup_org` y la migracion aborta. Mismo tratamiento.
+- Seccion 4b ("MUST BE 0"): eventos con `org_id` nulo pero con `meetup_id`. La migracion les da la org de su guest o de su actor, que puede ser distinta de la del meetup: si no es 0, `fk_event_log_meetup_org` puede fallar y la migracion aborta. Compara cada uno con la org de su meetup y resolvelo como la 3b.
 - Seccion 1: cuantos guests se parten (columna `copies_to_create`) y cuantos son huerfanos (bucket `0`).
 - Seccion 2: los huerfanos con nombre. Mirala a ojo: se borran con su historial y sus eventos. Si alguno es una persona que conoces, es un dato a revisar antes de seguir.
 - Seccion 5: las FKs que la migracion reemplaza. Tienen que ser las de `meetup_rsvps`, `organization_bans` y `event_log` sobre `guest_id` y `meetup_id` (`ON DELETE CASCADE` en las dos primeras, `SET NULL` en `event_log`). La migracion las busca por tabla y columna, no por nombre.
@@ -79,12 +80,11 @@ Guarda lo que dice el reporte de la copia en el PR (conteos, no nombres).
 ### 5. Corre la migracion sobre la copia
 
 ```bash
-export DATABASE_URL="postgresql+psycopg://$DBUSER:rehearsal@127.0.0.1:55432/alter_event_tracker"
-export JWT_SIGNING_KEY=ensayo
-alembic upgrade head
+env DATABASE_URL="postgresql+psycopg://$DBUSER:rehearsal@127.0.0.1:55432/alter_event_tracker" \
+  JWT_SIGNING_KEY=ensayo alembic upgrade head
 ```
 
-Esperado: `Running upgrade 0026 -> 0027, guests per organization` y nada mas. Si en cambio ves `RAISE EXCEPTION` con `Migration 0027 cannot continue` o `Migration 0027 verification failed`, es el fallo que describe la Parte 2: la migracion corre en una sola transaccion, asi que la copia queda como estaba. Resolve la causa y repeti desde el paso 3 (el restore pisa la copia).
+Esperado: alembic imprime antes `Context impl PostgresqlImpl` y `Will assume transactional DDL`, y la ultima linea es `Running upgrade 0026 -> 0027, guests per organization`. Si en cambio ves `RAISE EXCEPTION` con `Migration 0027 cannot continue` o `Migration 0027 verification failed`, es el fallo que describe la Parte 2: la migracion corre en una sola transaccion, asi que la copia queda como estaba. Resolve la causa y repeti desde el paso 3 (el restore pisa la copia).
 
 Los conteos de despues y la comparacion:
 
@@ -97,6 +97,8 @@ Lo que tiene que pasar:
 
 - `meetup_rsvps` y `organization_bans`: conteos IGUALES antes y despues.
 - `guests`: antes, menos huerfanos (seccion 2a), mas copias (seccion 1).
+- `guest_displayname_history`: siempre cambia. Es antes, menos el historial de huerfanos (2a), mas las filas `SYNC`/`BACKFILL` copiadas a cada copia, mas una fila `BACKFILL` por copia cuando el ultimo nombre copiado no coincide con el actual. Crece aproximadamente la cantidad de copias; el numero exacto lo verifica la propia migracion.
+- `mazmo_profiles`: `guest_mazmo_profile` de antes, menos los perfiles de huerfanos (2a), menos los de guests sin `mazmo_user_id`.
 - `event_log`: antes, menos eventos de huerfanos (seccion 2a), mas un `GUEST_CREATED` por copia.
 - `guest_mazmo_profile` desaparece y aparece `mazmo_profiles`; aparecen `guest_org_split_map` y `guest_org_split_orphans` (quedan como auditoria).
 
@@ -111,10 +113,9 @@ A confirmar en el ensayo: levanta la API con `DATABASE_URL` apuntando a la copia
 ```bash
 docker rm -f guests-rehearsal
 rm -f "/tmp/$BACKUP" /tmp/counts-before.txt /tmp/counts-after.txt /tmp/guests-report.txt
-unset DATABASE_URL JWT_SIGNING_KEY
 ```
 
-Anota en el PR cuanto tardo `alembic upgrade head` sobre la copia: es el tiempo que Velvet va a estar sin responder durante el paso 12.
+Anota en el PR cuanto tardo `alembic upgrade head` sobre la copia: es una cota baja del tiempo que la API va a estar sin responder durante el paso 10. La mediste en tu maquina de desarrollo; el servidor (A1, 1 OCPU) es mas lento, asi que dejale margen.
 
 ## Parte 2: el corte
 
@@ -126,7 +127,7 @@ Avisale a los usuarios de Velvet dia y hora, y pedi que nadie cree guests durant
 
 ### 9. Hace el backup definitivo
 
-Repeti el paso 1 (solo la parte del backup y el nombre): el de la Parte 1 ya quedo viejo y es el que vas a restaurar si algo sale mal. Anota `BACKUP` otra vez. Corre tambien el paso 4 sobre una copia fresca si pasaron dias: los datos cambian y la seccion 3b y la 4 tienen que seguir en 0.
+El de la Parte 1 ya quedo viejo: el que vas a restaurar si algo sale mal es el de ahora, y un backup que no se probo no cuenta. Repeti los pasos 1, 2 y 3 enteros con el: backup manual y su nombre en `BACKUP`, descarga con `gzip -t` y `sha256sum`, y restore en la base de ensayo (volve a crearla: `docker rm -f guests-rehearsal` y de nuevo el paso 3) con los conteos de `row_counts.sql`. Esos conteos tienen que coincidir con los de produccion en ese momento. Los pasos 4 y 5 son opcionales: repetilos sobre esa copia si pasaron dias desde la Parte 1, porque los datos cambian y las secciones 3b, 4 y 4b tienen que seguir en 0.
 
 ### 10. Mergea el backend
 
@@ -149,24 +150,32 @@ Bien: `alter-tracker-migrate-1` en `Exited (0)`, `app` y `weather-worker` en `Up
 
 #### Como se ve una verificacion fallida
 
-La migracion verifica sola que cada RSVP, ban, evento y fila de historial sigue en su lugar; si algo no cierra, hace `RAISE EXCEPTION` y revierte TODO (corre en una transaccion). Pero el servicio `migrate` tiene `restart: on-failure` (`docker-compose.yml`), asi que lo reinicia sin parar y se ve asi:
+La migracion verifica sola que cada RSVP, ban, evento y fila de historial sigue en su lugar; si algo no cierra, hace `RAISE EXCEPTION` y revierte TODO (corre en una transaccion): la base sigue en `0026` y los datos intactos. Lo que pasa alrededor es peor de lo que parece, porque `migrate` tiene `restart: on-failure` (`docker-compose.yml`) y `app`, `seed` y `weather-worker` dependen de `service_completed_successfully`:
+
+- La API esta CAIDA desde que empieza el deploy: `docker compose up -d` recrea `app` (borra el contenedor viejo) y el nuevo queda en `Created`, sin arrancar, mientras `migrate` no termine bien.
+- `migrate` se reinicia sin parar y `docker compose up -d` se queda colgado en `migrate Waiting`, asi que `deploy.sh` nunca llega al health check. El deploy queda en curso (el Run Command de `.github/scripts/oci-deploy.sh` vence a los 1200 s).
+- El grupo de concurrencia `production-deploy` (`deploy.yml`) no cancela nada: un deploy de rollback que lances ahora ESPERA en cola hasta que este termine. Mientras no pares `migrate`, la API sigue caida.
+
+Se ve asi:
 
 ```text
 alter-tracker-migrate-1   Restarting (1) 3 seconds ago
+alter-tracker-app-1       Created
 ```
 
-con `app` y `weather-worker` sin arrancar y el health check de `deploy.sh` fallando. El mensaje esta en los logs:
+El mensaje esta en los logs:
 
 ```bash
 infra/oci/scripts/admin-ssh.sh 'sudo docker logs --tail 40 alter-tracker-migrate-1 2>&1 | grep -B2 -A2 "Migration 0027"'
 ```
 
-Dice `Migration 0027 cannot continue: ...` (falta una org: seccion 3b del reporte) o `Migration 0027 verification failed: ...` (algo no cierra). Que hacer:
+Dice `Migration 0027 cannot continue: ...` (falta una org: secciones 3b y 4b del reporte) o `Migration 0027 verification failed: ...` (algo no cierra). Que hacer, en este orden:
 
-1. Parar el reinicio: `infra/oci/scripts/admin-ssh.sh 'sudo docker stop alter-tracker-migrate-1'`.
-2. No insistas con otro deploy del mismo commit: va a fallar igual.
-3. Como la transaccion revirtio, la base sigue en `0026` y los datos intactos: no hace falta restaurar. Volve a desplegar el sha anterior (paso 10) con `gh workflow run deploy.yml -f sha=<sha anterior completo>` y confirma con el SELECT de arriba que `alembic_version` dice `0026`. A confirmar en el ensayo: si el `app` anterior sigue arriba mientras `migrate` falla, la API no se cae; si el deploy lo habia bajado, este redeploy lo levanta.
-4. Con el mensaje del log, arregla la causa en una rama nueva, repeti la Parte 1 y recien despues vuelve a mergear.
+1. Parar `migrate`, que es lo que destraba todo: `infra/oci/scripts/admin-ssh.sh 'sudo docker stop alter-tracker-migrate-1'`. Compose sale con `service migrate didn't complete successfully`, `deploy.sh` falla y el deploy termina en rojo.
+2. Lanza el rollback: `gh workflow run deploy.yml -f sha=<sha anterior completo>` (el ultimo deploy bueno, el que anotaste en el paso 10). Si ya lo habias lanzado, estaba en cola y arranca solo ahora. Con el release anterior `alembic upgrade head` no tiene nada que hacer y `app` vuelve a levantar.
+3. Confirma con el SELECT del paso 11 que `alembic_version` dice `0026`. No hace falta restaurar el backup: no se escribio nada.
+4. NO mergees Velvet. `main` sigue teniendo la migracion rota: cualquier push a `main` vuelve a desplegar y a fallar igual (con la API caida otra vez) hasta que se mergee un arreglo o un revert de este merge. Frena los merges a `main` hasta entonces.
+5. Con el mensaje del log, arregla la causa en una rama nueva, repeti la Parte 1 y recien despues vuelve a mergear.
 
 ### 12. Mergea Velvet
 
