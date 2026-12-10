@@ -13,8 +13,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
+import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlmodel import Session, col, select
 
 from app.models.models import (
@@ -30,7 +32,9 @@ from app.models.models import (
     OrgRole,
     RsvpSource,
 )
-from tests.conftest import make_guest, make_meetup, make_org, make_org_member, make_rsvp
+from app.services import sync as sync_module
+from app.services.org_lock import org_lock_key
+from tests.conftest import FAKE_USERS, make_guest, make_meetup, make_org, make_org_member, make_rsvp, test_engine
 
 # -- Sync behaviour ------------------------------------------------------------
 
@@ -1004,3 +1008,92 @@ def test_sync_cancels_mazmo_rsvp_missing_from_list(
 
     session.refresh(rsvp)
     assert rsvp.cancelled_rsvp is True
+
+
+# -- Org lock and transaction ---------------------------------------------------
+
+
+def _try_lock_from_other_connection(org_id) -> bool:
+    """Try the org's advisory lock from a second connection and let it go right away."""
+    conn = test_engine.connect()
+    try:
+        return bool(
+            conn.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": org_lock_key(org_id)}).scalar()
+        )
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+def test_sync_writes_rsvps_in_one_commit_after_the_lock(
+    client: TestClient,
+    admin_headers: dict,
+    session: Session,
+    meetup: Meetup,
+    mock_mazmo: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """
+    Verify the sync takes the org lock, then writes guests, profiles and RSVPs in one commit.
+
+    WHY: A merge or an approval of the same org must never see half a sync.
+    The second commit is the event details refresh, which runs outside the lock.
+    """
+    calls: list[str] = []
+    original_lock = sync_module.lock_org
+    original_commit = session.commit
+
+    def recording_lock(*args, **kwargs):
+        calls.append("lock")
+        original_lock(*args, **kwargs)
+
+    def recording_commit():
+        calls.append("commit")
+        original_commit()
+
+    monkeypatch.setattr(sync_module, "lock_org", recording_lock)
+    monkeypatch.setattr(session, "commit", recording_commit)
+
+    _sync(client, admin_headers, meetup)
+
+    assert calls == ["lock", "commit", "commit"]
+
+
+def test_sync_holds_org_lock_during_writes(
+    client: TestClient,
+    admin_headers: dict,
+    session: Session,
+    meetup: Meetup,
+    mock_mazmo: AsyncMock,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """WHY: The RSVP writes must happen while no other transaction of the org can take the lock."""
+    seen: list[bool] = []
+    original = sync_module.GuestSyncer._update_cancelled_rsvps
+
+    def checking(self, guest_id_map):
+        seen.append(_try_lock_from_other_connection(meetup.org_id))
+        return original(self, guest_id_map)
+
+    monkeypatch.setattr(sync_module.GuestSyncer, "_update_cancelled_rsvps", checking)
+
+    _sync(client, admin_headers, meetup)
+
+    assert seen == [False]
+
+
+def test_sync_fetches_mazmo_before_taking_the_lock(
+    client: TestClient, admin_headers: dict, session: Session, meetup: Meetup, mock_mazmo: AsyncMock
+):
+    """WHY: Mazmo can take seconds; holding the org lock meanwhile would stall check-ins of the org."""
+    seen: list[bool] = []
+
+    def fetch_users(_ids):
+        seen.append(_try_lock_from_other_connection(meetup.org_id))
+        return FAKE_USERS
+
+    mock_mazmo.fetch_users.side_effect = fetch_users
+
+    _sync(client, admin_headers, meetup)
+
+    assert seen == [True]

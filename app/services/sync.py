@@ -59,9 +59,21 @@ older sync already replaced with the hash), and the MazmoProfile
 upsert only updates the account flags and synced_at.
 
 Both upserts live in module-level functions (upsert_guest_displaynames,
-upsert_mazmo_profiles) so refresh_mazmo_guests reuses them as is. The
-guests router writes a single profile with write_mazmo_profiles, the
-non-committing core of upsert_mazmo_profiles.
+write_mazmo_profiles) so refresh_mazmo_guests and the guests router reuse
+them as is. Neither commits: the caller owns the transaction.
+
+Transactions and the org lock
+-----------------------------
+The meetup sync fetches from Mazmo first, without any lock (it can take
+seconds). Then it takes the org's advisory lock (app.services.org_lock)
+and writes guests, profiles and RSVPs in one transaction, which its single
+commit ends, releasing the lock. A merge, a phone change or an approval of
+the same org therefore never sees half a sync. The event details refresh
+commits on its own afterwards, outside the lock.
+
+refresh_mazmo_guests writes guests and profiles in one commit too, but
+without the lock: its upsert is keyed by (org_id, mazmo_user_id) and it
+never touches RSVPs.
 """
 
 import uuid
@@ -89,6 +101,7 @@ from app.models.models import (
 from app.schemas import GuestMazmoRefreshResponse, MazmoRsvpEntry, MazmoUserEntry, SyncResponse
 from app.schemas.mazmo import is_anonymized
 from app.services.mazmo import MazmoAPIError, MazmoClient, MazmoNetworkError
+from app.services.org_lock import lock_org
 
 log = structlog.get_logger(__name__)
 
@@ -115,7 +128,13 @@ class GuestSyncer:
         return result
 
     async def _sync_rsvps(self) -> SyncResponse:
-        """Fetch RSVPs and users from Mazmo and upsert guests and RSVPs."""
+        """
+        Fetch RSVPs and users from Mazmo, then upsert guests, profiles and
+        RSVPs under the org lock in a single transaction.
+
+        The fetch runs before the lock: Mazmo can be slow, and the lock
+        would stall every other guest write of the org meanwhile.
+        """
         rsvps, user_details = await self._fetch_from_mazmo()
 
         if not rsvps:
@@ -136,17 +155,22 @@ class GuestSyncer:
                 total_in_db=self._count_rsvps(),
             )
 
+        # Everything from here to the commit is one transaction under the
+        # org lock, released by that commit.
+        lock_org(self._session, self._meetup.org_id)
         # Guests must be upserted (and their internal ids resolved) before
         # RSVPs can be built, since MeetupRsvp.guest_id is now the internal
-        # UUID, not the raw mazmo_user_id.
+        # UUID, not the raw mazmo_user_id. The id map is read inside the
+        # lock, so it reflects any merge that finished before it.
         self._upsert_guests(guests_to_insert, _anonymized_ids(user_details))
         guest_id_map = self._fetch_guest_id_map(list(rsvps.keys()))
-        upsert_mazmo_profiles(self._session, user_details)
+        write_mazmo_profiles(self._session, user_details, datetime.now(UTC))
         rsvps_to_upsert = self._build_rsvps(rsvps, user_details, guest_id_map)
         inserted = self._upsert_rsvps(rsvps_to_upsert)
         self._update_cancelled_rsvps(guest_id_map)
 
         total = self._count_rsvps()
+        self._session.commit()
 
         log.info(
             "Sync complete",
@@ -284,6 +308,7 @@ class GuestSyncer:
 
         New rows are source=MAZMO (the model default). An existing WEB RSVP
         becomes MAZMO, since Mazmo now lists the guest; WALKIN stays WALKIN.
+        Flushes without committing: _sync_rsvps owns the transaction.
         """
         if not rsvps:
             return 0
@@ -320,7 +345,7 @@ class GuestSyncer:
             },
         )
         self._session.exec(stmt)  # type: ignore[arg-type]
-        self._session.commit()
+        self._session.flush()
 
         return self._count_rsvps() - count_before
 
@@ -329,7 +354,8 @@ class GuestSyncer:
         Flip `cancelled_rsvp` for RSVPs whose status changed FOR THIS MEETUP.
         - RSVPs whose guest is not in guest_id_map.values() (i.e. not in
           the latest Mazmo fetch) are marked as cancelled.
-        Only writes rows where the status actually changed.
+        Only writes rows where the status actually changed. Flushes without
+        committing: _sync_rsvps owns the transaction.
 
         Only MAZMO RSVPs are checked. WALKIN (added by staff at the door)
         and WEB (approved from the website) RSVPs do not come from Mazmo, so
@@ -352,7 +378,7 @@ class GuestSyncer:
                 changed += 1
 
         if changed:
-            self._session.commit()
+            self._session.flush()
             log.info(
                 "Updated cancelled_rsvp status for %d RSVP(s) in meetup %s",
                 changed,
@@ -398,6 +424,8 @@ def upsert_guest_displaynames(
     hash, which must not overwrite the real name. Guests that already
     got that hash stored get their last real name back - see
     _restore_names_hidden_by_hash.
+
+    Flushes without committing: the caller owns the transaction.
     """
     if not guests:
         return
@@ -452,7 +480,7 @@ def upsert_guest_displaynames(
             {g.mazmo_user_id: g.displayname for g in anonymized if g.mazmo_user_id is not None},
         )
 
-    session.commit()
+    session.flush()
 
 
 def _guest_rows(org_id: uuid.UUID, guests: list[Guest]) -> list[dict[str, object]]:
@@ -531,12 +559,6 @@ def _restore_names_hidden_by_hash(
             event_reason=f"Displayname restored to '{previous[:400]}': Mazmo anonymized the account",
         )
         log.info("Restored displayname of anonymized Mazmo account", guest_id=str(guest.id))
-
-
-def upsert_mazmo_profiles(session: Session, user_details: dict[MazmoUserId, MazmoUserEntry]) -> None:
-    """Write the MazmoProfile of every account in user_details and commit. See write_mazmo_profiles."""
-    write_mazmo_profiles(session, user_details, datetime.now(UTC))
-    session.commit()
 
 
 def write_mazmo_profiles(
@@ -624,6 +646,9 @@ async def refresh_mazmo_guests(session: Session, settings: Settings, org_id: uui
     haven't RSVPed to a recently synced meetup. Never touches RSVPs.
     Guests that Mazmo's /users endpoint leaves out of its response are
     counted as not_found and left as they are.
+
+    Guests and profiles are written in one commit. No org lock: the upsert
+    is keyed by (org_id, mazmo_user_id) and never touches RSVPs.
     """
     rows = session.exec(
         select(Guest.mazmo_user_id, Guest.mazmo_handle)
@@ -655,7 +680,8 @@ async def refresh_mazmo_guests(session: Session, settings: Settings, org_id: uui
         ],
         _anonymized_ids(user_details),
     )
-    upsert_mazmo_profiles(session, user_details)
+    write_mazmo_profiles(session, user_details, datetime.now(UTC))
+    session.commit()
 
     return GuestMazmoRefreshResponse(
         total=len(handles),
