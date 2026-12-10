@@ -73,7 +73,9 @@ Es solo lectura y esta escrito contra el esquema de antes de la migracion. Que m
 - Seccion 1: cuantos guests se parten (columna `copies_to_create`) y cuantos son huerfanos (bucket `0`).
 - Seccion 2: los huerfanos con nombre. Mirala a ojo: se borran con su historial y sus eventos. Si alguno es una persona que conoces, es un dato a revisar antes de seguir.
 - Seccion 5: las FKs que la migracion reemplaza. Tienen que ser las de `meetup_rsvps`, `organization_bans` y `event_log` sobre `guest_id` y `meetup_id` (`ON DELETE CASCADE` en las dos primeras, `SET NULL` en `event_log`). La migracion las busca por tabla y columna, no por nombre.
-- Seccion 6: actores que la decision 10 deja en `NULL`. Informativa.
+- Secciones 6a y 6b: actores que la decision 10 deja en `NULL`. Informativas.
+- Seccion 6c ("should be 0"): eventos sin org y filas de historial `MANUAL_EDIT`/`MAZMO_LINK` cuyo actor no es `SITE_ADMIN` y no es miembro de ninguna org del guest. La decision 10 no los toca: quedan en la org original con el actor a la vista. El plan supone que el staff de una org nunca edito un guest que solo vio otra org. Si no es 0, decidi antes del corte que hacer con esas filas (dejarlas, o limpiar el actor con una migracion o un script de `scripts/` con test).
+- Seccion 7: perfiles de guests sin `mazmo_user_id`. Informativa, la usa el paso 5.
 
 Guarda lo que dice el reporte de la copia en el PR (conteos, no nombres).
 
@@ -98,7 +100,7 @@ Lo que tiene que pasar:
 - `meetup_rsvps` y `organization_bans`: conteos IGUALES antes y despues.
 - `guests`: antes, menos huerfanos (seccion 2a), mas copias (seccion 1).
 - `guest_displayname_history`: siempre cambia. Es antes, menos el historial de huerfanos (2a), mas las filas `SYNC`/`BACKFILL` copiadas a cada copia, mas una fila `BACKFILL` por copia cuando el ultimo nombre copiado no coincide con el actual. Crece aproximadamente la cantidad de copias; el numero exacto lo verifica la propia migracion.
-- `mazmo_profiles`: `guest_mazmo_profile` de antes, menos los perfiles de huerfanos (2a), menos los de guests sin `mazmo_user_id`.
+- `mazmo_profiles`: `guest_mazmo_profile` de antes, menos los perfiles de huerfanos (`profiles` de la 2a), menos los de guests sin `mazmo_user_id` que no son huerfanos (seccion 7: `profiles_without_account` menos `of_which_orphans`, para no restar dos veces un huerfano sin cuenta).
 - `event_log`: antes, menos eventos de huerfanos (seccion 2a), mas un `GUEST_CREATED` por copia.
 - `guest_mazmo_profile` desaparece y aparece `mazmo_profiles`; aparecen `guest_org_split_map` y `guest_org_split_orphans` (quedan como auditoria).
 
@@ -127,7 +129,27 @@ Avisale a los usuarios de Velvet dia y hora, y pedi que nadie cree guests durant
 
 ### 9. Hace el backup definitivo
 
-El de la Parte 1 ya quedo viejo: el que vas a restaurar si algo sale mal es el de ahora, y un backup que no se probo no cuenta. Repeti los pasos 1, 2 y 3 enteros con el: backup manual y su nombre en `BACKUP`, descarga con `gzip -t` y `sha256sum`, y restore en la base de ensayo (volve a crearla: `docker rm -f guests-rehearsal` y de nuevo el paso 3) con los conteos de `row_counts.sql`. Esos conteos tienen que coincidir con los de produccion en ese momento. Los pasos 4 y 5 son opcionales: repetilos sobre esa copia si pasaron dias desde la Parte 1, porque los datos cambian y las secciones 3b, 4 y 4b tienen que seguir en 0.
+El de la Parte 1 ya quedo viejo: el que vas a restaurar si algo sale mal es el de ahora, y un backup que no se probo no cuenta. Repeti los pasos 1, 2 y 3 enteros con el: backup manual y su nombre en `BACKUP`, descarga con `gzip -t` y `sha256sum`, y restore en la base de ensayo (volve a crearla: `docker rm -f guests-rehearsal` y de nuevo el paso 3) con los conteos de `row_counts.sql`. Despues compara esos conteos con los de produccion. `admin-ssh.sh` le pasa su stdin al comando remoto, asi que el mismo archivo SQL entra por `docker exec -i`:
+
+```bash
+docker exec -i guests-rehearsal psql -U "$DBUSER" -d alter_event_tracker < scripts/sql/row_counts.sql > /tmp/counts-backup.txt
+infra/oci/scripts/admin-ssh.sh "sudo docker exec -i alter-tracker-db-1 sh -c 'psql -U \"\$POSTGRES_USER\" -d alter_event_tracker'" \
+  < scripts/sql/row_counts.sql > /tmp/counts-prod.txt
+diff /tmp/counts-backup.txt /tmp/counts-prod.txt
+```
+
+Tienen que dar las mismas tablas y los mismos conteos, salvo diferencias chicas en tablas que se escriben solas (`event_log`, `meetup_rsvps`, `guests`, `guest_displayname_history`, `meetup_weather`): son lo que se escribio en produccion despues del backup, por un sync o por alguien que no vio el aviso. Una tabla que falta, un conteo en 0 en la copia o una diferencia grande en `meetup_rsvps` u `organization_bans` quieren decir que el backup no sirve: no hay corte.
+
+Los pasos 4 y 5 son opcionales: repetilos sobre esa copia si pasaron dias desde la Parte 1, porque los datos cambian y las secciones 3b, 4 y 4b tienen que seguir en 0 (y la 6b, ver el paso 4).
+
+#### Borra la copia del backup definitivo
+
+Igual que en el paso 7: la copia y el dump tienen datos de personas de produccion. Si vuelve a hacer falta, el rollback baja el dump de nuevo en el servidor (ver "Volver atras"), asi que solo guarda el nombre que esta en `BACKUP`.
+
+```bash
+docker rm -f guests-rehearsal
+rm -f "/tmp/$BACKUP" /tmp/counts-before.txt /tmp/counts-after.txt /tmp/counts-backup.txt /tmp/counts-prod.txt /tmp/guests-report.txt
+```
 
 ### 10. Mergea el backend
 

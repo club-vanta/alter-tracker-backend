@@ -5,7 +5,7 @@
 --
 --   psql -d <db> -f scripts/sql/guests_per_org_report.sql
 --
--- What to look for: sections 3b, 4 and 4b must show 0 where marked. Anything else
+-- What to look for: sections 3b, 4 and 4b must show 0 where marked, and 6c should. Anything else
 -- is information about what the migration will do, not an error.
 --
 -- "Reference" of a guest to an org, as the migration defines it:
@@ -214,3 +214,48 @@ SELECT (SELECT count(*) FROM null_org_events n
            AS null_org_events_to_original,
        (SELECT count(*) FROM cleared_events) AS events_actor_cleared,
        (SELECT count(*) FROM cleared_history) AS history_actor_cleared;
+
+\echo
+\echo '== 6c. Actors outside every org of the guest (should be 0; if not, decide before cutover) =='
+\echo 'Null-org events and MANUAL_EDIT / MAZMO_LINK history rows whose actor is not SITE_ADMIN and is a member'
+\echo 'of none of the orgs of the guest. Decision 10 does not clear them: they stay in the original org with the'
+\echo 'actor visible there. The plan assumes staff of one org never edited a guest only seen by another org.'
+WITH refs AS (
+    SELECT r.guest_id, m.org_id
+    FROM meetup_rsvps r JOIN meetups m ON m.id = r.meetup_id
+    UNION SELECT guest_id, org_id FROM organization_bans
+    UNION SELECT guest_id, org_id FROM event_log WHERE guest_id IS NOT NULL AND org_id IS NOT NULL
+),
+outsiders AS (
+    -- Actors that are not SITE_ADMIN, paired with a guest none of whose orgs they belong to.
+    SELECT DISTINCT g.guest_id, u.id AS actor_id
+    FROM (SELECT DISTINCT guest_id FROM refs) g
+    CROSS JOIN users u
+    JOIN user_roles ro ON ro.id = u.role_id
+    WHERE ro.name <> 'SITE_ADMIN'
+      AND NOT EXISTS (
+          SELECT 1 FROM refs
+          JOIN user_organizations uo ON uo.org_id = refs.org_id AND uo.user_id = u.id
+          WHERE refs.guest_id = g.guest_id
+      )
+)
+SELECT (SELECT count(*) FROM event_log e
+        JOIN outsiders o ON o.guest_id = e.guest_id AND o.actor_id = e.actor_id
+        WHERE e.org_id IS NULL) AS null_org_events_outside_actor,
+       (SELECT count(*) FROM guest_displayname_history h
+        JOIN outsiders o ON o.guest_id = h.guest_id AND o.actor_id = h.actor_id
+        WHERE h.source IN ('MANUAL_EDIT', 'MAZMO_LINK')) AS history_rows_outside_actor;
+
+\echo
+\echo '== 7. Profiles of guests without mazmo_user_id (informational) =='
+\echo 'guest_mazmo_profile rows whose guest has mazmo_user_id NULL. mazmo_profiles is keyed by account, so the'
+\echo 'migration drops them. Orphans among them are already counted in 2a (profiles).'
+SELECT count(*) AS profiles_without_account,
+       count(*) FILTER (WHERE p.guest_id NOT IN (
+           SELECT r.guest_id FROM meetup_rsvps r
+           UNION SELECT guest_id FROM organization_bans
+           UNION SELECT guest_id FROM event_log WHERE guest_id IS NOT NULL AND org_id IS NOT NULL
+       )) AS of_which_orphans
+FROM guest_mazmo_profile p
+JOIN guests g ON g.id = p.guest_id
+WHERE g.mazmo_user_id IS NULL;
