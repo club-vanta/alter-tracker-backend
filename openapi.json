@@ -17203,13 +17203,13 @@
           "referred_by": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 200
               },
               {
                 "type": "null"
               }
             ],
-            "maxLength": 200,
             "title": "Referred By"
           },
           "accepted_rules": {

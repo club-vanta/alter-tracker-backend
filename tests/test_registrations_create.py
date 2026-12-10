@@ -324,3 +324,13 @@ def test_unfinalize_does_not_revive_expired_requests(
     assert resp.status_code == status.HTTP_200_OK
     session.expire_all()
     assert pending.status == "expired"
+
+
+def test_create_blank_referred_by_is_stored_as_none(
+    client: TestClient, token_headers: dict, session: Session, next_alter: Meetup
+):
+    """WHY: An empty "who invited you" box means nobody, not a referrer called "   "."""
+    client.post(URL, json=_body(next_alter.id, referred_by="   "), headers=token_headers)
+
+    [request] = _requests(session)
+    assert request.referred_by is None

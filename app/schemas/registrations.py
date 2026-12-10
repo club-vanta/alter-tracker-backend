@@ -27,7 +27,8 @@ class RegistrationCreateRequest(BaseModel):
     alias: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
     phone: str = Field(max_length=32)
     referred_by: Annotated[
-        str | None, BeforeValidator(_blank_to_none), StringConstraints(strip_whitespace=True, max_length=200)
+        Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None,
+        BeforeValidator(_blank_to_none),
     ] = None
     accepted_rules: Literal[True]
     confirmed_adult: Literal[True]
