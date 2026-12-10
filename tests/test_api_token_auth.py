@@ -37,6 +37,7 @@ def test_generated_secret_format():
     assert is_well_formed(secret)
     tampered = secret[:10] + _flip_char(secret[10]) + secret[11:]
     assert is_well_formed(tampered) is False
+    assert is_well_formed(secret[:10] + "-" + secret[11:]) is False
 
 
 def test_hash_secret_is_sha256_hex():

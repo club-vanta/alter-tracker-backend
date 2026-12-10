@@ -205,6 +205,26 @@ def test_patch_phone_other_integrity_error_is_reraised(
         client.patch(_url(org, guest), json={"phone": PHONE}, headers=org_staff_headers)
 
 
+def test_patch_phone_unique_error_without_owner_is_reraised(
+    client: TestClient,
+    org_staff_headers: dict,
+    session: Session,
+    org: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """WHY: A phone conflict nobody holds cannot be reported as phone_taken; it is a bug to surface."""
+    guest = _manual(session, org)
+
+    def failing_commit():
+        raise _integrity_error("uq_guests_org_phone")
+
+    monkeypatch.setattr(session, "commit", failing_commit)
+    monkeypatch.setattr(session, "rollback", lambda: None)
+
+    with pytest.raises(IntegrityError):
+        client.patch(_url(org, guest), json={"phone": PHONE}, headers=org_staff_headers)
+
+
 def test_patch_phone_waits_for_org_lock(
     client: TestClient, org_staff_headers: dict, session: Session, org: Organization
 ):

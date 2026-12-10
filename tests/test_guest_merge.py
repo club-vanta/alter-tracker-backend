@@ -426,3 +426,31 @@ def test_merge_moves_registration_requests_to_keep(
     stored = session.get(RegistrationRequest, request.id)
     assert stored is not None
     assert stored.guest_id == keep.id
+
+
+def test_merge_shared_meetup_keeps_payment_and_guest_type_of_deleted_row(
+    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, meetup: Meetup, staff_user: User
+):
+    """WHY: A payment or an INVITED category recorded on the absorbed row must not be lost by the merge."""
+    keep = make_guest(session, org=org, mazmo_user_id=111, mazmo_handle="alice")
+    absorb = _manual(session, org, "Absorb")
+    make_rsvp(session, meetup=meetup, guest=keep, source=RsvpSource.MAZMO)
+    make_rsvp(
+        session,
+        meetup=meetup,
+        guest=absorb,
+        source=RsvpSource.WEB,
+        has_paid=True,
+        paid_at=T,
+        paid_by_id=staff_user.id,
+        guest_type="INVITED",
+    )
+
+    assert _merge(client, org_staff_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+
+    [rsvp] = _rsvps_of(session, keep)
+    assert rsvp.source == "MAZMO"
+    assert rsvp.has_paid is True
+    assert rsvp.paid_at == T
+    assert rsvp.paid_by_id == staff_user.id
+    assert rsvp.guest_type == "INVITED"

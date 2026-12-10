@@ -25,7 +25,7 @@ def test_normalize_phone_accepts_common_forms(raw: str, expected: str):
     assert normalize_phone(raw) == expected
 
 
-@pytest.mark.parametrize("raw", ["15 4444-5555", "1234", "abc", ""])
+@pytest.mark.parametrize("raw", ["15 4444-5555", "1234", "abc", "", "0800 333 4444"])
 def test_normalize_phone_rejects(raw: str):
     """WHY: A number staff cannot reach on WhatsApp is no use; reject it instead of storing it."""
     with pytest.raises(InvalidPhoneError):

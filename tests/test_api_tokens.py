@@ -213,3 +213,15 @@ def test_token_actions_write_events(
         assert created["id"] in event.reason
         assert created["secret"] not in event.reason
         assert rolled["secret"] not in event.reason
+
+
+def test_create_with_future_expiry_stores_it(client: TestClient, org_admin_headers: dict, org: Organization):
+    """WHY: A token can be handed out for a limited time; the expiry must be kept as sent."""
+    expires_at = datetime.now(UTC) + timedelta(days=30)
+
+    resp = client.post(
+        _url(org.id), json={**CREATE_BODY, "expires_at": expires_at.isoformat()}, headers=org_admin_headers
+    )
+
+    assert resp.status_code == status.HTTP_201_CREATED
+    assert datetime.fromisoformat(resp.json()["expires_at"]) == expires_at

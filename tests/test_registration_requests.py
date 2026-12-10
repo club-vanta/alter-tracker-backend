@@ -28,10 +28,12 @@ from app.models.models import (
     OrgApiToken,
     OrgRole,
     RegistrationRequest,
+    RegistrationStatus,
     RsvpSource,
     User,
 )
 from app.services.org_lock import org_lock_key
+from app.services.registrations import AlreadyDecidedError, _decide  # pyright: ignore[reportPrivateUsage]
 from tests.conftest import (
     get_auth_headers,
     make_api_token,
@@ -518,3 +520,22 @@ def test_approve_waits_for_org_lock(
     assert stored is not None
     assert stored.status == "pending"
     assert _guests_with_phone(session, org) == []
+
+
+def test_list_of_meetup_without_requests_is_empty(client: TestClient, org_staff_headers: dict, open_meetup: Meetup):
+    """WHY: A meetup nobody asked for answers an empty list, not an error."""
+    resp = client.get(_base(open_meetup.org_id, open_meetup.id), headers=org_staff_headers)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json() == []
+
+
+def test_decide_guard_refuses_request_decided_after_it_was_read(
+    session: Session, open_meetup: Meetup, token: OrgApiToken, staff_user: User
+):
+    """WHY: A request read as pending and decided by someone else before the write must not be decided twice."""
+    request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE, status="rejected")
+    assert staff_user.id is not None
+
+    with pytest.raises(AlreadyDecidedError):
+        _decide(session, request.id, RegistrationStatus.APPROVED, staff_user.id, datetime.now(UTC))
