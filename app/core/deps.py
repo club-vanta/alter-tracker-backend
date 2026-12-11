@@ -158,6 +158,21 @@ def get_org_admin(
     return current_user
 
 
+def is_org_admin(user: User, org_id: uuid.UUID, session: Session) -> bool:
+    """True if user is SITE_ADMIN or has the ADMIN role in org_id."""
+    if user.role and user.role.name == PossibleRoles.SITE_ADMIN:
+        return True
+    membership = session.exec(
+        select(UserOrganization).where(UserOrganization.user_id == user.id).where(UserOrganization.org_id == org_id)
+    ).first()
+    return membership is not None and membership.role == OrgRole.ADMIN
+
+
+def can_see_contact(user: User, org_id: uuid.UUID, session: Session) -> bool:
+    """True if user may see the phone and Instagram of org_id's guests. The one place that decides it."""
+    return is_org_admin(user, org_id, session)
+
+
 # -- API tokens --------------------------------------------------------------------
 
 

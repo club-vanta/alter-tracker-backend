@@ -44,12 +44,12 @@ def _integrity_error(constraint: str) -> IntegrityError:
 
 
 def test_patch_phone_normalizes_to_e164(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """WHY: The same number written two ways must match one stored value."""
     guest = _manual(session, org)
 
-    resp = client.patch(_url(org, guest), json={"phone": "011 15 4444-5555"}, headers=org_staff_headers)
+    resp = client.patch(_url(org, guest), json={"phone": "011 15 4444-5555"}, headers=org_admin_headers)
 
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["phone"] == PHONE
@@ -83,14 +83,14 @@ def test_patch_phone_taken_returns_409_with_guest_id(
 
 
 def test_patch_phone_of_guest_in_other_org_is_allowed(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """WHY: Guests are per org; another org's guest with that number is not a conflict."""
     other_org = make_org(session, name="Other Org", slug="other-org-phone")
     _manual(session, other_org, name="Elsewhere", phone=PHONE)
     guest = _manual(session, org)
 
-    resp = client.patch(_url(org, guest), json={"phone": PHONE}, headers=org_staff_headers)
+    resp = client.patch(_url(org, guest), json={"phone": PHONE}, headers=org_admin_headers)
 
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["phone"] == PHONE
@@ -108,11 +108,11 @@ def test_patch_phone_null_clears_it(client: TestClient, org_staff_headers: dict,
     assert event.reason == "Phone cleared"
 
 
-def test_patch_without_phone_keeps_it(client: TestClient, org_staff_headers: dict, session: Session, org: Organization):
+def test_patch_without_phone_keeps_it(client: TestClient, org_admin_headers: dict, session: Session, org: Organization):
     """WHY: An omitted key is left untouched, like the other fields of the PATCH."""
     guest = _manual(session, org, phone=PHONE)
 
-    resp = client.patch(_url(org, guest), json={"displayname": "X"}, headers=org_staff_headers)
+    resp = client.patch(_url(org, guest), json={"displayname": "X"}, headers=org_admin_headers)
 
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["phone"] == PHONE
@@ -251,14 +251,14 @@ def test_patch_phone_waits_for_org_lock(
 
 
 def test_guest_responses_include_phone(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, meetup: Meetup
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization, meetup: Meetup
 ):
     """WHY: Staff need the number to write to the guest on WhatsApp."""
     guest = _manual(session, org, phone=PHONE)
     make_rsvp(session, meetup=meetup, guest=guest)
 
-    single = client.get(_url(org, guest), headers=org_staff_headers)
-    listed = client.get(f"/organizations/{org.id}/meetups/{meetup.id}/guests", headers=org_staff_headers)
+    single = client.get(_url(org, guest), headers=org_admin_headers)
+    listed = client.get(f"/organizations/{org.id}/meetups/{meetup.id}/guests", headers=org_admin_headers)
 
     assert single.json()["phone"] == PHONE
     assert listed.json()["guests"][0]["guest"]["phone"] == PHONE

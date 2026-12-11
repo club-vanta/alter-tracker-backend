@@ -1,0 +1,50 @@
+"""
+Who sees a guest's contact data (phone, Instagram) in a response.
+
+Redaction happens when a response schema is serialized, so it covers ORM
+objects, model_validate and hand-built responses alike, and never touches
+the database. It denies by default: a route that does not run contact_scope
+sends null.
+"""
+
+import re
+import uuid
+from contextvars import ContextVar
+
+from fastapi import Depends
+from sqlmodel import Session
+
+from app.core.database import get_session
+from app.core.deps import can_see_contact, get_approved_user
+from app.models.models import User
+
+CONTACT_VISIBLE: ContextVar[bool] = ContextVar("contact_visible", default=False)
+
+# A phone as an event reason carries it: masked, or whole when too short to mask.
+_PHONE_IN_REASON = re.compile(r"\+[\d*]{4,}")
+
+
+async def contact_scope(
+    org_id: uuid.UUID,
+    user: User = Depends(get_approved_user),
+    session: Session = Depends(get_session),
+) -> None:
+    """
+    Dependency of every route under an org: decide whether this request sees contact data.
+
+    async on purpose: FastAPI runs sync dependencies in a threadpool with a copy
+    of the context, so the value would not reach the serialization.
+    """
+    CONTACT_VISIBLE.set(can_see_contact(user, org_id, session))
+
+
+def contact_value(value: str | None) -> str | None:
+    """The value, or None for who may not see contact data."""
+    return value if CONTACT_VISIBLE.get() else None
+
+
+def redact_phone_in_reason(reason: str | None) -> str | None:
+    """The reason with any phone number replaced, for who may not see contact data."""
+    if reason is None or CONTACT_VISIBLE.get():
+        return reason
+    return _PHONE_IN_REASON.sub("[hidden]", reason)

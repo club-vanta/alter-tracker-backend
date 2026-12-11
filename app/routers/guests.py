@@ -33,6 +33,7 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import Session, select
 
 from app.core.config import Settings, get_settings
+from app.core.contact import contact_scope
 from app.core.database import get_session
 from app.core.db_errors import violated_constraint
 from app.core.deps import get_org_member
@@ -84,7 +85,7 @@ from app.services.phone import InvalidPhoneError, mask_phone, normalize_phone
 from app.services.sync import refresh_mazmo_guests, write_mazmo_profiles
 
 log = structlog.get_logger(__name__)
-router = APIRouter(prefix="/organizations/{org_id}/guests", tags=["guests"])
+router = APIRouter(prefix="/organizations/{org_id}/guests", tags=["guests"], dependencies=[Depends(contact_scope)])
 
 GUEST_ORG_MAZMO_UNIQUE_CONSTRAINT = "uq_guests_org_mazmo_user_id"
 GUEST_ORG_PHONE_UNIQUE_CONSTRAINT = "uq_guests_org_phone"

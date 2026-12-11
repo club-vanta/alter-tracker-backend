@@ -4,8 +4,9 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, field_serializer
 
+from app.core.contact import contact_value
 from app.models.models import RegistrationStatus
 
 
@@ -51,7 +52,7 @@ class RegistrationRequestOut(BaseModel):
 
     id: uuid.UUID
     alias: str
-    phone: str
+    phone: str | None
     referred_by: str | None
     status: RegistrationStatus
     created_at: datetime
@@ -59,3 +60,7 @@ class RegistrationRequestOut(BaseModel):
     decided_by_id: int | None
     guest_id: uuid.UUID | None
     signals: RegistrationSignalsPublic
+
+    @field_serializer("phone")
+    def _contact(self, value: str | None) -> str | None:
+        return contact_value(value)

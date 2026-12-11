@@ -16,6 +16,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlmodel import Session, select
 
+from app.core.contact import contact_scope
 from app.core.database import get_session
 from app.core.deps import get_org_member
 from app.models.models import Meetup, RegistrationRequest, RegistrationStatus, User
@@ -38,7 +39,9 @@ from app.services.registrations import (
 
 log = structlog.get_logger(__name__)
 router = APIRouter(
-    prefix="/organizations/{org_id}/meetups/{meetup_id:uuid}/registration-requests", tags=["registration-requests"]
+    prefix="/organizations/{org_id}/meetups/{meetup_id:uuid}/registration-requests",
+    tags=["registration-requests"],
+    dependencies=[Depends(contact_scope)],
 )
 
 

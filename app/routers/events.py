@@ -25,16 +25,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import selectinload
 from sqlmodel import Session, col, select
 
+from app.core.contact import contact_scope
 from app.core.database import get_session
-from app.core.deps import get_org_admin, get_org_member
+from app.core.deps import get_org_admin, get_org_member, is_org_admin
 from app.models.models import (
     EventLog,
     EventType,
     Meetup,
-    OrgRole,
-    PossibleRoles,
     User,
-    UserOrganization,
 )
 from app.openapi_examples.events_examples import (
     LIST_ALL_EVENTS_RESPONSES,
@@ -52,7 +50,7 @@ from app.schemas.events import (
 )
 
 log = structlog.get_logger(__name__)
-router = APIRouter(tags=["events"])
+router = APIRouter(tags=["events"], dependencies=[Depends(contact_scope)])
 
 # Built from the EventType enum so this never goes stale as new event types are added.
 _EVENT_TYPE_FILTER_DESCRIPTION = f"Filter by event type(s), comma-separated: {', '.join(e.value for e in EventType)}"
@@ -197,16 +195,6 @@ def _execute_paginated_query(
     )
 
 
-def _is_org_admin(user: User, org_id: uuid.UUID, session: Session) -> bool:
-    """Return True if user is SITE_ADMIN or has ADMIN role in org_id."""
-    if user.role and user.role.name == PossibleRoles.SITE_ADMIN:
-        return True
-    membership = session.exec(
-        select(UserOrganization).where(UserOrganization.user_id == user.id).where(UserOrganization.org_id == org_id)
-    ).first()
-    return membership is not None and membership.role == OrgRole.ADMIN
-
-
 # -- GET /organizations/{org_id}/events/ - All events (org admin) -------------
 
 
@@ -336,7 +324,7 @@ async def list_guest_events(
     """
     get_guest_in_org_or_404(session, org_id, guest_id)
 
-    if not _is_org_admin(current_user, org_id, session):
+    if not is_org_admin(current_user, org_id, session):
         if type:
             requested = _parse_event_types(type) or []
             ban_types = {EventType.BAN.value, EventType.UNBAN.value}
@@ -402,7 +390,7 @@ async def list_staff_events(
             ),
         )
 
-    if not _is_org_admin(current_user, org_id, session) and current_user.id != staff_id:
+    if not is_org_admin(current_user, org_id, session) and current_user.id != staff_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(

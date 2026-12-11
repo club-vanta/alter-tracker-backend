@@ -95,12 +95,12 @@ def _manual(session: Session, org: Organization, phone: str = PHONE) -> Guest:
 
 
 def test_list_returns_signals_for_new_number(
-    client: TestClient, org_staff_headers: dict, session: Session, open_meetup: Meetup, token: OrgApiToken
+    client: TestClient, org_admin_headers: dict, session: Session, open_meetup: Meetup, token: OrgApiToken
 ):
     """WHY: A number nobody knows comes with empty signals."""
     request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE, alias="Lu")
 
-    resp = client.get(_base(open_meetup.org_id, open_meetup.id), headers=org_staff_headers)
+    resp = client.get(_base(open_meetup.org_id, open_meetup.id), headers=org_admin_headers)
 
     assert resp.status_code == status.HTTP_200_OK
     [item] = resp.json()
