@@ -33,9 +33,10 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import Session, select
 
 from app.core.config import Settings, get_settings
+from app.core.contact import contact_scope
 from app.core.database import get_session
 from app.core.db_errors import violated_constraint
-from app.core.deps import get_org_member
+from app.core.deps import can_see_contact, get_org_admin, get_org_member
 from app.models.models import (
     EventLog,
     EventType,
@@ -84,7 +85,7 @@ from app.services.phone import InvalidPhoneError, mask_phone, normalize_phone
 from app.services.sync import refresh_mazmo_guests, write_mazmo_profiles
 
 log = structlog.get_logger(__name__)
-router = APIRouter(prefix="/organizations/{org_id}/guests", tags=["guests"])
+router = APIRouter(prefix="/organizations/{org_id}/guests", tags=["guests"], dependencies=[Depends(contact_scope)])
 
 GUEST_ORG_MAZMO_UNIQUE_CONSTRAINT = "uq_guests_org_mazmo_user_id"
 GUEST_ORG_PHONE_UNIQUE_CONSTRAINT = "uq_guests_org_phone"
@@ -146,6 +147,12 @@ def _find_guest_by_mazmo_user_id(session: Session, org_id: uuid.UUID, mazmo_user
 # -- Create guest by Mazmo username --------------------------------------------
 
 
+def _require_contact_access(session: Session, user: User, org_id: uuid.UUID) -> None:
+    """403 for a call that writes a phone or Instagram, unless user may see them."""
+    if not can_see_contact(user, org_id, session):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="contact_admin_only")
+
+
 @router.post(
     "/mazmo",
     response_model=GuestPublic,
@@ -176,8 +183,12 @@ async def create_guest_from_mazmo(
 
     Returns 404 if the organization does not exist or the username doesn't exist on Mazmo.
     Returns 409 if that mazmo_user_id is already registered in this organization.
+    Returns 403 "contact_admin_only" if an instagram_username is sent by someone
+    who is not an org admin.
     Returns 504 if Mazmo is unreachable.
     """
+    if request.instagram_username is not None:
+        _require_contact_access(session, staff, org_id)
     get_org_or_404(session, org_id)
     mazmo_user = await _lookup_mazmo_user(settings, request.username, "create guest")
 
@@ -266,8 +277,11 @@ async def create_manual_guest(
     coexist. Use PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo
     later if this guest turns out to have (or creates) a Mazmo account.
 
-    Returns 404 if the organization does not exist.
+    Returns 404 if the organization does not exist, 403 "contact_admin_only"
+    if an instagram_username is sent by someone who is not an org admin.
     """
+    if request.instagram_username is not None:
+        _require_contact_access(session, staff, org_id)
     get_org_or_404(session, org_id)
 
     now = datetime.now(UTC)
@@ -746,7 +760,12 @@ async def update_guest(
     number, then answers 409 phone_taken with the owner's id if another
     guest of the org has it, and writes EventLog(GUEST_PHONE_CHANGED)
     with the number masked. The same number in another format is no change.
+
+    Sending the phone or instagram_username key at all (null clears) takes an
+    org admin: 403 "contact_admin_only".
     """
+    if payload.model_fields_set & {"phone", "instagram_username"}:
+        _require_contact_access(session, staff, org_id)
     guest = get_guest_in_org_or_404(session, org_id, guest_id)
 
     phone_changed = False
@@ -847,7 +866,7 @@ async def merge_guest(
     keep_id: uuid.UUID,
     payload: Annotated[MergeGuestsRequest, Body(openapi_examples=MERGE_GUESTS_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_member),
+    staff: User = Depends(get_org_admin),
 ) -> Guest:
     """
     Move everything of absorb_id to keep_id and delete absorb_id, in one commit.

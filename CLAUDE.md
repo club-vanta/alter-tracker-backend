@@ -140,6 +140,11 @@ guest = get_guest_in_org_or_404(session, org_id, guest_id)
 - Toda escritura que puede chocar con una fusion o una sincronizacion de la misma org (`_sync_rsvps`, la fusion de guests, la aprobacion de una solicitud, un cambio de telefono) empieza con `lock_org(session, org_id)` (`app/services/org_lock.py`, advisory lock de transaccion) y hace un solo commit, que lo suelta.
 - Las rutas de integraciones (`/integrations/...`, `/api-tokens/verify`) se autentican con `require_token_permission(...)` o `get_token_principal`, nunca con `get_current_user`. Un API token no pasa por ninguna ruta con JWT.
 
+### Datos de contacto
+
+- `phone` e `instagram_username` solo los ve y los carga un ADMIN de la org (o SITE_ADMIN): `can_see_contact` (`app/core/deps.py`) es el unico lugar que lo decide. La redaccion ocurre al serializar (`field_serializer` + `app/core/contact.py`) y niega por defecto.
+- Una ruta nueva con `{org_id}` que devuelva guests, solicitudes o eventos necesita `contact_scope` (en el router o en la ruta), y entra en el recorrido de `tests/test_contact_visibility.py`. Un schema nuevo con esos campos necesita su `field_serializer`.
+
 ### HTTP status codes
 
 | Situación | Status |
@@ -613,6 +618,7 @@ Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no expli
 
 **Tests**
 
+- `staff_user` como STAFF (`org_staff_headers`) ve `phone` e `instagram_username` en `null` y no puede cargarlos: un test que afirma sobre esos campos usa `org_admin_headers`.
 - La base de tests se arma con `SQLModel.metadata.create_all`, no con las migraciones: lo que solo esta en una migracion (`ondelete`, `server_default`, triggers) no existe en los tests. Declararlo tambien en el modelo, o hacerlo explicito en el SQL (un `DELETE` en vez de confiar en `CASCADE`, un `now()` en vez del default).
 - Un test que espera `IntegrityError` en un `flush()` deja rota la transaccion del fixture `session` (warning "transaction already deassociated" al final). Hacer el flush dentro de `with pytest.raises(IntegrityError), session.begin_nested():`, que solo deshace el savepoint. El nombre de la constraint esta en `exc.orig.diag.constraint_name`. Que la fila sea nueva (`_violated_constraint` de `tests/test_guest_org_integrity.py`): modificar dentro del savepoint un objeto ya flusheado lo deja sucio y vuelve el warning.
 - Los mappers ya estan configurados (y sus warnings ya salieron) cuando corre un test: un test de `configure_mappers()` sin warnings tiene que correr en un subprocess (ver `tests/test_guest_org_integrity.py`).
@@ -626,6 +632,7 @@ Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no expli
 
 **CI**
 
+- `direnv exec .` pisa `PYTHONPATH`: para el script de OpenAPI, `direnv exec . env PYTHONPATH=. uv run python scripts/generate_openapi.py`.
 - `codecov/patch` no es obligatorio pero los PRs lo pasan: antes de pushear, correr `pytest --cov=app --cov-report=json:<archivo>` y cruzar `missing_lines` con `git diff --unified=0 main -- app`. Su resultado es un check run (`gh api .../commits/<sha>/check-runs`), no un commit status: buscarlo en `/statuses` no lo encuentra nunca.
 
 **Schemas**

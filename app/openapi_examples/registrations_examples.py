@@ -70,6 +70,9 @@ REQUEST_EXAMPLE = {
     "created_at": "2026-12-08T21:15:00Z",
     "decided_at": None,
     "decided_by_id": None,
+    "decided_by": None,
+    "contacted_at": None,
+    "contacted_by": None,
     "guest_id": None,
     "signals": {
         "guest_id": None,
@@ -107,6 +110,14 @@ LIST_REGISTRATION_REQUESTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     **_404_REQUEST,
 }
 
+_403_NOT_ADMIN = _single(
+    403,
+    "Not an org admin",
+    "not_org_admin",
+    "Only the organization's admins decide and contact",
+    {"detail": "Organization admin privileges required."},
+)
+
 DECIDE_REGISTRATION_RESPONSES: dict[int | str, dict[str, Any]] = {
     **_single(
         200,
@@ -118,6 +129,7 @@ DECIDE_REGISTRATION_RESPONSES: dict[int | str, dict[str, Any]] = {
             "status": "approved",
             "decided_at": "2026-12-09T10:00:00Z",
             "decided_by_id": 2,
+            "decided_by": {"id": 2, "username": "rami"},
             "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
             "signals": {
                 **REQUEST_EXAMPLE["signals"],
@@ -127,6 +139,7 @@ DECIDE_REGISTRATION_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     ),
     **_401_JWT,
+    **_403_NOT_ADMIN,
     **_404_REQUEST,
     409: {
         "description": "Cannot decide",
@@ -142,6 +155,38 @@ DECIDE_REGISTRATION_RESPONSES: dict[int | str, dict[str, Any]] = {
                         "summary": "The phone's guest is banned; lift the ban first",
                         "value": {"detail": "guest_banned"},
                     },
+                }
+            }
+        },
+    },
+}
+
+CONTACT_REGISTRATION_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **_single(
+        200,
+        "Contact recorded, or already recorded",
+        "contacted",
+        "Who wrote first, and when",
+        {
+            **REQUEST_EXAMPLE,
+            "status": "approved",
+            "decided_at": "2026-12-09T10:00:00Z",
+            "decided_by_id": 2,
+            "decided_by": {"id": 2, "username": "rami"},
+            "contacted_at": "2026-12-10T21:30:00Z",
+            "contacted_by": {"id": 2, "username": "rami"},
+        },
+    ),
+    **_401_JWT,
+    **_403_NOT_ADMIN,
+    **_404_REQUEST,
+    409: {
+        "description": "Cannot mark as contacted",
+        "content": {
+            "application/json": {
+                "examples": {
+                    "not_approved": {"summary": "The request is not approved", "value": {"detail": "not_approved"}},
+                    "meetup_finalized": {"summary": "The meetup is finalized", "value": {"detail": "meetup_finalized"}},
                 }
             }
         },

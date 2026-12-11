@@ -14,8 +14,9 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
+from app.core.contact import redact_phone_in_reason
 from app.models.models import EventType
 
 # Built from the EventType enum so this never goes stale as new event types are added.
@@ -107,6 +108,10 @@ class EventLogPublic(BaseModel):
     guest: EventGuestPublic | None = None
     meetup_id: str | None = None  # UUID as string for JSON serialization
     reason: str | None = None
+
+    @field_serializer("reason")
+    def _redact(self, value: str | None) -> str | None:
+        return redact_phone_in_reason(value)
 
 
 class EventLogListResponse(BaseModel):

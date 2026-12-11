@@ -191,6 +191,25 @@ CREATE_MAZMO_GUEST_REQUEST_EXAMPLES: dict[str, Any] = {
     },
 }
 
+
+def _error_403_contact_admin_only() -> dict[int | str, dict[str, Any]]:
+    return {
+        403: {
+            "description": "Only an org admin sets contact data",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "contact_admin_only": {
+                            "summary": "Phone or Instagram sent by someone who is not an org admin",
+                            "value": {"detail": "contact_admin_only"},
+                        }
+                    }
+                }
+            },
+        }
+    }
+
+
 CREATE_MAZMO_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
     201: {
         "description": "Guest created from Mazmo profile",
@@ -208,6 +227,7 @@ CREATE_MAZMO_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
     **merge_error_responses(
         error_401_invalid_credentials(),
         error_403_not_approved(),
+        _error_403_contact_admin_only(),
         error_404_mazmo_username_not_found(),
         error_409_guest_already_exists(),
         error_422_validation_username(),
@@ -247,6 +267,7 @@ CREATE_MANUAL_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
     **merge_error_responses(
         error_401_invalid_credentials(),
         error_403_not_approved(),
+        _error_403_contact_admin_only(),
         error_404_org(),
     ),
 }
@@ -492,6 +513,7 @@ UPDATE_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
     **merge_error_responses(
         error_401_invalid_credentials(),
         error_403_not_approved(),
+        _error_403_contact_admin_only(),
         error_404_guest(),
         _error_409_phone_taken(),
         _error_422_invalid_phone(),

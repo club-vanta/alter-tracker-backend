@@ -180,13 +180,13 @@ def test_create_guest_by_mazmo_returns_201_with_mazmo_profile_data(
 
 
 def test_create_guest_by_mazmo_stores_instagram_username(
-    client: TestClient, org_staff_headers: dict, mock_mazmo_for_guests, org: Organization
+    client: TestClient, org_admin_headers: dict, mock_mazmo_for_guests, org: Organization
 ):
     """Verify that instagram_username is stored when provided."""
     resp = client.post(
         f"/organizations/{org.id}/guests/mazmo",
         json={"username": "cindydark", "instagram_username": "@cindy.dark"},
-        headers=org_staff_headers,
+        headers=org_admin_headers,
     )
     assert resp.status_code == status.HTTP_201_CREATED
     assert resp.json()["instagram_username"] == "cindy.dark"
@@ -299,12 +299,12 @@ def test_create_manual_guest_returns_201(client: TestClient, org_staff_headers: 
     assert data["mazmo_handle"] is None
 
 
-def test_create_manual_guest_stores_instagram_username(client: TestClient, org_staff_headers: dict, org: Organization):
+def test_create_manual_guest_stores_instagram_username(client: TestClient, org_admin_headers: dict, org: Organization):
     """Verify that instagram_username is stored when provided."""
     resp = client.post(
         f"/organizations/{org.id}/guests/manual",
         json={"displayname": "Sin Mazmo", "instagram_username": "@sin.mazmo"},
-        headers=org_staff_headers,
+        headers=org_admin_headers,
     )
     assert resp.status_code == status.HTTP_201_CREATED
     assert resp.json()["instagram_username"] == "sin.mazmo"
@@ -383,7 +383,7 @@ def test_link_mazmo_returns_200_and_updates_identity(
 
 
 def test_link_mazmo_preserves_instagram_username(
-    client: TestClient, org_staff_headers: dict, session: Session, mock_mazmo_for_guests, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, mock_mazmo_for_guests, org: Organization
 ):
     """Verify that linking does not touch instagram_username."""
     guest = make_guest(
@@ -392,7 +392,7 @@ def test_link_mazmo_preserves_instagram_username(
     resp = client.patch(
         f"/organizations/{org.id}/guests/{guest.id}/link-mazmo",
         json={"username": "cindydark"},
-        headers=org_staff_headers,
+        headers=org_admin_headers,
     )
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["instagram_username"] == "handle"
@@ -594,21 +594,21 @@ def test_update_guest_changes_displayname(
 
 
 def test_update_guest_changes_instagram_username(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """Verify that instagram_username can be edited."""
     guest = make_guest(session, mazmo_user_id=1, mazmo_handle="someone")
     resp = client.patch(
         f"/organizations/{org.id}/guests/{guest.id}",
         json={"instagram_username": "@new.handle"},
-        headers=org_staff_headers,
+        headers=org_admin_headers,
     )
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["instagram_username"] == "new.handle"
 
 
 def test_update_guest_can_clear_instagram_username_with_explicit_null(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """
     Verify that sending instagram_username: null clears it.
@@ -618,14 +618,14 @@ def test_update_guest_can_clear_instagram_username_with_explicit_null(
     """
     guest = make_guest(session, mazmo_user_id=1, mazmo_handle="someone", instagram_username="old.handle")
     resp = client.patch(
-        f"/organizations/{org.id}/guests/{guest.id}", json={"instagram_username": None}, headers=org_staff_headers
+        f"/organizations/{org.id}/guests/{guest.id}", json={"instagram_username": None}, headers=org_admin_headers
     )
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["instagram_username"] is None
 
 
 def test_update_guest_omitting_instagram_username_leaves_it_unchanged(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """
     Verify that NOT sending instagram_username at all leaves it untouched.
@@ -635,7 +635,7 @@ def test_update_guest_omitting_instagram_username_leaves_it_unchanged(
     """
     guest = make_guest(session, mazmo_user_id=1, mazmo_handle="someone", instagram_username="keep.this")
     resp = client.patch(
-        f"/organizations/{org.id}/guests/{guest.id}", json={"displayname": "New Name"}, headers=org_staff_headers
+        f"/organizations/{org.id}/guests/{guest.id}", json={"displayname": "New Name"}, headers=org_admin_headers
     )
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["instagram_username"] == "keep.this"

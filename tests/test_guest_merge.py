@@ -62,13 +62,13 @@ def _rsvps_of(session: Session, guest: Guest) -> list[MeetupRsvp]:
 
 
 def test_merge_moves_mazmo_identity_from_absorb(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """WHY: The web guest (keep) must end up with the Mazmo account the sync gave to the duplicate."""
     keep = _manual(session, org, "Web", phone=PHONE)
     absorb = make_guest(session, org=org, mazmo_user_id=111, mazmo_handle="alice", displayname="Alice")
 
-    resp = _merge(client, org_staff_headers, org.id, keep, absorb)
+    resp = _merge(client, org_admin_headers, org.id, keep, absorb)
 
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["id"] == str(keep.id)
@@ -80,13 +80,13 @@ def test_merge_moves_mazmo_identity_from_absorb(
 
 
 def test_merge_conflicting_mazmo_returns_409(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """WHY: Two different Mazmo accounts are two people; the merge never picks one for staff."""
     keep = make_guest(session, org=org, mazmo_user_id=111, mazmo_handle="alice")
     absorb = make_guest(session, org=org, mazmo_user_id=222, mazmo_handle="bob")
 
-    resp = _merge(client, org_staff_headers, org.id, keep, absorb)
+    resp = _merge(client, org_admin_headers, org.id, keep, absorb)
 
     assert resp.status_code == status.HTTP_409_CONFLICT
     assert resp.json()["detail"] == {"code": "merge_conflict", "field": "mazmo_user_id"}
@@ -97,13 +97,13 @@ def test_merge_conflicting_mazmo_returns_409(
 
 
 def test_merge_conflicting_phone_returns_409(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """WHY: Two different phones are two people, or a typo staff must resolve first."""
     keep = _manual(session, org, "Keep", phone=PHONE)
     absorb = _manual(session, org, "Absorb", phone="+5491155556666")
 
-    resp = _merge(client, org_staff_headers, org.id, keep, absorb)
+    resp = _merge(client, org_admin_headers, org.id, keep, absorb)
 
     assert resp.status_code == status.HTTP_409_CONFLICT
     assert resp.json()["detail"] == {"code": "merge_conflict", "field": "phone"}
@@ -112,7 +112,7 @@ def test_merge_conflicting_phone_returns_409(
 
 
 def test_merge_takes_phone_and_instagram_only_when_keep_has_none(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """WHY: keep's own data wins; absorb only fills the gaps."""
     keep = _manual(session, org, "Keep")
@@ -120,8 +120,8 @@ def test_merge_takes_phone_and_instagram_only_when_keep_has_none(
     keep_2 = _manual(session, org, "Keep 2", instagram_username="keep.ig")
     absorb_2 = _manual(session, org, "Absorb 2", instagram_username="other.ig")
 
-    assert _merge(client, org_staff_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
-    assert _merge(client, org_staff_headers, org.id, keep_2, absorb_2).status_code == status.HTTP_200_OK
+    assert _merge(client, org_admin_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+    assert _merge(client, org_admin_headers, org.id, keep_2, absorb_2).status_code == status.HTTP_200_OK
 
     session.expire_all()
     assert keep.displayname == "Keep"
@@ -130,11 +130,11 @@ def test_merge_takes_phone_and_instagram_only_when_keep_has_none(
     assert keep_2.instagram_username == "keep.ig"
 
 
-def test_merge_same_guest_returns_422(client: TestClient, org_staff_headers: dict, session: Session, org: Organization):
+def test_merge_same_guest_returns_422(client: TestClient, org_admin_headers: dict, session: Session, org: Organization):
     """WHY: Merging a guest into itself would delete it."""
     guest = _manual(session, org, "Solo")
 
-    resp = _merge(client, org_staff_headers, org.id, guest, guest)
+    resp = _merge(client, org_admin_headers, org.id, guest, guest)
 
     assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
     session.expire_all()
@@ -142,15 +142,15 @@ def test_merge_same_guest_returns_422(client: TestClient, org_staff_headers: dic
 
 
 def test_merge_guest_of_other_org_returns_404(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """WHY: Guests never cross orgs; another org's guest is invisible, name included."""
     other_org = make_org(session, name="Other Org", slug="other-org-merge")
     mine = _manual(session, org, "Mine")
     theirs = _manual(session, other_org, "Secret Name")
 
-    absorb_theirs = _merge(client, org_staff_headers, org.id, mine, theirs)
-    keep_theirs = _merge(client, org_staff_headers, org.id, theirs, mine)
+    absorb_theirs = _merge(client, org_admin_headers, org.id, mine, theirs)
+    keep_theirs = _merge(client, org_admin_headers, org.id, theirs, mine)
 
     for resp in (absorb_theirs, keep_theirs):
         assert resp.status_code == status.HTTP_404_NOT_FOUND
@@ -161,7 +161,7 @@ def test_merge_guest_of_other_org_returns_404(
 
 
 def test_merge_moves_rsvps_history_and_events(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, meetup: Meetup
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization, meetup: Meetup
 ):
     """WHY: Nothing of absorb may be lost or left pointing at no guest (event_log FK is SET NULL)."""
     keep = _manual(session, org, "Keep")
@@ -175,7 +175,7 @@ def test_merge_moves_rsvps_history_and_events(
     session.add(EventLog(event_type=EventType.CHECK_IN, org_id=org.id, guest_id=absorb.id, meetup_id=meetup.id))
     session.flush()
 
-    resp = _merge(client, org_staff_headers, org.id, keep, absorb)
+    resp = _merge(client, org_admin_headers, org.id, keep, absorb)
 
     assert resp.status_code == status.HTTP_200_OK
     [rsvp] = _rsvps_of(session, keep)
@@ -191,7 +191,7 @@ def test_merge_moves_rsvps_history_and_events(
 
 
 def test_merge_keep_without_checkin_absorb_with_checkin(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, meetup: Meetup
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization, meetup: Meetup
 ):
     """
     Verify the checked-in row survives with its arrival data and absorbs keep's.
@@ -214,7 +214,7 @@ def test_merge_keep_without_checkin_absorb_with_checkin(
         guest_type="INVITED",
     )
 
-    assert _merge(client, org_staff_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+    assert _merge(client, org_admin_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
 
     [rsvp] = _rsvps_of(session, keep)
     assert rsvp.has_arrived is True
@@ -228,7 +228,7 @@ def test_merge_keep_without_checkin_absorb_with_checkin(
 
 
 def test_merge_shared_meetup_without_checkins_keeps_keep_row(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, meetup: Meetup
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization, meetup: Meetup
 ):
     """WHY: A cancelled MAZMO row must not beat an active WEB one, or the sync would cancel the approved RSVP."""
     keep = make_guest(session, org=org, mazmo_user_id=111, mazmo_handle="alice")
@@ -236,7 +236,7 @@ def test_merge_shared_meetup_without_checkins_keeps_keep_row(
     make_rsvp(session, meetup=meetup, guest=keep, source=RsvpSource.MAZMO, cancelled_rsvp=True, rsvp_time=T)
     make_rsvp(session, meetup=meetup, guest=absorb, source=RsvpSource.WEB, rsvp_time=T + timedelta(days=1))
 
-    assert _merge(client, org_staff_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+    assert _merge(client, org_admin_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
 
     [rsvp] = _rsvps_of(session, keep)
     assert rsvp.rsvp_time == T
@@ -245,7 +245,7 @@ def test_merge_shared_meetup_without_checkins_keeps_keep_row(
 
 
 def test_merge_shared_meetup_both_active_prefers_mazmo(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, meetup: Meetup
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization, meetup: Meetup
 ):
     """WHY: An active MAZMO RSVP puts Mazmo in charge of cancellations again."""
     keep = make_guest(session, org=org, mazmo_user_id=111, mazmo_handle="alice")
@@ -253,7 +253,7 @@ def test_merge_shared_meetup_both_active_prefers_mazmo(
     make_rsvp(session, meetup=meetup, guest=keep, source=RsvpSource.MAZMO)
     make_rsvp(session, meetup=meetup, guest=absorb, source=RsvpSource.WEB)
 
-    assert _merge(client, org_staff_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+    assert _merge(client, org_admin_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
 
     [rsvp] = _rsvps_of(session, keep)
     assert rsvp.cancelled_rsvp is False
@@ -261,7 +261,7 @@ def test_merge_shared_meetup_both_active_prefers_mazmo(
 
 
 def test_merge_both_checked_in_keeps_earliest_arrival(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, meetup: Meetup
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization, meetup: Meetup
 ):
     """WHY: The person arrived once, at the earliest recorded time."""
     keep = _manual(session, org, "Keep")
@@ -271,7 +271,7 @@ def test_merge_both_checked_in_keeps_earliest_arrival(
     )
     make_rsvp(session, meetup=meetup, guest=absorb, has_arrived=True, arrival_time=T, arrival_order=2)
 
-    assert _merge(client, org_staff_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+    assert _merge(client, org_admin_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
 
     [rsvp] = _rsvps_of(session, keep)
     assert rsvp.arrival_time == T
@@ -279,7 +279,7 @@ def test_merge_both_checked_in_keeps_earliest_arrival(
 
 
 def test_merge_moves_ban_to_keep(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, admin_user: User
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization, admin_user: User
 ):
     """WHY: A ban must follow the person; otherwise the merge would unban them."""
     keep = _manual(session, org, "Keep")
@@ -287,7 +287,7 @@ def test_merge_moves_ban_to_keep(
     ban = make_ban(session, org=org, guest=absorb, banned_by=admin_user, reason="Rompio reglas")
     banned_at = ban.banned_at
 
-    assert _merge(client, org_staff_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+    assert _merge(client, org_admin_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
 
     session.expire_all()
     [moved] = session.exec(select(OrganizationBan).where(OrganizationBan.org_id == org.id)).all()
@@ -297,7 +297,7 @@ def test_merge_moves_ban_to_keep(
 
 
 def test_merge_both_banned_keeps_oldest_and_appends_reason(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, admin_user: User
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization, admin_user: User
 ):
     """WHY: One ban per guest and org; the oldest date stays and no reason is lost (up to the 500 limit)."""
     keep = _manual(session, org, "Keep")
@@ -308,7 +308,7 @@ def test_merge_both_banned_keeps_oldest_and_appends_reason(
     absorb_ban.banned_at = T - timedelta(days=1)
     session.flush()
 
-    assert _merge(client, org_staff_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+    assert _merge(client, org_admin_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
 
     session.expire_all()
     [ban] = session.exec(select(OrganizationBan).where(OrganizationBan.org_id == org.id)).all()
@@ -320,14 +320,14 @@ def test_merge_both_banned_keeps_oldest_and_appends_reason(
 
 
 def test_merge_writes_guests_merged_event(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, staff_user: User
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization, staff_user: User
 ):
     """WHY: The audit entry must be enough to undo the merge by hand, without leaking the phone."""
     keep = _manual(session, org, "Keep")
     absorb = _manual(session, org, "Absorb", phone=PHONE)
     absorb_id = absorb.id
 
-    assert _merge(client, org_staff_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+    assert _merge(client, org_admin_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
 
     [event] = session.exec(select(EventLog).where(EventLog.event_type == EventType.GUESTS_MERGED)).all()
     assert event.org_id == org.id
@@ -350,7 +350,7 @@ def test_merge_returns_401_without_auth(client: TestClient, session: Session, or
     assert resp.status_code == status.HTTP_401_UNAUTHORIZED
 
 
-def test_merge_waits_for_org_lock(client: TestClient, org_staff_headers: dict, session: Session, org: Organization):
+def test_merge_waits_for_org_lock(client: TestClient, org_admin_headers: dict, session: Session, org: Organization):
     """WHY: A merge in the middle of a sync of the same org could lose RSVPs or hit FK errors."""
     keep = _manual(session, org, "Keep")
     absorb = _manual(session, org, "Absorb")
@@ -360,7 +360,7 @@ def test_merge_waits_for_org_lock(client: TestClient, org_staff_headers: dict, s
         session.execute(text("SET LOCAL lock_timeout = '200ms'"))
 
         with pytest.raises(OperationalError), session.begin_nested():
-            _merge(client, org_staff_headers, org.id, keep, absorb)
+            _merge(client, org_admin_headers, org.id, keep, absorb)
     finally:
         conn.rollback()
         conn.close()
@@ -371,7 +371,7 @@ def test_merge_waits_for_org_lock(client: TestClient, org_staff_headers: dict, s
 
 def test_sync_after_merge_keeps_rsvp_on_keep(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     admin_headers: dict,
     session: Session,
     org: Organization,
@@ -389,7 +389,7 @@ def test_sync_after_merge_keeps_rsvp_on_keep(
     make_rsvp(session, meetup=meetup, guest=absorb, source=RsvpSource.MAZMO)
     make_rsvp(session, meetup=meetup, guest=keep, source=RsvpSource.WEB)
 
-    assert _merge(client, org_staff_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+    assert _merge(client, org_admin_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
     resp = client.post(f"/organizations/{org.id}/meetups/{meetup.id}/sync", headers=admin_headers)
     assert resp.status_code == status.HTTP_200_OK
 
@@ -405,7 +405,7 @@ def test_sync_after_merge_keeps_rsvp_on_keep(
 
 def test_merge_moves_registration_requests_to_keep(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     session: Session,
     org: Organization,
     meetup: Meetup,
@@ -420,7 +420,7 @@ def test_merge_moves_registration_requests_to_keep(
     session.add(request)
     session.flush()
 
-    assert _merge(client, org_staff_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+    assert _merge(client, org_admin_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
 
     session.expire_all()
     stored = session.get(RegistrationRequest, request.id)
@@ -429,7 +429,7 @@ def test_merge_moves_registration_requests_to_keep(
 
 
 def test_merge_shared_meetup_keeps_payment_and_guest_type_of_deleted_row(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, meetup: Meetup, staff_user: User
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization, meetup: Meetup, staff_user: User
 ):
     """WHY: A payment or an INVITED category recorded on the absorbed row must not be lost by the merge."""
     keep = make_guest(session, org=org, mazmo_user_id=111, mazmo_handle="alice")
@@ -446,7 +446,7 @@ def test_merge_shared_meetup_keeps_payment_and_guest_type_of_deleted_row(
         guest_type="INVITED",
     )
 
-    assert _merge(client, org_staff_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+    assert _merge(client, org_admin_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
 
     [rsvp] = _rsvps_of(session, keep)
     assert rsvp.source == "MAZMO"
@@ -454,3 +454,14 @@ def test_merge_shared_meetup_keeps_payment_and_guest_type_of_deleted_row(
     assert rsvp.paid_at == T
     assert rsvp.paid_by_id == staff_user.id
     assert rsvp.guest_type == "INVITED"
+
+
+def test_merge_by_staff_returns_403(client: TestClient, org_staff_headers: dict, session: Session, org: Organization):
+    keep = make_guest(session, org=org, mazmo_user_id=None, mazmo_handle=None, displayname="Una")
+    absorb = make_guest(session, org=org, mazmo_user_id=None, mazmo_handle=None, displayname="Otra")
+
+    resp = client.post(
+        f"/organizations/{org.id}/guests/{keep.id}/merge", json={"absorb_id": str(absorb.id)}, headers=org_staff_headers
+    )
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN

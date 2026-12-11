@@ -50,6 +50,7 @@ select = [
 # B008 — Depends in argument defaults — this is a false positive for FastAPI. Ruff doesn't know that FastAPI specifically relies on this pattern.
 "app/routers/*" = ["B008"]
 "app/core/deps.py" = ["B008"]
+"app/core/contact.py" = ["B008"]
 
 [tool.basedpyright]
 venvPath = "."

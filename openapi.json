@@ -3162,7 +3162,7 @@
           "guests"
         ],
         "summary": "Create a guest by Mazmo username",
-        "description": "Register a guest in this organization using their Mazmo username handle.\n\nLooks up the canonical Mazmo user ID and profile data automatically,\nso staff at the door only need to know the handle (e.g. \"cindydark\").\n\nAlso upserts the account's MazmoProfile (avatar, age, gender,\npronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup\nresponse - same commit as the Guest and EventLog(GUEST_CREATED, ...)\nrows, no extra call to Mazmo. The profile may already exist when\nanother organization has a guest with the same Mazmo account; an\naccount Mazmo anonymized keeps its last known avatar, age, gender\nand pronoun.\n\nReturns 404 if the organization does not exist or the username doesn't exist on Mazmo.\nReturns 409 if that mazmo_user_id is already registered in this organization.\nReturns 504 if Mazmo is unreachable.",
+        "description": "Register a guest in this organization using their Mazmo username handle.\n\nLooks up the canonical Mazmo user ID and profile data automatically,\nso staff at the door only need to know the handle (e.g. \"cindydark\").\n\nAlso upserts the account's MazmoProfile (avatar, age, gender,\npronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup\nresponse - same commit as the Guest and EventLog(GUEST_CREATED, ...)\nrows, no extra call to Mazmo. The profile may already exist when\nanother organization has a guest with the same Mazmo account; an\naccount Mazmo anonymized keeps its last known avatar, age, gender\nand pronoun.\n\nReturns 404 if the organization does not exist or the username doesn't exist on Mazmo.\nReturns 409 if that mazmo_user_id is already registered in this organization.\nReturns 403 \"contact_admin_only\" if an instagram_username is sent by someone\nwho is not an org admin.\nReturns 504 if Mazmo is unreachable.",
         "operationId": "create_guest_from_mazmo_organizations__org_id__guests_mazmo_post",
         "security": [
           {
@@ -3267,6 +3267,12 @@
                     "value": {
                       "detail": "Your account has been disabled."
                     }
+                  },
+                  "contact_admin_only": {
+                    "summary": "Phone or Instagram sent by someone who is not an org admin",
+                    "value": {
+                      "detail": "contact_admin_only"
+                    }
                   }
                 }
               }
@@ -3360,7 +3366,7 @@
           "guests"
         ],
         "summary": "Create a guest without a Mazmo account",
-        "description": "Register a guest in this organization who does not have a Mazmo account.\n\nNo dedup check is performed: there is no external identifier to\ndeduplicate against, so two guests with the same displayname can\ncoexist. Use PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo\nlater if this guest turns out to have (or creates) a Mazmo account.\n\nReturns 404 if the organization does not exist.",
+        "description": "Register a guest in this organization who does not have a Mazmo account.\n\nNo dedup check is performed: there is no external identifier to\ndeduplicate against, so two guests with the same displayname can\ncoexist. Use PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo\nlater if this guest turns out to have (or creates) a Mazmo account.\n\nReturns 404 if the organization does not exist, 403 \"contact_admin_only\"\nif an instagram_username is sent by someone who is not an org admin.",
         "operationId": "create_manual_guest_organizations__org_id__guests_manual_post",
         "security": [
           {
@@ -3463,6 +3469,12 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "contact_admin_only": {
+                    "summary": "Phone or Instagram sent by someone who is not an org admin",
+                    "value": {
+                      "detail": "contact_admin_only"
                     }
                   }
                 }
@@ -3941,7 +3953,7 @@
           "guests"
         ],
         "summary": "Edit a guest's displayname, Instagram handle and/or phone",
-        "description": "Edit a guest's displayname, instagram_username and/or phone.\n\nA key omitted from the request body is left untouched. A key sent\nexplicitly as null clears it - but only for instagram_username and phone.\ndisplayname is typed str | None on the request schema, so the schema\nitself accepts {\"displayname\": null} without a 422; it is this\nfunction's own guard (payload.displayname is not None) that silently\nignores an explicit null for displayname instead of clearing it,\nbecause Guest.displayname is non-nullable and cannot actually be\ncleared. This distinction uses payload.model_fields_set, since\npayload.instagram_username is None in both the \"omitted\" and\n\"explicitly cleared\" cases.\n\nmazmo_user_id and mazmo_handle cannot be changed here - use\nlink-mazmo/unlink-mazmo for that.\n\nA real displayname change (new value differs from the current one)\nwrites a GuestDisplaynameHistory row (source=MANUAL_EDIT) and an\nEventLog(GUEST_DISPLAYNAME_CHANGED) entry, in the same commit as the\nguest update. Omitting displayname, or \"changing\" it to its current\nvalue, writes neither - only a real change is audited.\n\nphone is normalized to E.164 (422 \"invalid_phone\" if it is not a\nusable number). A real change (or clearing it) takes the org lock\nfirst, so it never races an approval creating a guest with the same\nnumber, then answers 409 phone_taken with the owner's id if another\nguest of the org has it, and writes EventLog(GUEST_PHONE_CHANGED)\nwith the number masked. The same number in another format is no change.",
+        "description": "Edit a guest's displayname, instagram_username and/or phone.\n\nA key omitted from the request body is left untouched. A key sent\nexplicitly as null clears it - but only for instagram_username and phone.\ndisplayname is typed str | None on the request schema, so the schema\nitself accepts {\"displayname\": null} without a 422; it is this\nfunction's own guard (payload.displayname is not None) that silently\nignores an explicit null for displayname instead of clearing it,\nbecause Guest.displayname is non-nullable and cannot actually be\ncleared. This distinction uses payload.model_fields_set, since\npayload.instagram_username is None in both the \"omitted\" and\n\"explicitly cleared\" cases.\n\nmazmo_user_id and mazmo_handle cannot be changed here - use\nlink-mazmo/unlink-mazmo for that.\n\nA real displayname change (new value differs from the current one)\nwrites a GuestDisplaynameHistory row (source=MANUAL_EDIT) and an\nEventLog(GUEST_DISPLAYNAME_CHANGED) entry, in the same commit as the\nguest update. Omitting displayname, or \"changing\" it to its current\nvalue, writes neither - only a real change is audited.\n\nphone is normalized to E.164 (422 \"invalid_phone\" if it is not a\nusable number). A real change (or clearing it) takes the org lock\nfirst, so it never races an approval creating a guest with the same\nnumber, then answers 409 phone_taken with the owner's id if another\nguest of the org has it, and writes EventLog(GUEST_PHONE_CHANGED)\nwith the number masked. The same number in another format is no change.\n\nSending the phone or instagram_username key at all (null clears) takes an\norg admin: 403 \"contact_admin_only\".",
         "operationId": "update_guest_organizations__org_id__guests__guest_id__patch",
         "security": [
           {
@@ -4065,6 +4077,12 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "contact_admin_only": {
+                    "summary": "Phone or Instagram sent by someone who is not an org admin",
+                    "value": {
+                      "detail": "contact_admin_only"
                     }
                   }
                 }
@@ -8161,10 +8179,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
           },
           {
             "name": "since",
@@ -8516,10 +8534,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
           },
           {
             "name": "since",
@@ -8767,10 +8785,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
           },
           {
             "name": "since",
@@ -9079,10 +9097,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
           },
           {
             "name": "since",
@@ -13157,7 +13175,7 @@
           "registration-requests"
         ],
         "summary": "Approve a registration request: the person goes on the list",
-        "description": "Approve a pending request, under the org lock: the guest with that\nphone (created from the alias if none) gets a WEB RSVP to the meetup.\n\n409 \"already_decided\" if another staff member decided it first,\n\"meetup_finalized\" after the night, \"guest_banned\" if the phone's\nguest is banned (lift the ban first). 404 if the request is not of\nthis org and meetup.",
+        "description": "Approve a pending request, under the org lock: the guest with that\nphone (created from the alias if none) gets a WEB RSVP to the meetup.\n\n409 \"already_decided\" if another admin decided it first,\n\"meetup_finalized\" after the night, \"guest_banned\" if the phone's\nguest is banned (lift the ban first). 404 if the request is not of\nthis org and meetup.",
         "operationId": "approve_registration_request_organizations__org_id__meetups__meetup_id__registration_requests__request_id__approve_post",
         "security": [
           {
@@ -13216,6 +13234,10 @@
                       "created_at": "2026-12-08T21:15:00Z",
                       "decided_at": "2026-12-09T10:00:00Z",
                       "decided_by_id": 2,
+                      "decided_by": {
+                        "id": 2,
+                        "username": "rami"
+                      },
                       "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
                       "signals": {
                         "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
@@ -13239,6 +13261,21 @@
                     "summary": "Missing or invalid JWT",
                     "value": {
                       "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an org admin",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_org_admin": {
+                    "summary": "Only the organization's admins decide and contact",
+                    "value": {
+                      "detail": "Organization admin privileges required."
                     }
                   }
                 }
@@ -13365,6 +13402,10 @@
                       "created_at": "2026-12-08T21:15:00Z",
                       "decided_at": "2026-12-09T10:00:00Z",
                       "decided_by_id": 2,
+                      "decided_by": {
+                        "id": 2,
+                        "username": "rami"
+                      },
                       "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
                       "signals": {
                         "guest_id": "bb22cc33-dd44-4e55-8f66-0077889900aa",
@@ -13388,6 +13429,21 @@
                     "summary": "Missing or invalid JWT",
                     "value": {
                       "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an org admin",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_org_admin": {
+                    "summary": "Only the organization's admins decide and contact",
+                    "value": {
+                      "detail": "Organization admin privileges required."
                     }
                   }
                 }
@@ -13430,6 +13486,171 @@
                     "summary": "The phone's guest is banned; lift the ban first",
                     "value": {
                       "detail": "guest_banned"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/meetups/{meetup_id}/registration-requests/{request_id}/contacted": {
+      "post": {
+        "tags": [
+          "registration-requests"
+        ],
+        "summary": "Record that an admin wrote to the approved person (org admin only)",
+        "description": "Keep who wrote to an approved request first, and when. Repeating it\nchanges nothing and answers 200.\n\n409 \"not_approved\" for any other status, \"meetup_finalized\" after the\nnight. 404 if the request is not of this org and meetup.",
+        "operationId": "mark_registration_request_contacted_organizations__org_id__meetups__meetup_id__registration_requests__request_id__contacted_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "meetup_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Meetup Id"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Request Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Contact recorded, or already recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationRequestOut"
+                },
+                "examples": {
+                  "contacted": {
+                    "summary": "Who wrote first, and when",
+                    "value": {
+                      "id": "aa11bb22-cc33-4d44-8e55-ff6677889900",
+                      "alias": "Lu",
+                      "phone": "+5491144445555",
+                      "referred_by": "Caro",
+                      "status": "approved",
+                      "created_at": "2026-12-08T21:15:00Z",
+                      "decided_at": "2026-12-09T10:00:00Z",
+                      "decided_by_id": 2,
+                      "decided_by": {
+                        "id": 2,
+                        "username": "rami"
+                      },
+                      "contacted_at": "2026-12-10T21:30:00Z",
+                      "contacted_by": {
+                        "id": 2,
+                        "username": "rami"
+                      },
+                      "signals": {
+                        "guest_banned": false,
+                        "already_rsvped": false,
+                        "previous_requests": 1,
+                        "previous_rejected": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_credentials": {
+                    "summary": "Missing or invalid JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an org admin",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_org_admin": {
+                    "summary": "Only the organization's admins decide and contact",
+                    "value": {
+                      "detail": "Organization admin privileges required."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meetup or request not found in this organization",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_found": {
+                    "summary": "Same answer for another org, another meetup or a missing id",
+                    "value": {
+                      "detail": "Cannot find meetup f1e2d3c4-b5a6-4789-9abc-def012345678 in this organization. List the meetup's requests via GET /organizations/{org_id}/meetups/f1e2d3c4-b5a6-4789-9abc-def012345678/registration-requests."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Cannot mark as contacted",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_approved": {
+                    "summary": "The request is not approved",
+                    "value": {
+                      "detail": "not_approved"
+                    }
+                  },
+                  "meetup_finalized": {
+                    "summary": "The meetup is finalized",
+                    "value": {
+                      "detail": "meetup_finalized"
                     }
                   }
                 }
@@ -17246,7 +17467,14 @@
             "title": "Alias"
           },
           "phone": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Phone"
           },
           "referred_by": {
@@ -17291,6 +17519,38 @@
             ],
             "title": "Decided By Id"
           },
+          "decided_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckedInByPublic"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contacted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contacted At"
+          },
+          "contacted_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckedInByPublic"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "guest_id": {
             "anyOf": [
               {
@@ -17317,6 +17577,9 @@
           "created_at",
           "decided_at",
           "decided_by_id",
+          "decided_by",
+          "contacted_at",
+          "contacted_by",
           "guest_id",
           "signals"
         ],
