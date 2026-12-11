@@ -36,7 +36,7 @@ from app.core.config import Settings, get_settings
 from app.core.contact import contact_scope
 from app.core.database import get_session
 from app.core.db_errors import violated_constraint
-from app.core.deps import can_see_contact, get_org_member
+from app.core.deps import can_see_contact, get_org_admin, get_org_member
 from app.models.models import (
     EventLog,
     EventType,
@@ -866,7 +866,7 @@ async def merge_guest(
     keep_id: uuid.UUID,
     payload: Annotated[MergeGuestsRequest, Body(openapi_examples=MERGE_GUESTS_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_member),
+    staff: User = Depends(get_org_admin),
 ) -> Guest:
     """
     Move everything of absorb_id to keep_id and delete absorb_id, in one commit.

@@ -161,7 +161,7 @@ def test_update_guest_displayname_creates_eventlog_entry(
 
 
 def test_update_guest_without_displayname_field_creates_no_history_row(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """Verify omitting displayname from the request body writes no history row."""
     guest = make_guest(session, mazmo_user_id=3, mazmo_handle="untouched", displayname="Kept Name")
@@ -169,7 +169,7 @@ def test_update_guest_without_displayname_field_creates_no_history_row(
     resp = client.patch(
         f"/organizations/{org.id}/guests/{guest.id}",
         json={"instagram_username": "new.handle"},
-        headers=org_staff_headers,
+        headers=org_admin_headers,
     )
 
     assert resp.status_code == status.HTTP_200_OK

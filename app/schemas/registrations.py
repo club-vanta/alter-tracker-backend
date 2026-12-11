@@ -8,6 +8,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstr
 
 from app.core.contact import contact_value
 from app.models.models import RegistrationStatus
+from app.schemas.guests import CheckedInByPublic
 
 
 def _blank_to_none(value: object) -> object:
@@ -58,6 +59,9 @@ class RegistrationRequestOut(BaseModel):
     created_at: datetime
     decided_at: datetime | None
     decided_by_id: int | None
+    decided_by: CheckedInByPublic | None
+    contacted_at: datetime | None
+    contacted_by: CheckedInByPublic | None
     guest_id: uuid.UUID | None
     signals: RegistrationSignalsPublic
 

@@ -32,6 +32,7 @@ from app.models.models import (
     RegistrationRequest,
     RegistrationStatus,
     RsvpSource,
+    User,
 )
 from app.services.api_tokens import TokenPrincipal
 from app.services.org_lock import lock_org
@@ -51,6 +52,10 @@ class AlreadyDecidedError(Exception):
 
 class MeetupFinalizedError(Exception):
     """The request's meetup is finalized: nobody is added to its list anymore."""
+
+
+class NotApprovedError(Exception):
+    """Only an approved request has someone to write to."""
 
 
 class GuestBannedError(Exception):
@@ -239,7 +244,7 @@ def list_requests(
     return list(zip(requests, _signals(session, org_id, requests), strict=True))
 
 
-def _get_request(
+def _find_request(
     session: Session, org_id: uuid.UUID, meetup_id: uuid.UUID, request_id: uuid.UUID
 ) -> RegistrationRequest:
     request = session.exec(
@@ -251,6 +256,14 @@ def _get_request(
     ).first()
     if request is None:
         raise RequestNotFoundError(str(request_id))
+    return request
+
+
+def _get_request(
+    session: Session, org_id: uuid.UUID, meetup_id: uuid.UUID, request_id: uuid.UUID
+) -> RegistrationRequest:
+    """The request, only while it is still pending."""
+    request = _find_request(session, org_id, meetup_id, request_id)
     if request.status != RegistrationStatus.PENDING:
         raise AlreadyDecidedError(str(request_id))
     return request
@@ -375,6 +388,56 @@ def reject_request(
     session.commit()
     session.refresh(request)
     return request
+
+
+def mark_contacted(
+    session: Session, *, org_id: uuid.UUID, meetup_id: uuid.UUID, request_id: uuid.UUID, actor_id: int, now: datetime
+) -> RegistrationRequest:
+    """
+    Record that actor_id wrote to the approved person, and commit.
+
+    Only the first time counts: the guarded write keeps who got there first,
+    and later calls change nothing. RequestNotFoundError, NotApprovedError,
+    MeetupFinalizedError.
+    """
+    request = _find_request(session, org_id, meetup_id, request_id)
+    if request.status != RegistrationStatus.APPROVED:
+        raise NotApprovedError(str(request_id))
+    # FOR SHARE: finalize takes it FOR UPDATE, so it cannot finalize under us.
+    meetup = session.exec(select(Meetup).where(Meetup.id == meetup_id).with_for_update(read=True)).one()
+    if meetup.is_finalized:
+        raise MeetupFinalizedError(str(meetup_id))
+    first = session.exec(
+        update(RegistrationRequest)
+        .where(col(RegistrationRequest.id) == request_id)
+        .where(col(RegistrationRequest.contacted_at).is_(None))
+        .values(contacted_by_id=actor_id, contacted_at=now)
+        .returning(col(RegistrationRequest.id))
+    ).first()
+    if first is not None:
+        session.add(
+            EventLog(
+                event_type=EventType.REGISTRATION_CONTACTED,
+                org_id=org_id,
+                actor_id=actor_id,
+                meetup_id=meetup_id,
+                guest_id=request.guest_id,
+                timestamp=now,
+                reason=f"Registration request {request.id} contacted",
+            )
+        )
+    session.commit()
+    session.refresh(request)
+    return request
+
+
+def request_users(session: Session, requests: Sequence[RegistrationRequest]) -> dict[int, User]:
+    """The users who decided or contacted any of requests, by id, in one query."""
+    ids = {i for r in requests for i in (r.decided_by_id, r.contacted_by_id) if i is not None}
+    if not ids:
+        return {}
+    users = session.exec(select(User).where(col(User.id).in_(ids))).all()
+    return {user.id: user for user in users if user.id is not None}
 
 
 def pending_requests_counts(session: Session, meetup_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:

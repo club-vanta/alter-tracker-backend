@@ -256,7 +256,7 @@ def test_routes_return_401_without_auth(client: TestClient, session: Session, op
 
 def test_approve_creates_guest_and_web_rsvp(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     session: Session,
     org: Organization,
     open_meetup: Meetup,
@@ -267,7 +267,7 @@ def test_approve_creates_guest_and_web_rsvp(
     request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE, alias="Lu", created_at=T)
     request_id = request.id
 
-    resp = _approve(client, org_staff_headers, request)
+    resp = _approve(client, org_admin_headers, request)
 
     assert resp.status_code == status.HTTP_200_OK
     body = resp.json()
@@ -302,7 +302,7 @@ def test_approve_creates_guest_and_web_rsvp(
 
 def test_approve_reuses_guest_with_that_phone(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     session: Session,
     org: Organization,
     open_meetup: Meetup,
@@ -312,7 +312,7 @@ def test_approve_reuses_guest_with_that_phone(
     guest = _manual(session, org)
     request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE)
 
-    assert _approve(client, org_staff_headers, request).status_code == status.HTTP_200_OK
+    assert _approve(client, org_admin_headers, request).status_code == status.HTTP_200_OK
 
     assert [g.id for g in _guests_with_phone(session, org)] == [guest.id]
     assert session.get(MeetupRsvp, (open_meetup.id, guest.id)) is not None
@@ -320,7 +320,7 @@ def test_approve_reuses_guest_with_that_phone(
 
 def test_approve_reactivates_cancelled_rsvp_as_web(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     session: Session,
     org: Organization,
     open_meetup: Meetup,
@@ -331,7 +331,7 @@ def test_approve_reactivates_cancelled_rsvp_as_web(
     make_rsvp(session, meetup=open_meetup, guest=guest, source=RsvpSource.MAZMO, cancelled_rsvp=True, has_paid=True)
     request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE)
 
-    assert _approve(client, org_staff_headers, request).status_code == status.HTTP_200_OK
+    assert _approve(client, org_admin_headers, request).status_code == status.HTTP_200_OK
 
     session.expire_all()
     rsvp = session.get(MeetupRsvp, (open_meetup.id, guest.id))
@@ -344,7 +344,7 @@ def test_approve_reactivates_cancelled_rsvp_as_web(
 
 def test_approve_leaves_active_rsvp_untouched(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     session: Session,
     org: Organization,
     open_meetup: Meetup,
@@ -355,7 +355,7 @@ def test_approve_leaves_active_rsvp_untouched(
     make_rsvp(session, meetup=open_meetup, guest=guest, source=RsvpSource.MAZMO, rsvp_time=T)
     request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE)
 
-    resp = _approve(client, org_staff_headers, request)
+    resp = _approve(client, org_admin_headers, request)
 
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["status"] == "approved"
@@ -368,7 +368,7 @@ def test_approve_leaves_active_rsvp_untouched(
 
 def test_approve_banned_guest_returns_409(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     session: Session,
     org: Organization,
     open_meetup: Meetup,
@@ -381,7 +381,7 @@ def test_approve_banned_guest_returns_409(
     request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE)
     request_id = request.id
 
-    resp = _approve(client, org_staff_headers, request)
+    resp = _approve(client, org_admin_headers, request)
 
     assert resp.status_code == status.HTTP_409_CONFLICT
     assert resp.json() == {"detail": "guest_banned"}
@@ -393,7 +393,7 @@ def test_approve_banned_guest_returns_409(
 
 
 def test_approve_on_finalized_meetup_returns_409(
-    client: TestClient, org_staff_headers: dict, session: Session, open_meetup: Meetup, token: OrgApiToken
+    client: TestClient, org_admin_headers: dict, session: Session, open_meetup: Meetup, token: OrgApiToken
 ):
     """WHY: After the night, nobody is added to its list."""
     request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE)
@@ -401,21 +401,21 @@ def test_approve_on_finalized_meetup_returns_409(
     session.add(open_meetup)
     session.flush()
 
-    resp = _approve(client, org_staff_headers, request)
+    resp = _approve(client, org_admin_headers, request)
 
     assert resp.status_code == status.HTTP_409_CONFLICT
     assert resp.json() == {"detail": "meetup_finalized"}
 
 
 def test_decide_twice_returns_409(
-    client: TestClient, org_staff_headers: dict, session: Session, open_meetup: Meetup, token: OrgApiToken
+    client: TestClient, org_admin_headers: dict, session: Session, open_meetup: Meetup, token: OrgApiToken
 ):
     """WHY: Two staff deciding the same request: the second one learns it was already decided."""
     request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE)
 
-    assert _approve(client, org_staff_headers, request).status_code == status.HTTP_200_OK
-    again = _approve(client, org_staff_headers, request)
-    reject = _reject(client, org_staff_headers, request)
+    assert _approve(client, org_admin_headers, request).status_code == status.HTTP_200_OK
+    again = _approve(client, org_admin_headers, request)
+    reject = _reject(client, org_admin_headers, request)
 
     assert again.status_code == reject.status_code == status.HTTP_409_CONFLICT
     assert again.json() == reject.json() == {"detail": "already_decided"}
@@ -423,7 +423,7 @@ def test_decide_twice_returns_409(
 
 def test_approve_with_wrong_meetup_or_org_returns_404(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     session: Session,
     org: Organization,
     open_meetup: Meetup,
@@ -434,11 +434,11 @@ def test_approve_with_wrong_meetup_or_org_returns_404(
     request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE)
     other_org = make_org(session, name="Other Org", slug="other-org-approve")
     outsider = make_user(session, username="outsider")
-    make_org_member(session, org=other_org, user=outsider, role=OrgRole.STAFF)
+    make_org_member(session, org=other_org, user=outsider, role=OrgRole.ADMIN)
     their_meetup = make_meetup(session, org=other_org, mazmo_meetup_url="https://mazmo.net/c/theirs-3")
     outsider_headers = get_auth_headers(client, "outsider", "a-very-secure-passphrase")
 
-    wrong_meetup = _approve(client, org_staff_headers, request, meetup_id=other_meetup.id)
+    wrong_meetup = _approve(client, org_admin_headers, request, meetup_id=other_meetup.id)
     wrong_org = _approve(client, outsider_headers, request, org_id=other_org.id, meetup_id=their_meetup.id)
 
     assert wrong_meetup.status_code == wrong_org.status_code == status.HTTP_404_NOT_FOUND
@@ -447,7 +447,7 @@ def test_approve_with_wrong_meetup_or_org_returns_404(
 
 def test_reject_only_changes_status(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     session: Session,
     org: Organization,
     open_meetup: Meetup,
@@ -458,7 +458,7 @@ def test_reject_only_changes_status(
     request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE)
     request_id = request.id
 
-    resp = _reject(client, org_staff_headers, request)
+    resp = _reject(client, org_admin_headers, request)
 
     assert resp.status_code == status.HTTP_200_OK
     session.expire_all()
@@ -474,7 +474,7 @@ def test_reject_only_changes_status(
 
 def test_two_approvals_same_phone_create_one_guest(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     session: Session,
     org: Organization,
     open_meetup: Meetup,
@@ -485,8 +485,8 @@ def test_two_approvals_same_phone_create_one_guest(
     first = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE)
     second = make_registration_request(session, meetup=second_meetup, token=token, phone=PHONE)
 
-    assert _approve(client, org_staff_headers, first).status_code == status.HTTP_200_OK
-    assert _approve(client, org_staff_headers, second).status_code == status.HTTP_200_OK
+    assert _approve(client, org_admin_headers, first).status_code == status.HTTP_200_OK
+    assert _approve(client, org_admin_headers, second).status_code == status.HTTP_200_OK
 
     [guest] = _guests_with_phone(session, org)
     rsvps = session.exec(select(MeetupRsvp).where(MeetupRsvp.guest_id == guest.id)).all()
@@ -495,7 +495,7 @@ def test_two_approvals_same_phone_create_one_guest(
 
 def test_approve_waits_for_org_lock(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     session: Session,
     org: Organization,
     open_meetup: Meetup,
@@ -510,7 +510,7 @@ def test_approve_waits_for_org_lock(
         session.execute(text("SET LOCAL lock_timeout = '200ms'"))
 
         with pytest.raises(OperationalError), session.begin_nested():
-            _approve(client, org_staff_headers, request)
+            _approve(client, org_admin_headers, request)
     finally:
         conn.rollback()
         conn.close()
@@ -539,3 +539,118 @@ def test_decide_guard_refuses_request_decided_after_it_was_read(
 
     with pytest.raises(AlreadyDecidedError):
         _decide(session, request.id, RegistrationStatus.APPROVED, staff_user.id, datetime.now(UTC))
+
+
+# -- Only admins decide --
+
+
+@pytest.mark.parametrize("action", ["approve", "reject", "contacted"])
+def test_staff_cannot_decide_or_mark_a_request(
+    client: TestClient,
+    org_staff_headers: dict,
+    session: Session,
+    open_meetup: Meetup,
+    token: OrgApiToken,
+    action: str,
+):
+    request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE, status="approved")
+
+    resp = client.post(f"{_base(request.org_id, request.meetup_id)}/{request.id}/{action}", headers=org_staff_headers)
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_approve_says_who_decided(
+    client: TestClient, org_admin_headers: dict, session: Session, open_meetup: Meetup, token: OrgApiToken
+):
+    request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE)
+
+    body = _approve(client, org_admin_headers, request).json()
+
+    assert body["decided_by"] == {"id": body["decided_by_id"], "username": "staff"}
+    assert (body["contacted_at"], body["contacted_by"]) == (None, None)
+
+
+# -- Contacted --
+
+
+def _contacted(client: TestClient, headers: dict, request: RegistrationRequest, *, org_id=None):
+    return client.post(f"{_base(org_id or request.org_id, request.meetup_id)}/{request.id}/contacted", headers=headers)
+
+
+def _contact_events(session: Session) -> list[EventLog]:
+    return list(session.exec(select(EventLog).where(EventLog.event_type == EventType.REGISTRATION_CONTACTED)).all())
+
+
+def test_contacted_keeps_the_first_contact(
+    client: TestClient, org_admin_headers: dict, session: Session, open_meetup: Meetup, token: OrgApiToken
+):
+    request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE, status="approved")
+
+    first = _contacted(client, org_admin_headers, request)
+    second = _contacted(client, org_admin_headers, request)
+
+    assert (first.status_code, second.status_code) == (status.HTTP_200_OK, status.HTTP_200_OK)
+    assert first.json()["contacted_by"]["username"] == "staff"
+    assert first.json()["contacted_at"] is not None
+    assert second.json()["contacted_at"] == first.json()["contacted_at"]
+    (event_row,) = _contact_events(session)
+    assert PHONE not in (event_row.reason or "")
+
+
+def test_contacted_list_shows_who_wrote(
+    client: TestClient, org_admin_headers: dict, session: Session, open_meetup: Meetup, token: OrgApiToken
+):
+    request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE, status="approved")
+    _contacted(client, org_admin_headers, request)
+
+    (row,) = client.get(_base(open_meetup.org_id, open_meetup.id), headers=org_admin_headers).json()
+
+    assert row["contacted_by"]["username"] == "staff"
+
+
+def test_contacted_pending_request_returns_409(
+    client: TestClient, org_admin_headers: dict, session: Session, open_meetup: Meetup, token: OrgApiToken
+):
+    request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE)
+
+    resp = _contacted(client, org_admin_headers, request)
+
+    assert (resp.status_code, resp.json()) == (status.HTTP_409_CONFLICT, {"detail": "not_approved"})
+    assert _contact_events(session) == []
+
+
+def test_contacted_on_finalized_meetup_returns_409(
+    client: TestClient, org_admin_headers: dict, session: Session, open_meetup: Meetup, token: OrgApiToken
+):
+    request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE, status="approved")
+    open_meetup.is_finalized = True
+    session.add(open_meetup)
+    session.flush()
+
+    resp = _contacted(client, org_admin_headers, request)
+
+    assert (resp.status_code, resp.json()) == (status.HTTP_409_CONFLICT, {"detail": "meetup_finalized"})
+
+
+def test_contacted_under_other_org_returns_404(
+    client: TestClient,
+    org_admin_headers: dict,
+    session: Session,
+    open_meetup: Meetup,
+    token: OrgApiToken,
+    staff_user: User,
+):
+    request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE, status="approved")
+    other = make_org(session, name="Otra", slug="otra")
+    make_org_member(session, org=other, user=staff_user, role=OrgRole.ADMIN)
+
+    resp = _contacted(client, org_admin_headers, request, org_id=other.id)
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+
+
+def test_contacted_without_auth_returns_401(client: TestClient, session: Session, open_meetup: Meetup):
+    resp = client.post(f"{_base(open_meetup.org_id, open_meetup.id)}/{open_meetup.id}/contacted")
+
+    assert resp.status_code == status.HTTP_401_UNAUTHORIZED

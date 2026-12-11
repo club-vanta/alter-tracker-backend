@@ -80,6 +80,7 @@ class EventType(StrEnum):
     REGISTRATION_REQUESTED = "REGISTRATION_REQUESTED"
     REGISTRATION_APPROVED = "REGISTRATION_APPROVED"
     REGISTRATION_REJECTED = "REGISTRATION_REJECTED"
+    REGISTRATION_CONTACTED = "REGISTRATION_CONTACTED"
 
 
 class GuestType(StrEnum):
@@ -874,6 +875,9 @@ class RegistrationRequest(SQLModel, table=True):
     guest_id: uuid.UUID | None = Field(default=None)
     decided_by_id: int | None = Field(default=None, foreign_key="users.id")
     decided_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    # The first admin who wrote to the approved person, and when.
+    contacted_by_id: int | None = Field(default=None, foreign_key="users.id")
+    contacted_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
     )
