@@ -305,3 +305,15 @@ def test_admin_patches_contact(world: World):
 
     assert response.status_code == status.HTTP_200_OK
     assert response.json()["instagram_username"] == "otra"
+
+
+def test_phone_typed_in_a_ban_reason_is_hidden_from_staff(world: World):
+    ban = world.client.patch(
+        world.url(f"/guests/{world.walkin.id}/ban"), json={"reason": f"acosa desde {PHONE}"}, headers=world.admin
+    )
+
+    banned = world.client.get(world.url("/guests/banned"), headers=world.staff).json()
+
+    assert ban.json()["banned_reason"] == f"acosa desde {PHONE}"
+    assert PHONE not in str(banned)
+    assert "acosa desde [hidden]" in str(banned)

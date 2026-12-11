@@ -397,9 +397,11 @@ def mark_contacted(
     Record that actor_id wrote to the approved person, and commit.
 
     Only the first time counts: the guarded write keeps who got there first,
-    and later calls change nothing. RequestNotFoundError, NotApprovedError,
+    and later calls change nothing. Under the org lock, so a merge cannot
+    delete the guest the event names. RequestNotFoundError, NotApprovedError,
     MeetupFinalizedError.
     """
+    lock_org(session, org_id)
     request = _find_request(session, org_id, meetup_id, request_id)
     if request.status != RegistrationStatus.APPROVED:
         raise NotApprovedError(str(request_id))

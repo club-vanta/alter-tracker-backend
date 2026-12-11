@@ -654,3 +654,31 @@ def test_contacted_without_auth_returns_401(client: TestClient, session: Session
     resp = client.post(f"{_base(open_meetup.org_id, open_meetup.id)}/{open_meetup.id}/contacted")
 
     assert resp.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+def test_contacted_waits_for_org_lock(
+    client: TestClient,
+    org_admin_headers: dict,
+    session: Session,
+    org: Organization,
+    open_meetup: Meetup,
+    token: OrgApiToken,
+):
+    """WHY: A merge racing the contact could delete the guest the event is about to name."""
+    request = make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE, status="approved")
+    request_id = request.id
+    conn = test_engine.connect()
+    try:
+        conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": org_lock_key(org.id)})
+        session.execute(text("SET LOCAL lock_timeout = '200ms'"))
+
+        with pytest.raises(OperationalError), session.begin_nested():
+            _contacted(client, org_admin_headers, request)
+    finally:
+        conn.rollback()
+        conn.close()
+
+    session.expire_all()
+    stored = session.get(RegistrationRequest, request_id)
+    assert stored is not None
+    assert stored.contacted_at is None

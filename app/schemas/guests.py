@@ -13,7 +13,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer, field_validator
 
-from app.core.contact import contact_value
+from app.core.contact import contact_value, redact_phone_in_reason
 from app.models.models import GuestAttendanceStatus, GuestType, RsvpSource
 from app.schemas.events import EventActorPublic
 
@@ -278,6 +278,12 @@ class BannedGuestPublic(BaseModel):
     banned_by_id: int | None
     # None when the ban predates attribution or the admin's row is gone.
     banned_by: CheckedInByPublic | None
+
+    # The admin's free text: a phone typed there is contact data too.
+    @field_serializer("banned_reason")
+    def _ban_reason(self, value: str) -> str:
+        # Never None for a str; "or" only narrows the type, so the contract stays a string.
+        return redact_phone_in_reason(value) or ""
 
     @field_serializer("instagram_username")
     def _contact(self, value: str | None) -> str | None:
