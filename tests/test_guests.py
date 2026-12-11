@@ -608,7 +608,7 @@ def test_update_guest_changes_instagram_username(
 
 
 def test_update_guest_can_clear_instagram_username_with_explicit_null(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """
     Verify that sending instagram_username: null clears it.
@@ -618,7 +618,7 @@ def test_update_guest_can_clear_instagram_username_with_explicit_null(
     """
     guest = make_guest(session, mazmo_user_id=1, mazmo_handle="someone", instagram_username="old.handle")
     resp = client.patch(
-        f"/organizations/{org.id}/guests/{guest.id}", json={"instagram_username": None}, headers=org_staff_headers
+        f"/organizations/{org.id}/guests/{guest.id}", json={"instagram_username": None}, headers=org_admin_headers
     )
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["instagram_username"] is None

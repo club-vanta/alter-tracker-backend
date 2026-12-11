@@ -246,3 +246,62 @@ def test_redaction_never_writes_the_db(world: World):
     guest = world.session.get(Guest, world.guest.id)
     assert guest is not None
     assert (guest.phone, guest.instagram_username) == (PHONE, "nube")
+
+
+# -- Writing contact data --
+
+
+def _create(world: World, headers: dict[str, str], instagram: str | None) -> Response:
+    return world.client.post(
+        world.url("/guests/manual"), json={"displayname": "Nueva", "instagram_username": instagram}, headers=headers
+    )
+
+
+def test_staff_creates_a_guest_with_null_instagram(world: World):
+    # What the Velvet in production sends when the field is left empty.
+    response = _create(world, world.staff, None)
+
+    assert response.status_code == status.HTTP_201_CREATED
+
+
+@pytest.mark.parametrize("instagram", ["nube", "@"])
+def test_staff_cannot_create_a_manual_guest_with_instagram(world: World, instagram: str):
+    response = _create(world, world.staff, instagram)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert response.json() == {"detail": "contact_admin_only"}
+
+
+def test_staff_cannot_create_a_mazmo_guest_with_instagram(world: World):
+    response = world.client.post(
+        world.url("/guests/mazmo"), json={"username": "otro", "instagram_username": "nube"}, headers=world.staff
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert response.json() == {"detail": "contact_admin_only"}
+
+
+def test_admin_creates_a_guest_with_instagram(world: World):
+    response = _create(world, world.admin, "nube")
+
+    assert response.status_code == status.HTTP_201_CREATED
+    assert response.json()["instagram_username"] == "nube"
+
+
+@pytest.mark.parametrize("body", [{"phone": None}, {"phone": PHONE}, {"instagram_username": None}])
+def test_staff_cannot_patch_contact(world: World, body: dict[str, str | None]):
+    response = world.client.patch(world.url(f"/guests/{world.guest.id}"), json=body, headers=world.staff)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert response.json() == {"detail": "contact_admin_only"}
+    world.session.refresh(world.guest)
+    assert (world.guest.phone, world.guest.instagram_username) == (PHONE, "nube")
+
+
+def test_admin_patches_contact(world: World):
+    response = world.client.patch(
+        world.url(f"/guests/{world.guest.id}"), json={"instagram_username": "otra"}, headers=world.admin
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["instagram_username"] == "otra"

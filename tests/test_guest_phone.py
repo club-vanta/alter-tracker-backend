@@ -56,12 +56,12 @@ def test_patch_phone_normalizes_to_e164(
 
 
 def test_patch_phone_invalid_returns_422_invalid_phone(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """WHY: Velvet shows a specific message for a number it cannot use."""
     guest = _manual(session, org, phone=PHONE)
 
-    resp = client.patch(_url(org, guest), json={"phone": "15 4444-5555"}, headers=org_staff_headers)
+    resp = client.patch(_url(org, guest), json={"phone": "15 4444-5555"}, headers=org_admin_headers)
 
     assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
     assert resp.json() == {"detail": "invalid_phone"}
@@ -70,13 +70,13 @@ def test_patch_phone_invalid_returns_422_invalid_phone(
 
 
 def test_patch_phone_taken_returns_409_with_guest_id(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """WHY: The 409 names the owner so Velvet can offer to merge the two guests."""
     other = _manual(session, org, name="Owner", phone=PHONE)
     guest = _manual(session, org)
 
-    resp = client.patch(_url(org, guest), json={"phone": "+54 9 11 4444-5555"}, headers=org_staff_headers)
+    resp = client.patch(_url(org, guest), json={"phone": "+54 9 11 4444-5555"}, headers=org_admin_headers)
 
     assert resp.status_code == status.HTTP_409_CONFLICT
     assert resp.json()["detail"] == {"code": "phone_taken", "guest_id": str(other.id)}
@@ -96,11 +96,11 @@ def test_patch_phone_of_guest_in_other_org_is_allowed(
     assert resp.json()["phone"] == PHONE
 
 
-def test_patch_phone_null_clears_it(client: TestClient, org_staff_headers: dict, session: Session, org: Organization):
+def test_patch_phone_null_clears_it(client: TestClient, org_admin_headers: dict, session: Session, org: Organization):
     """WHY: Staff must be able to remove a wrong number."""
     guest = _manual(session, org, phone=PHONE)
 
-    resp = client.patch(_url(org, guest), json={"phone": None}, headers=org_staff_headers)
+    resp = client.patch(_url(org, guest), json={"phone": None}, headers=org_admin_headers)
 
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["phone"] is None
@@ -120,12 +120,12 @@ def test_patch_without_phone_keeps_it(client: TestClient, org_admin_headers: dic
 
 
 def test_patch_phone_writes_event_without_full_number(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization, staff_user: User
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization, staff_user: User
 ):
     """WHY: The audit log is read by every staff member; it must not hold the full number."""
     guest = _manual(session, org)
 
-    client.patch(_url(org, guest), json={"phone": PHONE}, headers=org_staff_headers)
+    client.patch(_url(org, guest), json={"phone": PHONE}, headers=org_admin_headers)
 
     [event] = _phone_events(session, guest)
     assert event.org_id == org.id
@@ -136,12 +136,12 @@ def test_patch_phone_writes_event_without_full_number(
 
 
 def test_patch_same_phone_writes_no_event(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """WHY: Only a real change is audited, even if the number comes in another format."""
     guest = _manual(session, org, phone=PHONE)
 
-    resp = client.patch(_url(org, guest), json={"phone": "011 15 4444-5555"}, headers=org_staff_headers)
+    resp = client.patch(_url(org, guest), json={"phone": "011 15 4444-5555"}, headers=org_admin_headers)
 
     assert resp.status_code == status.HTTP_200_OK
     assert _phone_events(session, guest) == []
@@ -149,7 +149,7 @@ def test_patch_same_phone_writes_no_event(
 
 def test_patch_phone_concurrent_conflict_returns_409(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     session: Session,
     org: Organization,
     monkeypatch: pytest.MonkeyPatch,
@@ -179,7 +179,7 @@ def test_patch_phone_concurrent_conflict_returns_409(
     monkeypatch.setattr(session, "commit", failing_commit)
     monkeypatch.setattr(session, "rollback", lambda: None)
 
-    resp = client.patch(_url(org, guest), json={"phone": PHONE}, headers=org_staff_headers)
+    resp = client.patch(_url(org, guest), json={"phone": PHONE}, headers=org_admin_headers)
 
     assert resp.status_code == status.HTTP_409_CONFLICT
     assert resp.json()["detail"] == {"code": "phone_taken", "guest_id": owner_id[0]}
@@ -187,7 +187,7 @@ def test_patch_phone_concurrent_conflict_returns_409(
 
 def test_patch_phone_other_integrity_error_is_reraised(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     session: Session,
     org: Organization,
     monkeypatch: pytest.MonkeyPatch,
@@ -202,12 +202,12 @@ def test_patch_phone_other_integrity_error_is_reraised(
     monkeypatch.setattr(session, "rollback", lambda: None)
 
     with pytest.raises(IntegrityError):
-        client.patch(_url(org, guest), json={"phone": PHONE}, headers=org_staff_headers)
+        client.patch(_url(org, guest), json={"phone": PHONE}, headers=org_admin_headers)
 
 
 def test_patch_phone_unique_error_without_owner_is_reraised(
     client: TestClient,
-    org_staff_headers: dict,
+    org_admin_headers: dict,
     session: Session,
     org: Organization,
     monkeypatch: pytest.MonkeyPatch,
@@ -222,11 +222,11 @@ def test_patch_phone_unique_error_without_owner_is_reraised(
     monkeypatch.setattr(session, "rollback", lambda: None)
 
     with pytest.raises(IntegrityError):
-        client.patch(_url(org, guest), json={"phone": PHONE}, headers=org_staff_headers)
+        client.patch(_url(org, guest), json={"phone": PHONE}, headers=org_admin_headers)
 
 
 def test_patch_phone_waits_for_org_lock(
-    client: TestClient, org_staff_headers: dict, session: Session, org: Organization
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """
     Verify a phone change waits for the org lock, and other edits do not.
@@ -241,9 +241,9 @@ def test_patch_phone_waits_for_org_lock(
         session.execute(text("SET LOCAL lock_timeout = '200ms'"))
 
         with pytest.raises(OperationalError), session.begin_nested():
-            client.patch(_url(org, guest), json={"phone": "011 15 4444-5555"}, headers=org_staff_headers)
+            client.patch(_url(org, guest), json={"phone": "011 15 4444-5555"}, headers=org_admin_headers)
 
-        resp = client.patch(_url(org, guest), json={"displayname": "X"}, headers=org_staff_headers)
+        resp = client.patch(_url(org, guest), json={"displayname": "X"}, headers=org_admin_headers)
         assert resp.status_code == status.HTTP_200_OK
     finally:
         conn.rollback()
