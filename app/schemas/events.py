@@ -16,7 +16,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
-from app.core.contact import redact_phone_in_reason
+from app.core.contact import redact_event_reason
 from app.models.models import EventType
 
 # Built from the EventType enum so this never goes stale as new event types are added.
@@ -111,7 +111,7 @@ class EventLogPublic(BaseModel):
 
     @field_serializer("reason")
     def _redact(self, value: str | None) -> str | None:
-        return redact_phone_in_reason(value)
+        return redact_event_reason(value, self.event_type)
 
 
 class EventLogListResponse(BaseModel):

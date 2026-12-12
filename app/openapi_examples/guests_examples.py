@@ -88,6 +88,25 @@ def _error_422_invalid_phone() -> ResponsesDict:
     }
 
 
+def _error_422_invalid_telegram() -> ResponsesDict:
+    """422 - The Telegram handle breaks Telegram's rules."""
+    return {
+        422: {
+            "description": "Invalid Telegram handle",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "invalid_telegram": {
+                            "summary": "Not a Telegram username (a-z, 0-9 and _, 5 to 32 characters)",
+                            "value": {"detail": "invalid_telegram"},
+                        },
+                    }
+                }
+            },
+        }
+    }
+
+
 def _error_409_mazmo_taken() -> ResponsesDict:
     """409 - The Mazmo account is another guest's: the client can offer to merge them."""
     return {
@@ -493,6 +512,11 @@ UPDATE_GUEST_REQUEST_EXAMPLES: dict[str, Any] = {
         "description": "Stored as E.164; Argentine mobiles always as +549... Sending phone as null clears it.",
         "value": {"phone": "011 15 4444-5555"},
     },
+    "set_telegram": {
+        "summary": "Set the Telegram handle, with or without @ or t.me link",
+        "description": "Stored lowercase without @. Sending telegram_username as null clears it.",
+        "value": {"telegram_username": "@Nuevo_Handle"},
+    },
 }
 
 
@@ -517,6 +541,7 @@ UPDATE_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
         error_404_guest(),
         _error_409_phone_taken(),
         _error_422_invalid_phone(),
+        _error_422_invalid_telegram(),
     ),
 }
 

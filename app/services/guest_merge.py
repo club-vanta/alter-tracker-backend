@@ -112,6 +112,8 @@ def _take_identity(session: Session, keep: Guest, absorb: Guest) -> tuple[str, .
         taken["phone"] = absorb.phone
     if keep.instagram_username is None and absorb.instagram_username is not None:
         taken["instagram_username"] = absorb.instagram_username
+    if keep.telegram_username is None and absorb.telegram_username is not None:
+        taken["telegram_username"] = absorb.telegram_username
 
     # Free the unique keys first: absorb still holds them until this flush.
     absorb.mazmo_user_id = None

@@ -22,6 +22,7 @@ from app.schemas import RegistrationCreateRequest
 from app.services.api_tokens import TokenPrincipal
 from app.services.phone import InvalidPhoneError, mask_phone, normalize_phone
 from app.services.registrations import RegistrationClosedError, create_registration_request
+from app.services.telegram import InvalidTelegramError, mask_telegram, normalize_telegram
 
 log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/integrations", tags=["integrations"])
@@ -47,12 +48,18 @@ async def create_registration(
     reveals nothing (staff see it as signals). 409 {"detail":
     "registration_closed"} if meetup_id is not the org's next open alter
     (it changed, started, was finalized, or is not of this org). 422
-    {"detail": "invalid_phone"} if the number is not usable.
+    {"detail": "invalid_phone"} if the number is not usable, then 422
+    {"detail": "invalid_telegram"} if the handle breaks Telegram's rules
+    (a-z, 0-9 and _, 5 to 32 characters, after removing @ or a t.me link).
     """
     try:
         phone = normalize_phone(payload.phone)
     except InvalidPhoneError:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="invalid_phone") from None
+    try:
+        telegram = normalize_telegram(payload.telegram_username)
+    except InvalidTelegramError:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="invalid_telegram") from None
 
     try:
         created = create_registration_request(
@@ -60,6 +67,7 @@ async def create_registration(
             principal=principal,
             meetup_id=payload.meetup_id,
             phone=phone,
+            telegram_username=telegram,
             alias=payload.alias,
             referred_by=payload.referred_by,
             now=datetime.now(UTC),
@@ -74,6 +82,7 @@ async def create_registration(
         token_id=str(principal.token_id),
         meetup_id=str(payload.meetup_id),
         phone=mask_phone(phone),
+        telegram=mask_telegram(telegram),
         created=created,
     )
     return Response(status_code=status.HTTP_202_ACCEPTED)

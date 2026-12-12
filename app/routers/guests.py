@@ -13,7 +13,7 @@ GET   /organizations/{org_id}/guests/{guest_id}                     -> get a sin
 GET   /organizations/{org_id}/guests/by-mazmo-handle/{mazmo_handle} -> get a single guest by Mazmo handle
 PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo          -> link an existing guest to a Mazmo account
 PATCH /organizations/{org_id}/guests/{guest_id}/unlink-mazmo        -> unlink a guest's Mazmo account
-PATCH /organizations/{org_id}/guests/{guest_id}                     -> edit displayname/instagram_username/phone
+PATCH /organizations/{org_id}/guests/{guest_id}                     -> edit name and contact data
 POST  /organizations/{org_id}/guests/{keep_id}/merge                -> merge another guest of the org into this one
 GET   /organizations/{org_id}/guests/{guest_id}/displayname-history -> get a guest's displayname history
 
@@ -83,6 +83,7 @@ from app.services.mazmo import MazmoAPIError, MazmoClient, MazmoNetworkError, Ma
 from app.services.org_lock import lock_org
 from app.services.phone import InvalidPhoneError, mask_phone, normalize_phone
 from app.services.sync import refresh_mazmo_guests, write_mazmo_profiles
+from app.services.telegram import InvalidTelegramError, normalize_telegram, telegram_change_reason
 
 log = structlog.get_logger(__name__)
 router = APIRouter(prefix="/organizations/{org_id}/guests", tags=["guests"], dependencies=[Depends(contact_scope)])
@@ -148,7 +149,7 @@ def _find_guest_by_mazmo_user_id(session: Session, org_id: uuid.UUID, mazmo_user
 
 
 def _require_contact_access(session: Session, user: User, org_id: uuid.UUID) -> None:
-    """403 for a call that writes a phone or Instagram, unless user may see them."""
+    """403 for a call that writes contact data (phone, Instagram, Telegram), unless user may see it."""
     if not can_see_contact(user, org_id, session):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="contact_admin_only")
 
@@ -699,6 +700,16 @@ def _normalize_phone_or_422(raw: str | None) -> str | None:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="invalid_phone") from None
 
 
+def _normalize_telegram_or_422(raw: str | None) -> str | None:
+    """None clears the handle; anything else must follow Telegram's rules."""
+    if raw is None:
+        return None
+    try:
+        return normalize_telegram(raw)
+    except InvalidTelegramError:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="invalid_telegram") from None
+
+
 def _phone_owner_id(
     session: Session, org_id: uuid.UUID, phone: str, *, exclude_guest_id: uuid.UUID
 ) -> uuid.UUID | None:
@@ -721,7 +732,7 @@ def _phone_taken(owner_id: uuid.UUID) -> HTTPException:
 @router.patch(
     "/{guest_id:uuid}",
     response_model=GuestPublic,
-    summary="Edit a guest's displayname, Instagram handle and/or phone",
+    summary="Edit a guest's displayname, phone, Instagram and Telegram handles",
     responses=UPDATE_GUEST_RESPONSES,
 )
 async def update_guest(
@@ -732,10 +743,11 @@ async def update_guest(
     staff: User = Depends(get_org_member),
 ) -> Guest:
     """
-    Edit a guest's displayname, instagram_username and/or phone.
+    Edit a guest's displayname, instagram_username, phone and/or telegram_username.
 
     A key omitted from the request body is left untouched. A key sent
-    explicitly as null clears it - but only for instagram_username and phone.
+    explicitly as null clears it - but only for instagram_username, phone
+    and telegram_username.
     displayname is typed str | None on the request schema, so the schema
     itself accepts {"displayname": null} without a 422; it is this
     function's own guard (payload.displayname is not None) that silently
@@ -761,12 +773,25 @@ async def update_guest(
     guest of the org has it, and writes EventLog(GUEST_PHONE_CHANGED)
     with the number masked. The same number in another format is no change.
 
-    Sending the phone or instagram_username key at all (null clears) takes an
-    org admin: 403 "contact_admin_only".
+    telegram_username is normalized like a registration's (422
+    "invalid_telegram" if it breaks Telegram's rules). It is not unique: a
+    real change writes EventLog(GUEST_TELEGRAM_CHANGED) with the previous
+    handle.
+
+    Sending the phone, instagram_username or telegram_username key at all
+    (null clears) takes an org admin: 403 "contact_admin_only".
     """
-    if payload.model_fields_set & {"phone", "instagram_username"}:
+    if payload.model_fields_set & {"phone", "instagram_username", "telegram_username"}:
         _require_contact_access(session, staff, org_id)
     guest = get_guest_in_org_or_404(session, org_id, guest_id)
+
+    telegram_set = "telegram_username" in payload.model_fields_set
+    new_telegram = _normalize_telegram_or_422(payload.telegram_username) if telegram_set else None
+    if telegram_set and new_telegram != guest.telegram_username:
+        # An approval writes the handle under the lock: wait for one in flight and reload the
+        # column, before anything else changes, so the refresh has nothing pending to flush.
+        lock_org(session, org_id)
+        session.refresh(guest, attribute_names=["telegram_username"])
 
     phone_changed = False
     if "phone" in payload.model_fields_set:
@@ -815,6 +840,17 @@ async def update_guest(
             )
     if "instagram_username" in payload.model_fields_set:
         guest.instagram_username = payload.instagram_username
+    if telegram_set and new_telegram != guest.telegram_username:
+        session.add(
+            EventLog(
+                event_type=EventType.GUEST_TELEGRAM_CHANGED,
+                org_id=org_id,
+                actor_id=staff.id,
+                guest_id=guest.id,
+                reason=telegram_change_reason(guest.telegram_username, new_telegram),
+            )
+        )
+        guest.telegram_username = new_telegram
 
     session.add(guest)
     try:
@@ -845,12 +881,26 @@ async def update_guest(
 # -- Merge two guests -------------------------------------------------------------
 
 
-def _merge_reason(absorb_name: str, absorb_id: uuid.UUID, summary: MergeSummary, phone: str | None) -> str:
-    """GUESTS_MERGED reason: enough to undo the merge by hand, never the full phone."""
-    taken = [f"phone {mask_phone(phone)}" if f == "phone" and phone else f for f in summary.fields_from_absorb]
+def _merge_reason(
+    absorb_name: str,
+    absorb_id: uuid.UUID,
+    summary: MergeSummary,
+    phone: str | None,
+    telegram: str | None,
+    dropped_telegram: str | None,
+) -> str:
+    """
+    GUESTS_MERGED reason: enough to undo the merge by hand, never the full phone.
+
+    Telegram handles go whole, like in a Telegram change: the one keep took
+    from absorb, or absorb's own when keep kept a different one.
+    """
+    labels = {"phone": f"phone {mask_phone(phone)}" if phone else "phone", "telegram_username": f"telegram @{telegram}"}
+    taken = [labels.get(field, field) for field in summary.fields_from_absorb]
+    dropped = f" Telegram dropped: @{dropped_telegram}." if dropped_telegram else ""
     return (
         f"Merged guest '{absorb_name[:80]}' (id={absorb_id}) into this guest. "
-        f"From absorbed: {', '.join(taken) or 'nothing'}. "
+        f"From absorbed: {', '.join(taken) or 'nothing'}.{dropped} "
         f"RSVPs moved: {summary.rsvps_moved}, combined: {summary.rsvps_combined}. Ban: {summary.ban}."
     )[:500]
 
@@ -872,8 +922,8 @@ async def merge_guest(
     Move everything of absorb_id to keep_id and delete absorb_id, in one commit.
 
     For the person who came through the website and then got a second
-    guest from the Mazmo sync. keep takes absorb's Mazmo account, phone and
-    Instagram when it has none (its displayname stays), and every RSVP,
+    guest from the Mazmo sync. keep takes absorb's Mazmo account, phone,
+    Instagram and Telegram when it has none (its displayname stays), and every RSVP,
     ban, displayname history row and event of absorb (see
     app.services.guest_merge for how shared meetups and two bans combine).
 
@@ -881,7 +931,8 @@ async def merge_guest(
     org. 409 {"code": "merge_conflict", "field": ...} if both guests have
     a different Mazmo account or phone; 422 if both ids are the same; 404
     if either guest is not of this org. Writes EventLog(GUESTS_MERGED) on
-    keep with what was combined.
+    keep with what was combined, and absorb's Telegram handle when keep
+    kept a different one (redacted for staff, like a Telegram change).
     """
     lock_org(session, org_id)
     if keep_id == payload.absorb_id:
@@ -896,6 +947,8 @@ async def merge_guest(
     keep = get_guest_in_org_or_404(session, org_id, keep_id)
     absorb = get_guest_in_org_or_404(session, org_id, payload.absorb_id)
     absorb_id, absorb_name, absorb_phone = absorb.id, absorb.displayname, absorb.phone
+    absorb_telegram = absorb.telegram_username
+    dropped_telegram = absorb_telegram if keep.telegram_username not in (None, absorb_telegram) else None
 
     try:
         summary = merge_guests(session, org_id=org_id, keep=keep, absorb=absorb)
@@ -911,7 +964,7 @@ async def merge_guest(
             org_id=org_id,
             actor_id=staff.id,
             guest_id=keep.id,
-            reason=_merge_reason(absorb_name, absorb_id, summary, absorb_phone),
+            reason=_merge_reason(absorb_name, absorb_id, summary, absorb_phone, absorb_telegram, dropped_telegram),
         )
     )
     session.commit()

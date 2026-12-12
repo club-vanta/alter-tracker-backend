@@ -1,5 +1,5 @@
 """
-Phone and Instagram are visible only to the org's ADMINs (and SITE_ADMINs).
+Phone, Instagram and Telegram are visible only to the org's ADMINs (and SITE_ADMINs).
 
 Every response that carries a guest, a registration request or an event
 reason is walked as STAFF (nothing of the contact data may appear) and as
@@ -41,7 +41,8 @@ PHONE = "+5491155551234"
 OTHER_PHONE = "+5491155559876"
 BANNED_PHONE = "+5491155554321"
 MASKED = "+549******1234"
-CONTACT_KEYS = ("phone", "instagram_username")
+TELEGRAM_REASON = "Telegram changed from @viejo_tg to @cindy_tg"
+CONTACT_KEYS = ("phone", "instagram_username", "telegram_username", "guest_telegram_username", "telegram_owner")
 
 
 class World:
@@ -65,6 +66,7 @@ class World:
             mazmo_handle="cindydark",
             instagram_username="nube",
             phone=PHONE,
+            telegram_username="cindy_tg",
         )
         self.walkin = make_guest(
             session,
@@ -74,6 +76,7 @@ class World:
             displayname="Sin cuenta",
             instagram_username="nube2",
             phone=OTHER_PHONE,
+            telegram_username="sincuenta_tg",
         )
         self.banned = make_guest(
             session,
@@ -82,6 +85,7 @@ class World:
             mazmo_handle="vetado",
             instagram_username="nube3",
             phone=BANNED_PHONE,
+            telegram_username="vetado_tg",
         )
         make_ban(session, org=org, guest=self.banned, banned_by=self.admin_user)
 
@@ -99,11 +103,23 @@ class World:
         make_rsvp(session, meetup=self.paid_meetup, guest=self.guest)
 
         token = make_api_token(session, org=org, created_by=self.admin_user)[0]
+        # The phone's guest has its own handle and the request names the walk-in's: both signals are set.
         self.request: RegistrationRequest = make_registration_request(
-            session, meetup=self.meetup, token=token, phone=PHONE
+            session, meetup=self.meetup, token=token, phone=PHONE, telegram_username="sincuenta_tg"
         )
         for actor in (self.staff_user, self.admin_user):
             self.add_phone_event(self.guest, actor, MASKED)
+            session.add(
+                EventLog(
+                    event_type=EventType.GUEST_TELEGRAM_CHANGED,
+                    org_id=org.id,
+                    actor_id=actor.id,
+                    guest_id=self.guest.id,
+                    meetup_id=self.meetup.id,
+                    reason=TELEGRAM_REASON,
+                )
+            )
+        session.flush()
 
     def add_phone_event(self, guest: Guest, actor: User, masked: str) -> None:
         self.session.add(
@@ -187,6 +203,10 @@ def _phone_reasons(body: Any) -> list[str]:
     return [reason for reason in _values(body, ("reason",)) if reason and "Phone set to" in reason]
 
 
+def _telegram_reasons(body: Any) -> list[str]:
+    return [reason for reason in _values(body, ("reason",)) if reason and reason.startswith("Telegram ")]
+
+
 def _describe(response: Response) -> str:
     return f"{response.request.method} {response.request.url.path} -> {response.status_code} {response.text[:300]}"
 
@@ -200,6 +220,8 @@ def test_staff_never_sees_contact(world: World):
         assert [v for v in _values(response.json(), CONTACT_KEYS) if v is not None] == [], _describe(response)
         for reason in _phone_reasons(response.json()):
             assert reason == "Phone set to [hidden]", _describe(response)
+        for reason in _telegram_reasons(response.json()):
+            assert reason == "Telegram changed from [hidden] to [hidden]", _describe(response)
 
 
 @pytest.mark.parametrize("role", ["admin", "site_admin"])
@@ -215,6 +237,19 @@ def test_admin_sees_contact(world: World, role: str, site_admin_user: User):
         assert None not in _values(response.json(), CONTACT_KEYS), _describe(response)
         for reason in _phone_reasons(response.json()):
             assert reason == f"Phone set to {MASKED}", _describe(response)
+        for reason in _telegram_reasons(response.json()):
+            assert reason == TELEGRAM_REASON, _describe(response)
+
+
+def test_staff_and_admin_walks_carry_telegram_reasons(world: World):
+    # The two checks above pass vacuously if no response carries the event.
+    url = world.url(f"/events/meetups/{world.meetup.id}")
+
+    assert _telegram_reasons(world.client.get(url, headers=world.admin).json()) == [TELEGRAM_REASON] * 2
+    assert (
+        _telegram_reasons(world.client.get(url, headers=world.staff).json())
+        == ["Telegram changed from [hidden] to [hidden]"] * 2
+    )
 
 
 def test_short_phone_is_redacted_in_reason(world: World):
@@ -234,6 +269,7 @@ def test_visibility_does_not_leak_between_requests(world: World):
 
     assert staff_view["phone"] is None
     assert staff_view["instagram_username"] is None
+    assert staff_view["telegram_username"] is None
 
 
 def test_redaction_never_writes_the_db(world: World):
@@ -245,7 +281,7 @@ def test_redaction_never_writes_the_db(world: World):
 
     guest = world.session.get(Guest, world.guest.id)
     assert guest is not None
-    assert (guest.phone, guest.instagram_username) == (PHONE, "nube")
+    assert (guest.phone, guest.instagram_username, guest.telegram_username) == (PHONE, "nube", "cindy_tg")
 
 
 # -- Writing contact data --
@@ -288,14 +324,27 @@ def test_admin_creates_a_guest_with_instagram(world: World):
     assert response.json()["instagram_username"] == "nube"
 
 
-@pytest.mark.parametrize("body", [{"phone": None}, {"phone": PHONE}, {"instagram_username": None}])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"phone": None},
+        {"phone": PHONE},
+        {"instagram_username": None},
+        {"telegram_username": None},
+        {"telegram_username": "otro_tg"},
+    ],
+)
 def test_staff_cannot_patch_contact(world: World, body: dict[str, str | None]):
     response = world.client.patch(world.url(f"/guests/{world.guest.id}"), json=body, headers=world.staff)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert response.json() == {"detail": "contact_admin_only"}
     world.session.refresh(world.guest)
-    assert (world.guest.phone, world.guest.instagram_username) == (PHONE, "nube")
+    assert (world.guest.phone, world.guest.instagram_username, world.guest.telegram_username) == (
+        PHONE,
+        "nube",
+        "cindy_tg",
+    )
 
 
 def test_admin_patches_contact(world: World):

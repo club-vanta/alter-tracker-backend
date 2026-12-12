@@ -60,6 +60,7 @@ def _out(request: RegistrationRequest, signals: RegistrationSignals, users: dict
         id=request.id,
         alias=request.alias,
         phone=request.phone,
+        telegram_username=request.telegram_username,
         referred_by=request.referred_by,
         status=RegistrationStatus(request.status),
         created_at=request.created_at,
@@ -144,6 +145,11 @@ async def approve_registration_request(
     """
     Approve a pending request, under the org lock: the guest with that
     phone (created from the alias if none) gets a WEB RSVP to the meetup.
+    The guest takes the request's Telegram handle; replacing a different
+    one writes EventLog(GUEST_TELEGRAM_CHANGED) with the previous handle.
+    Velvet asks before replacing, but the server does not check what the
+    admin saw: an edit between loading and approving is replaced too, and
+    stays in the audit log.
 
     409 "already_decided" if another admin decided it first,
     "meetup_finalized" after the night, "guest_banned" if the phone's

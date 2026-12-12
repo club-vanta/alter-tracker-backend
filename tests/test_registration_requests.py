@@ -87,8 +87,23 @@ def _guests_with_phone(session: Session, org: Organization) -> list[Guest]:
     return list(session.exec(select(Guest).where(Guest.org_id == org.id, Guest.phone == PHONE)).all())
 
 
-def _manual(session: Session, org: Organization, phone: str = PHONE) -> Guest:
-    return make_guest(session, org=org, mazmo_user_id=None, mazmo_handle=None, displayname="Conocido", phone=phone)
+def _manual(
+    session: Session,
+    org: Organization,
+    phone: str | None = PHONE,
+    *,
+    displayname: str = "Conocido",
+    telegram_username: str | None = None,
+) -> Guest:
+    return make_guest(
+        session,
+        org=org,
+        mazmo_user_id=None,
+        mazmo_handle=None,
+        displayname=displayname,
+        phone=phone,
+        telegram_username=telegram_username,
+    )
 
 
 # -- List --
@@ -114,6 +129,8 @@ def test_list_returns_signals_for_new_number(
         "already_rsvped": False,
         "previous_requests": 0,
         "previous_rejected": 0,
+        "guest_telegram_username": None,
+        "telegram_owner": None,
     }
 
 
@@ -221,9 +238,14 @@ def test_list_query_count_does_not_grow_with_requests(
     make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE)
     with_one = count_selects()
     for i in range(5):
-        guest = _manual(session, org, phone=f"+54911555500{i:02d}")
+        guest = _manual(session, org, phone=f"+54911555500{i:02d}", telegram_username=f"guest_{i}")
         make_rsvp(session, meetup=open_meetup, guest=guest)
-        make_registration_request(session, meetup=open_meetup, token=token, phone=guest.phone or "")
+        # Each request names another guest's handle, so every row has a telegram_owner to find.
+        owner = _manual(session, org, phone=None, telegram_username=f"owner_{i}")
+        assert owner.telegram_username is not None
+        make_registration_request(
+            session, meetup=open_meetup, token=token, phone=guest.phone or "", telegram_username=owner.telegram_username
+        )
     with_six = count_selects()
 
     assert with_one > 0
@@ -682,3 +704,159 @@ def test_contacted_waits_for_org_lock(
     stored = session.get(RegistrationRequest, request_id)
     assert stored is not None
     assert stored.contacted_at is None
+
+
+# -- Telegram --
+
+
+def test_list_signals_another_guest_with_the_request_telegram(
+    client: TestClient,
+    org_admin_headers: dict,
+    session: Session,
+    org: Organization,
+    open_meetup: Meetup,
+    token: OrgApiToken,
+):
+    """WHY: The phone is the only key; a handle another guest has is for the admin to weigh before approving."""
+    known = _manual(session, org, telegram_username="lu_viejo")
+    owner = _manual(session, org, phone=None, displayname="Otra Persona", telegram_username="lu_tg")
+    make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE, telegram_username="lu_tg")
+
+    [item] = client.get(_base(org.id, open_meetup.id), headers=org_admin_headers).json()
+
+    assert item["telegram_username"] == "lu_tg"
+    assert item["signals"]["guest_id"] == str(known.id)
+    assert item["signals"]["guest_telegram_username"] == "lu_viejo"
+    assert item["signals"]["telegram_owner"] == {"id": str(owner.id), "displayname": "Otra Persona"}
+
+
+def test_list_does_not_signal_the_phone_guest_as_telegram_owner(
+    client: TestClient,
+    org_admin_headers: dict,
+    session: Session,
+    org: Organization,
+    open_meetup: Meetup,
+    token: OrgApiToken,
+):
+    """WHY: The guest the phone finds already having the handle is the same person, not a conflict."""
+    _manual(session, org, telegram_username="lu_tg")
+    make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE, telegram_username="lu_tg")
+
+    [item] = client.get(_base(org.id, open_meetup.id), headers=org_admin_headers).json()
+
+    assert item["signals"]["guest_telegram_username"] == "lu_tg"
+    assert item["signals"]["telegram_owner"] is None
+
+
+def test_list_ignores_a_guest_of_another_org_with_the_handle(
+    client: TestClient,
+    org_admin_headers: dict,
+    session: Session,
+    org: Organization,
+    open_meetup: Meetup,
+    token: OrgApiToken,
+):
+    """WHY: Guests belong to one org; another org's guest says nothing about this request."""
+    other = make_org(session, name="Other Org", slug="other-org-tg")
+    _manual(session, other, phone=None, telegram_username="lu_tg")
+    make_registration_request(session, meetup=open_meetup, token=token, phone=PHONE, telegram_username="lu_tg")
+
+    [item] = client.get(_base(org.id, open_meetup.id), headers=org_admin_headers).json()
+
+    assert item["signals"]["telegram_owner"] is None
+
+
+def _telegram_events(session: Session, guest_id) -> list[EventLog]:
+    return list(
+        session.exec(
+            select(EventLog).where(
+                EventLog.guest_id == guest_id, EventLog.event_type == EventType.GUEST_TELEGRAM_CHANGED
+            )
+        ).all()
+    )
+
+
+def test_approve_new_guest_gets_the_telegram(
+    client: TestClient,
+    org_admin_headers: dict,
+    session: Session,
+    org: Organization,
+    open_meetup: Meetup,
+    token: OrgApiToken,
+):
+    """WHY: The handle goes to the guest's profile, where admins write to them from."""
+    request = make_registration_request(
+        session, meetup=open_meetup, token=token, phone=PHONE, telegram_username="lu_tg"
+    )
+
+    assert _approve(client, org_admin_headers, request).status_code == status.HTTP_200_OK
+
+    [guest] = _guests_with_phone(session, org)
+    assert guest.telegram_username == "lu_tg"
+    assert _telegram_events(session, guest.id) == []
+
+
+def test_approve_saves_the_telegram_of_a_guest_without_one(
+    client: TestClient,
+    org_admin_headers: dict,
+    session: Session,
+    org: Organization,
+    open_meetup: Meetup,
+    token: OrgApiToken,
+    staff_user: User,
+):
+    """WHY: A known guest without a handle gets it without asking, and the audit log says so."""
+    guest = _manual(session, org)
+    request = make_registration_request(
+        session, meetup=open_meetup, token=token, phone=PHONE, telegram_username="lu_tg"
+    )
+
+    assert _approve(client, org_admin_headers, request).status_code == status.HTTP_200_OK
+
+    session.expire_all()
+    assert session.get(Guest, guest.id).telegram_username == "lu_tg"  # pyright: ignore[reportOptionalMemberAccess]
+    [changed] = _telegram_events(session, guest.id)
+    assert changed.reason == "Telegram set to @lu_tg"
+    assert changed.actor_id == staff_user.id
+    assert changed.org_id == org.id
+
+
+def test_approve_replaces_another_telegram_and_logs_the_previous_one(
+    client: TestClient,
+    org_admin_headers: dict,
+    session: Session,
+    org: Organization,
+    open_meetup: Meetup,
+    token: OrgApiToken,
+):
+    """WHY: The admin confirmed the replacement in Velvet; the old handle must stay recoverable."""
+    guest = _manual(session, org, telegram_username="lu_viejo")
+    request = make_registration_request(
+        session, meetup=open_meetup, token=token, phone=PHONE, telegram_username="lu_tg"
+    )
+
+    assert _approve(client, org_admin_headers, request).status_code == status.HTTP_200_OK
+
+    session.expire_all()
+    assert session.get(Guest, guest.id).telegram_username == "lu_tg"  # pyright: ignore[reportOptionalMemberAccess]
+    [changed] = _telegram_events(session, guest.id)
+    assert changed.reason == "Telegram changed from @lu_viejo to @lu_tg"
+
+
+def test_approve_with_the_same_telegram_logs_nothing(
+    client: TestClient,
+    org_admin_headers: dict,
+    session: Session,
+    org: Organization,
+    open_meetup: Meetup,
+    token: OrgApiToken,
+):
+    """WHY: Only a real change is audited."""
+    guest = _manual(session, org, telegram_username="lu_tg")
+    request = make_registration_request(
+        session, meetup=open_meetup, token=token, phone=PHONE, telegram_username="lu_tg"
+    )
+
+    assert _approve(client, org_admin_headers, request).status_code == status.HTTP_200_OK
+
+    assert _telegram_events(session, guest.id) == []

@@ -6,7 +6,8 @@ the public listing marks it with accepts_registrations, and a request is
 accepted only for it.
 
 Staff then list them with signals (is the number a known guest, banned,
-already going, did it ask before) and approve or reject them. Approving
+already going, did it ask before, does another guest have the Telegram
+handle) and approve or reject them. Approving
 runs under the org lock (app.services.org_lock): it finds the guest by
 phone or creates one, so it must not interleave with a merge, a sync, a
 phone change or another approval of the org.
@@ -36,6 +37,7 @@ from app.models.models import (
 )
 from app.services.api_tokens import TokenPrincipal
 from app.services.org_lock import lock_org
+from app.services.telegram import telegram_change_reason
 
 
 class RegistrationClosedError(Exception):
@@ -63,14 +65,30 @@ class GuestBannedError(Exception):
 
 
 @dataclass(frozen=True)
+class TelegramOwner:
+    """Another guest of the org who already has a request's Telegram handle."""
+
+    id: uuid.UUID
+    displayname: str
+
+
+@dataclass(frozen=True)
 class RegistrationSignals:
-    """What staff should know about a request's phone before deciding."""
+    """
+    What staff should know about a request before deciding.
+
+    guest_telegram_username is the handle saved on the phone's guest, which
+    approving replaces. telegram_owner is another guest with the request's
+    handle: the phone stays the only key, so the admin decides.
+    """
 
     guest_id: uuid.UUID | None
     guest_banned: bool
     already_rsvped: bool
     previous_requests: int
     previous_rejected: int
+    guest_telegram_username: str | None
+    telegram_owner: TelegramOwner | None
 
 
 def next_open_meetup_id(session: Session, org_id: uuid.UUID, now: datetime) -> uuid.UUID | None:
@@ -89,6 +107,7 @@ def create_registration_request(
     principal: TokenPrincipal,
     meetup_id: uuid.UUID,
     phone: str,
+    telegram_username: str,
     alias: str,
     referred_by: str | None,
     now: datetime,
@@ -96,7 +115,7 @@ def create_registration_request(
     """
     Store a pending request of the token's org for meetup_id, without committing.
 
-    phone is already E.164. Returns True if the row was created, False if
+    phone is already E.164 and telegram_username normalized. Returns True if the row was created, False if
     that phone had already asked for this meetup (nothing changes, the
     caller answers the same). Writes EventLog(REGISTRATION_REQUESTED) with
     the token as actor, only for a new row.
@@ -118,6 +137,7 @@ def create_registration_request(
             org_id=principal.org_id,
             meetup_id=meetup_id,
             phone=phone,
+            telegram_username=telegram_username,
             alias=alias,
             referred_by=referred_by,
             accepted_rules_at=now,
@@ -174,7 +194,8 @@ def _signals(session: Session, org_id: uuid.UUID, requests: Sequence[Registratio
     """
     Signals for requests of one org, in a fixed number of queries whatever
     their count: the guests with those phones, their bans, their RSVPs to
-    the requests' meetups, and every request of those phones.
+    the requests' meetups, every request of those phones, and the guests
+    with those Telegram handles.
     """
     if not requests:
         return []
@@ -203,6 +224,12 @@ def _signals(session: Session, org_id: uuid.UUID, requests: Sequence[Registratio
             RegistrationRequest.org_id == org_id, col(RegistrationRequest.phone).in_(phones)
         )
     ).all()
+    # Sorted, so the owner shown is the same on every load when several guests share a handle.
+    telegram_guests = session.exec(
+        select(Guest)
+        .where(Guest.org_id == org_id, col(Guest.telegram_username).in_({r.telegram_username for r in requests}))
+        .order_by(col(Guest.displayname), col(Guest.id))
+    ).all()
 
     signals: list[RegistrationSignals] = []
     for request in requests:
@@ -212,6 +239,14 @@ def _signals(session: Session, org_id: uuid.UUID, requests: Sequence[Registratio
             for phone, status, created_at in history
             if phone == request.phone and created_at < request.created_at
         ]
+        owner = next(
+            (
+                g
+                for g in telegram_guests
+                if g.telegram_username == request.telegram_username and (guest is None or g.id != guest.id)
+            ),
+            None,
+        )
         signals.append(
             RegistrationSignals(
                 guest_id=guest.id if guest else None,
@@ -219,6 +254,8 @@ def _signals(session: Session, org_id: uuid.UUID, requests: Sequence[Registratio
                 already_rsvped=guest is not None and (request.meetup_id, guest.id) in active,
                 previous_requests=len(earlier),
                 previous_rejected=earlier.count(RegistrationStatus.REJECTED.value),
+                guest_telegram_username=guest.telegram_username if guest else None,
+                telegram_owner=TelegramOwner(id=owner.id, displayname=owner.displayname) if owner else None,
             )
         )
     return signals
@@ -289,7 +326,10 @@ def approve_request(
 ) -> RegistrationRequest:
     """
     Approve a pending request and commit: the phone's guest (found or
-    created) gets a WEB RSVP to the meetup.
+    created) gets a WEB RSVP to the meetup and the request's Telegram
+    handle. A guest found with another handle gets it replaced, with
+    EventLog(GUEST_TELEGRAM_CHANGED) keeping the previous one; Velvet asks
+    the admin first.
 
     Under the org lock. Every check happens before the first write, so an
     error leaves nothing to roll back: RequestNotFoundError,
@@ -313,7 +353,12 @@ def approve_request(
 
     _decide(session, request_id, RegistrationStatus.APPROVED, actor_id, now)
     if guest is None:
-        guest = Guest(org_id=org_id, displayname=request.alias, phone=request.phone)
+        guest = Guest(
+            org_id=org_id,
+            displayname=request.alias,
+            phone=request.phone,
+            telegram_username=request.telegram_username,
+        )
         session.add(guest)
         session.add(
             GuestDisplaynameHistory(
@@ -335,6 +380,19 @@ def approve_request(
             )
         )
         session.flush()
+    elif guest.telegram_username != request.telegram_username:
+        session.add(
+            EventLog(
+                event_type=EventType.GUEST_TELEGRAM_CHANGED,
+                org_id=org_id,
+                actor_id=actor_id,
+                guest_id=guest.id,
+                timestamp=now,
+                reason=telegram_change_reason(guest.telegram_username, request.telegram_username),
+            )
+        )
+        guest.telegram_username = request.telegram_username
+        session.add(guest)
     if rsvp is None:
         session.add(
             MeetupRsvp(
