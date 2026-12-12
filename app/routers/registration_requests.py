@@ -60,6 +60,7 @@ def _out(request: RegistrationRequest, signals: RegistrationSignals, users: dict
         id=request.id,
         alias=request.alias,
         phone=request.phone,
+        telegram_username=request.telegram_username,
         referred_by=request.referred_by,
         status=RegistrationStatus(request.status),
         created_at=request.created_at,

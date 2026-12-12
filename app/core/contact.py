@@ -1,5 +1,5 @@
 """
-Who sees a guest's contact data (phone, Instagram) in a response.
+Who sees a guest's contact data (phone, Instagram, Telegram) in a response.
 
 Redaction happens when a response schema is serialized, so it covers ORM
 objects, model_validate and hand-built responses alike, and never touches
@@ -16,12 +16,14 @@ from sqlmodel import Session
 
 from app.core.database import get_session
 from app.core.deps import can_see_contact, get_approved_user
-from app.models.models import User
+from app.models.models import EventType, User
 
 CONTACT_VISIBLE: ContextVar[bool] = ContextVar("contact_visible", default=False)
 
 # A phone as an event reason carries it: masked, or whole when too short to mask.
 _PHONE_IN_REASON = re.compile(r"\+[\d*]{4,}")
+# A Telegram change reason carries the handles whole, with their @.
+_TELEGRAM_IN_REASON = re.compile(r"@\w+")
 
 
 async def contact_scope(
@@ -38,7 +40,7 @@ async def contact_scope(
     CONTACT_VISIBLE.set(can_see_contact(user, org_id, session))
 
 
-def contact_value(value: str | None) -> str | None:
+def contact_value[T](value: T | None) -> T | None:
     """The value, or None for who may not see contact data."""
     return value if CONTACT_VISIBLE.get() else None
 
@@ -48,3 +50,11 @@ def redact_phone_in_reason(reason: str | None) -> str | None:
     if reason is None or CONTACT_VISIBLE.get():
         return reason
     return _PHONE_IN_REASON.sub("[hidden]", reason)
+
+
+def redact_event_reason(reason: str | None, event_type: str) -> str | None:
+    """An event's reason without phones, nor Telegram handles in a Telegram change, for who may not see contact data."""
+    reason = redact_phone_in_reason(reason)
+    if reason is None or CONTACT_VISIBLE.get() or event_type != EventType.GUEST_TELEGRAM_CHANGED:
+        return reason
+    return _TELEGRAM_IN_REASON.sub("[hidden]", reason)

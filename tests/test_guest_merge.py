@@ -111,14 +111,14 @@ def test_merge_conflicting_phone_returns_409(
     assert session.get(Guest, absorb.id) is not None
 
 
-def test_merge_takes_phone_and_instagram_only_when_keep_has_none(
+def test_merge_takes_phone_instagram_and_telegram_only_when_keep_has_none(
     client: TestClient, org_admin_headers: dict, session: Session, org: Organization
 ):
     """WHY: keep's own data wins; absorb only fills the gaps."""
     keep = _manual(session, org, "Keep")
-    absorb = _manual(session, org, "Absorb", phone=PHONE, instagram_username="absorb.ig")
-    keep_2 = _manual(session, org, "Keep 2", instagram_username="keep.ig")
-    absorb_2 = _manual(session, org, "Absorb 2", instagram_username="other.ig")
+    absorb = _manual(session, org, "Absorb", phone=PHONE, instagram_username="absorb.ig", telegram_username="absorb_tg")
+    keep_2 = _manual(session, org, "Keep 2", instagram_username="keep.ig", telegram_username="keep_tg")
+    absorb_2 = _manual(session, org, "Absorb 2", instagram_username="other.ig", telegram_username="other_tg")
 
     assert _merge(client, org_admin_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
     assert _merge(client, org_admin_headers, org.id, keep_2, absorb_2).status_code == status.HTTP_200_OK
@@ -127,7 +127,9 @@ def test_merge_takes_phone_and_instagram_only_when_keep_has_none(
     assert keep.displayname == "Keep"
     assert keep.phone == PHONE
     assert keep.instagram_username == "absorb.ig"
+    assert keep.telegram_username == "absorb_tg"
     assert keep_2.instagram_username == "keep.ig"
+    assert keep_2.telegram_username == "keep_tg"
 
 
 def test_merge_same_guest_returns_422(client: TestClient, org_admin_headers: dict, session: Session, org: Organization):

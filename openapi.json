@@ -3426,7 +3426,8 @@
                       "id": "a7b8c9d0-e1f2-3456-abcd-567890123456",
                       "displayname": "Recien Llegado Sin Mazmo",
                       "instagram_username": "recien.llegado",
-                      "phone": "+5491144445555"
+                      "phone": "+5491144445555",
+                      "telegram_username": "recien_llegado"
                     }
                   }
                 }
@@ -3953,7 +3954,7 @@
           "guests"
         ],
         "summary": "Edit a guest's displayname, Instagram handle and/or phone",
-        "description": "Edit a guest's displayname, instagram_username and/or phone.\n\nA key omitted from the request body is left untouched. A key sent\nexplicitly as null clears it - but only for instagram_username and phone.\ndisplayname is typed str | None on the request schema, so the schema\nitself accepts {\"displayname\": null} without a 422; it is this\nfunction's own guard (payload.displayname is not None) that silently\nignores an explicit null for displayname instead of clearing it,\nbecause Guest.displayname is non-nullable and cannot actually be\ncleared. This distinction uses payload.model_fields_set, since\npayload.instagram_username is None in both the \"omitted\" and\n\"explicitly cleared\" cases.\n\nmazmo_user_id and mazmo_handle cannot be changed here - use\nlink-mazmo/unlink-mazmo for that.\n\nA real displayname change (new value differs from the current one)\nwrites a GuestDisplaynameHistory row (source=MANUAL_EDIT) and an\nEventLog(GUEST_DISPLAYNAME_CHANGED) entry, in the same commit as the\nguest update. Omitting displayname, or \"changing\" it to its current\nvalue, writes neither - only a real change is audited.\n\nphone is normalized to E.164 (422 \"invalid_phone\" if it is not a\nusable number). A real change (or clearing it) takes the org lock\nfirst, so it never races an approval creating a guest with the same\nnumber, then answers 409 phone_taken with the owner's id if another\nguest of the org has it, and writes EventLog(GUEST_PHONE_CHANGED)\nwith the number masked. The same number in another format is no change.\n\nSending the phone or instagram_username key at all (null clears) takes an\norg admin: 403 \"contact_admin_only\".",
+        "description": "Edit a guest's displayname, instagram_username, phone and/or telegram_username.\n\nA key omitted from the request body is left untouched. A key sent\nexplicitly as null clears it - but only for instagram_username, phone\nand telegram_username.\ndisplayname is typed str | None on the request schema, so the schema\nitself accepts {\"displayname\": null} without a 422; it is this\nfunction's own guard (payload.displayname is not None) that silently\nignores an explicit null for displayname instead of clearing it,\nbecause Guest.displayname is non-nullable and cannot actually be\ncleared. This distinction uses payload.model_fields_set, since\npayload.instagram_username is None in both the \"omitted\" and\n\"explicitly cleared\" cases.\n\nmazmo_user_id and mazmo_handle cannot be changed here - use\nlink-mazmo/unlink-mazmo for that.\n\nA real displayname change (new value differs from the current one)\nwrites a GuestDisplaynameHistory row (source=MANUAL_EDIT) and an\nEventLog(GUEST_DISPLAYNAME_CHANGED) entry, in the same commit as the\nguest update. Omitting displayname, or \"changing\" it to its current\nvalue, writes neither - only a real change is audited.\n\nphone is normalized to E.164 (422 \"invalid_phone\" if it is not a\nusable number). A real change (or clearing it) takes the org lock\nfirst, so it never races an approval creating a guest with the same\nnumber, then answers 409 phone_taken with the owner's id if another\nguest of the org has it, and writes EventLog(GUEST_PHONE_CHANGED)\nwith the number masked. The same number in another format is no change.\n\ntelegram_username is normalized like a registration's (422\n\"invalid_telegram\" if it breaks Telegram's rules). It is not unique: a\nreal change writes EventLog(GUEST_TELEGRAM_CHANGED) with the previous\nhandle.\n\nSending the phone, instagram_username or telegram_username key at all\n(null clears) takes an org admin: 403 \"contact_admin_only\".",
         "operationId": "update_guest_organizations__org_id__guests__guest_id__patch",
         "security": [
           {
@@ -4012,6 +4013,13 @@
                   "description": "Stored as E.164; Argentine mobiles always as +549... Sending phone as null clears it.",
                   "value": {
                     "phone": "011 15 4444-5555"
+                  }
+                },
+                "set_telegram": {
+                  "summary": "Set the Telegram handle, with or without @ or t.me link",
+                  "description": "Stored lowercase without @. Sending telegram_username as null clears it.",
+                  "value": {
+                    "telegram_username": "@Nuevo_Handle"
                   }
                 }
               }
@@ -4131,6 +4139,12 @@
                     "summary": "Not a usable number (for example, a 15 without area code)",
                     "value": {
                       "detail": "invalid_phone"
+                    }
+                  },
+                  "invalid_telegram": {
+                    "summary": "Not a Telegram username (a-z, 0-9 and _, 5 to 32 characters)",
+                    "value": {
+                      "detail": "invalid_telegram"
                     }
                   }
                 }
@@ -4508,7 +4522,8 @@
                       "id": "a7b8c9d0-e1f2-3456-abcd-567890123456",
                       "displayname": "Recien Llegado Sin Mazmo",
                       "instagram_username": "recien.llegado",
-                      "phone": "+5491144445555"
+                      "phone": "+5491144445555",
+                      "telegram_username": "recien_llegado"
                     }
                   }
                 }
@@ -4655,7 +4670,8 @@
                       "mazmo_handle": "fiestero_feliz",
                       "displayname": "Recien Llegado Sin Mazmo",
                       "instagram_username": "recien.llegado",
-                      "phone": "+5491144445555"
+                      "phone": "+5491144445555",
+                      "telegram_username": "recien_llegado"
                     }
                   }
                 }
@@ -8179,10 +8195,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
           },
           {
             "name": "since",
@@ -8534,10 +8550,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
           },
           {
             "name": "since",
@@ -8785,10 +8801,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
           },
           {
             "name": "since",
@@ -9097,10 +9113,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
           },
           {
             "name": "since",
@@ -12942,7 +12958,7 @@
           "integrations"
         ],
         "summary": "Request to go to the next open alter (website form)",
-        "description": "Store a pending request for staff of the token's org to review.\n\nEvery valid request answers 202 with no body: a number that already\nasked, is banned or is already going gets the same answer, so the form\nreveals nothing (staff see it as signals). 409 {\"detail\":\n\"registration_closed\"} if meetup_id is not the org's next open alter\n(it changed, started, was finalized, or is not of this org). 422\n{\"detail\": \"invalid_phone\"} if the number is not usable.",
+        "description": "Store a pending request for staff of the token's org to review.\n\nEvery valid request answers 202 with no body: a number that already\nasked, is banned or is already going gets the same answer, so the form\nreveals nothing (staff see it as signals). 409 {\"detail\":\n\"registration_closed\"} if meetup_id is not the org's next open alter\n(it changed, started, was finalized, or is not of this org). 422\n{\"detail\": \"invalid_phone\"} if the number is not usable, then 422\n{\"detail\": \"invalid_telegram\"} if the handle breaks Telegram's rules\n(a-z, 0-9 and _, 5 to 32 characters, after removing @ or a t.me link).",
         "operationId": "create_registration_integrations_registrations_post",
         "requestBody": {
           "content": {
@@ -12957,6 +12973,7 @@
                     "meetup_id": "f1e2d3c4-b5a6-4789-9abc-def012345678",
                     "alias": "Lu",
                     "phone": "+54 9 11 4444-5555",
+                    "telegram_username": "@Lu_Tg",
                     "referred_by": "Caro",
                     "accepted_rules": true,
                     "confirmed_adult": true
@@ -13025,6 +13042,12 @@
                     "summary": "Not a usable phone number",
                     "value": {
                       "detail": "invalid_phone"
+                    }
+                  },
+                  "invalid_telegram": {
+                    "summary": "Not a Telegram username (a-z, 0-9 and _, 5 to 32 characters)",
+                    "value": {
+                      "detail": "invalid_telegram"
                     }
                   }
                 }
@@ -13110,6 +13133,7 @@
                         "id": "aa11bb22-cc33-4d44-8e55-ff6677889900",
                         "alias": "Lu",
                         "phone": "+5491144445555",
+                        "telegram_username": "lu_tg",
                         "referred_by": "Caro",
                         "status": "pending",
                         "created_at": "2026-12-08T21:15:00Z",
@@ -13117,7 +13141,11 @@
                           "guest_banned": false,
                           "already_rsvped": false,
                           "previous_requests": 1,
-                          "previous_rejected": 0
+                          "previous_rejected": 0,
+                          "telegram_owner": {
+                            "id": "cc33dd44-ee55-4f66-8a77-1188990011bb",
+                            "displayname": "Lucia"
+                          }
                         }
                       }
                     ]
@@ -13229,6 +13257,7 @@
                       "id": "aa11bb22-cc33-4d44-8e55-ff6677889900",
                       "alias": "Lu",
                       "phone": "+5491144445555",
+                      "telegram_username": "lu_tg",
                       "referred_by": "Caro",
                       "status": "approved",
                       "created_at": "2026-12-08T21:15:00Z",
@@ -13244,7 +13273,11 @@
                         "guest_banned": false,
                         "already_rsvped": true,
                         "previous_requests": 1,
-                        "previous_rejected": 0
+                        "previous_rejected": 0,
+                        "telegram_owner": {
+                          "id": "cc33dd44-ee55-4f66-8a77-1188990011bb",
+                          "displayname": "Lucia"
+                        }
                       }
                     }
                   }
@@ -13397,6 +13430,7 @@
                       "id": "aa11bb22-cc33-4d44-8e55-ff6677889900",
                       "alias": "Lu",
                       "phone": "+5491144445555",
+                      "telegram_username": "lu_tg",
                       "referred_by": "Caro",
                       "status": "approved",
                       "created_at": "2026-12-08T21:15:00Z",
@@ -13412,7 +13446,11 @@
                         "guest_banned": false,
                         "already_rsvped": true,
                         "previous_requests": 1,
-                        "previous_rejected": 0
+                        "previous_rejected": 0,
+                        "telegram_owner": {
+                          "id": "cc33dd44-ee55-4f66-8a77-1188990011bb",
+                          "displayname": "Lucia"
+                        }
                       }
                     }
                   }
@@ -13565,6 +13603,7 @@
                       "id": "aa11bb22-cc33-4d44-8e55-ff6677889900",
                       "alias": "Lu",
                       "phone": "+5491144445555",
+                      "telegram_username": "lu_tg",
                       "referred_by": "Caro",
                       "status": "approved",
                       "created_at": "2026-12-08T21:15:00Z",
@@ -13583,7 +13622,11 @@
                         "guest_banned": false,
                         "already_rsvped": false,
                         "previous_requests": 1,
-                        "previous_rejected": 0
+                        "previous_rejected": 0,
+                        "telegram_owner": {
+                          "id": "cc33dd44-ee55-4f66-8a77-1188990011bb",
+                          "displayname": "Lucia"
+                        }
                       }
                     }
                   }
@@ -15679,6 +15722,17 @@
             ],
             "title": "Phone"
           },
+          "telegram_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Telegram Username"
+          },
           "mazmo_profile": {
             "anyOf": [
               {
@@ -15697,10 +15751,11 @@
           "mazmo_handle",
           "displayname",
           "instagram_username",
-          "phone"
+          "phone",
+          "telegram_username"
         ],
         "title": "GuestPublic",
-        "description": "A guest's identity (cached locally, may or may not have a Mazmo account).\n\nIdentity-only - no RSVP or ban state. Bans are per-org and are\nincluded only in org-scoped endpoints via GuestWithBanPublic.\n\nmazmo_profile is None both for guests never linked to Mazmo, and for\nlinked guests that haven't appeared in a sync or link-mazmo call yet\n- two different situations, same null result here.\n\nphone is E.164, or None when staff never set one."
+        "description": "A guest's identity (cached locally, may or may not have a Mazmo account).\n\nIdentity-only - no RSVP or ban state. Bans are per-org and are\nincluded only in org-scoped endpoints via GuestWithBanPublic.\n\nmazmo_profile is None both for guests never linked to Mazmo, and for\nlinked guests that haven't appeared in a sync or link-mazmo call yet\n- two different situations, same null result here.\n\nphone is E.164, or None when staff never set one. telegram_username is\nlowercase without @, or None."
       },
       "GuestType": {
         "type": "string",
@@ -15840,6 +15895,17 @@
             ],
             "title": "Phone"
           },
+          "telegram_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Telegram Username"
+          },
           "mazmo_profile": {
             "anyOf": [
               {
@@ -15863,7 +15929,8 @@
           "mazmo_handle",
           "displayname",
           "instagram_username",
-          "phone"
+          "phone",
+          "telegram_username"
         ],
         "title": "GuestWithBanPublic",
         "description": "Guest identity with org-scoped ban status.\n\nUsed in meetup guest lists and org-specific guest endpoints where\nthe frontend needs to know if this guest is banned in the current org."
@@ -17421,6 +17488,11 @@
             "maxLength": 32,
             "title": "Phone"
           },
+          "telegram_username": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Telegram Username"
+          },
           "referred_by": {
             "anyOf": [
               {
@@ -17449,11 +17521,12 @@
           "meetup_id",
           "alias",
           "phone",
+          "telegram_username",
           "accepted_rules",
           "confirmed_adult"
         ],
         "title": "RegistrationCreateRequest",
-        "description": "Body of POST /integrations/registrations, sent by the website's Worker.\n\nphone is taken as the person wrote it; the backend normalizes it to\nE.164. Both consents must be true. An empty referred_by is null."
+        "description": "Body of POST /integrations/registrations, sent by the website's Worker.\n\nphone and telegram_username are taken as the person wrote them; the\nbackend normalizes them (E.164, and a lowercase handle without @ or\nt.me link). Both consents must be true. An empty referred_by is null."
       },
       "RegistrationRequestOut": {
         "properties": {
@@ -17476,6 +17549,17 @@
               }
             ],
             "title": "Phone"
+          },
+          "telegram_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Telegram Username"
           },
           "referred_by": {
             "anyOf": [
@@ -17572,6 +17656,7 @@
           "id",
           "alias",
           "phone",
+          "telegram_username",
           "referred_by",
           "status",
           "created_at",
@@ -17615,6 +17700,27 @@
           "previous_rejected": {
             "type": "integer",
             "title": "Previous Rejected"
+          },
+          "guest_telegram_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest Telegram Username"
+          },
+          "telegram_owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TelegramOwnerPublic"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -17623,10 +17729,12 @@
           "guest_banned",
           "already_rsvped",
           "previous_requests",
-          "previous_rejected"
+          "previous_rejected",
+          "guest_telegram_username",
+          "telegram_owner"
         ],
         "title": "RegistrationSignalsPublic",
-        "description": "What staff should know about the request's phone before deciding."
+        "description": "What staff should know about the request before deciding.\n\nguest_telegram_username (the handle saved on the phone's guest) and\ntelegram_owner (another guest with the request's handle) come from\ncontact data: only an org admin gets them, others get null."
       },
       "RegistrationStatus": {
         "type": "string",
@@ -18601,6 +18709,26 @@
         "title": "SyncResponse",
         "description": "Response after syncing guests from Mazmo.\n\nReports how many new guests/RSVPs were inserted vs already existed.\nThe sync is idempotent - running it multiple times is safe."
       },
+      "TelegramOwnerPublic": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "displayname": {
+            "type": "string",
+            "title": "Displayname"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "displayname"
+        ],
+        "title": "TelegramOwnerPublic",
+        "description": "Another guest of the org who already has the request's Telegram handle."
+      },
       "TemperatureBandRowPublic": {
         "properties": {
           "band": {
@@ -18732,11 +18860,23 @@
               }
             ],
             "title": "Phone"
+          },
+          "telegram_username": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Telegram Username"
           }
         },
         "type": "object",
         "title": "UpdateGuestRequest",
-        "description": "Request body for editing a guest's displayname, Instagram handle and/or phone.\n\nEvery field is optional (partial update). Whether an omitted key\nmeans \"don't touch\" or an explicit null means \"clear it\" is\nresolved by the router via payload.model_fields_set, not by this\nschema - see update_guest() in app/routers/guests.py.\n\nphone is taken in any format the person wrote it in; the router\nnormalizes it to E.164 (app.services.phone)."
+        "description": "Request body for editing a guest's displayname, Instagram handle, phone and/or Telegram handle.\n\nEvery field is optional (partial update). Whether an omitted key\nmeans \"don't touch\" or an explicit null means \"clear it\" is\nresolved by the router via payload.model_fields_set, not by this\nschema - see update_guest() in app/routers/guests.py.\n\nphone and telegram_username are taken in any format the person wrote\nthem in; the router normalizes them (app.services.phone,\napp.services.telegram)."
       },
       "UserPublic": {
         "properties": {

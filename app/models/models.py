@@ -72,6 +72,7 @@ class EventType(StrEnum):
     PAYMENT_REQUIREMENT_DISABLED = "PAYMENT_REQUIREMENT_DISABLED"
     GUEST_TYPE_CHANGED = "GUEST_TYPE_CHANGED"
     GUEST_PHONE_CHANGED = "GUEST_PHONE_CHANGED"
+    GUEST_TELEGRAM_CHANGED = "GUEST_TELEGRAM_CHANGED"
     GUESTS_MERGED = "GUESTS_MERGED"
     API_TOKEN_CREATED = "API_TOKEN_CREATED"
     API_TOKEN_ROLLED = "API_TOKEN_ROLLED"
@@ -526,7 +527,10 @@ class Guest(SQLModel, table=True):
     data. The Mazmo profile is shared by account (see MazmoProfile).
 
     phone is E.164 (app.services.phone.normalize_phone), unique per org
-    like the Mazmo account.
+    like the Mazmo account. telegram_username is normalized
+    (app.services.telegram.normalize_telegram) but not unique: the phone is
+    the only identity key, and a handle another guest has is a signal for
+    the admin who approves a request.
 
     displayname is highly mutable; mazmo_handle is effectively constant
     while a guest is linked.
@@ -539,6 +543,8 @@ class Guest(SQLModel, table=True):
         # Target of the composite FKs from meetup_rsvps, organization_bans
         # and event_log.
         UniqueConstraint("id", "org_id", name="uq_guests_id_org_id"),
+        # For the approval signals: other guests of the org with a request's handle.
+        Index("ix_guests_org_telegram", "org_id", "telegram_username"),
     )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
@@ -548,6 +554,7 @@ class Guest(SQLModel, table=True):
     displayname: str
     instagram_username: str | None = Field(default=None, max_length=64)
     phone: str | None = Field(default=None, max_length=16)
+    telegram_username: str | None = Field(default=None, max_length=32)
 
     # rsvps and org_bans write org_id, which other relationships write too.
     rsvps: list["MeetupRsvp"] = Relationship(
@@ -867,6 +874,7 @@ class RegistrationRequest(SQLModel, table=True):
     org_id: uuid.UUID = Field(foreign_key="organizations.id")
     meetup_id: uuid.UUID
     phone: str = Field(max_length=16)
+    telegram_username: str = Field(max_length=32)
     alias: str = Field(max_length=64)
     referred_by: str | None = Field(default=None, max_length=200)
     accepted_rules_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))

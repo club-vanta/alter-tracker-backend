@@ -66,6 +66,7 @@ def _body(meetup_id: uuid.UUID, **overrides) -> dict:
         "meetup_id": str(meetup_id),
         "alias": "  Lu  ",
         "phone": "011 15 4444-5555",
+        "telegram_username": "@Lu_Tg",
         "referred_by": "Caro",
         "accepted_rules": True,
         "confirmed_adult": True,
@@ -100,6 +101,7 @@ def test_create_stores_normalized_request(
     [request] = _requests(session)
     assert request.phone == PHONE
     assert request.alias == "Lu"
+    assert request.telegram_username == "lu_tg"
     assert request.referred_by == "Caro"
     assert request.status == "pending"
     assert request.org_id == org.id
@@ -187,6 +189,31 @@ def test_create_invalid_phone_returns_422(
 
     assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
     assert resp.json() == {"detail": "invalid_phone"}
+    assert _requests(session) == []
+
+
+@pytest.mark.parametrize("telegram", ["juan", "juan perez", "juan-perez", "@", "t.me/"])
+def test_create_invalid_telegram_returns_422(
+    client: TestClient, token_headers: dict, session: Session, next_alter: Meetup, telegram: str
+):
+    """WHY: The site sends the person back to fix the handle; one that breaks Telegram's rules reaches nobody."""
+    resp = client.post(URL, json=_body(next_alter.id, telegram_username=telegram), headers=token_headers)
+
+    assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert resp.json() == {"detail": "invalid_telegram"}
+    assert _requests(session) == []
+
+
+def test_create_without_telegram_returns_422(
+    client: TestClient, token_headers: dict, session: Session, next_alter: Meetup
+):
+    """WHY: The Telegram handle is required, like the phone."""
+    body = _body(next_alter.id)
+    del body["telegram_username"]
+
+    resp = client.post(URL, json=body, headers=token_headers)
+
+    assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
     assert _requests(session) == []
 
 

@@ -94,6 +94,7 @@ GUEST_NORMAL = {
     "displayname": "Juan El Fiestero",
     "instagram_username": "juan.fiestero",
     "phone": None,
+    "telegram_username": None,
 }
 
 GUEST_NORMAL_2 = {
@@ -103,6 +104,7 @@ GUEST_NORMAL_2 = {
     "displayname": "Ana Bailarina",
     "instagram_username": None,
     "phone": None,
+    "telegram_username": None,
 }
 
 GUEST_MANUAL_UUID = "a7b8c9d0-e1f2-3456-abcd-567890123456"
@@ -114,6 +116,7 @@ GUEST_MANUAL = {
     "displayname": "Recien Llegado Sin Mazmo",
     "instagram_username": "recien.llegado",
     "phone": "+5491144445555",
+    "telegram_username": "recien_llegado",
 }
 
 # GuestWithBanPublic: identity + org-scoped ban flag (used in meetup guest lists)
@@ -131,6 +134,7 @@ GUEST_IN_ORG_BANNED = {
     "displayname": "Persona Conflictiva",
     "instagram_username": None,
     "phone": None,
+    "telegram_username": None,
     "is_banned": True,
 }
 
@@ -333,6 +337,7 @@ MEETUP_GUEST_WALKIN = {
         "displayname": "Recien Llegado",
         "instagram_username": None,
         "phone": None,
+        "telegram_username": None,
         "is_banned": False,
     },
     "rsvp": RSVP_WALKIN,
@@ -347,6 +352,7 @@ MEETUP_GUEST_VENDOR_EXAMPLE = {
         "displayname": "Juan El Fiestero",
         "instagram_username": None,
         "phone": None,
+        "telegram_username": None,
         "is_banned": False,
     },
     "rsvp": {

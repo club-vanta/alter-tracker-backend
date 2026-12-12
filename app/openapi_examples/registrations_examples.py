@@ -7,7 +7,7 @@ Endpoints:
 
 from typing import Any
 
-from app.openapi_examples._error_responses import ResponsesDict
+from app.openapi_examples._error_responses import ResponsesDict, merge_error_responses
 
 MEETUP_EXAMPLE_UUID = "f1e2d3c4-b5a6-4789-9abc-def012345678"
 
@@ -28,6 +28,7 @@ CREATE_REGISTRATION_REQUEST_EXAMPLES: dict[str, Any] = {
             "meetup_id": MEETUP_EXAMPLE_UUID,
             "alias": "Lu",
             "phone": "+54 9 11 4444-5555",
+            "telegram_username": "@Lu_Tg",
             "referred_by": "Caro",
             "accepted_rules": True,
             "confirmed_adult": True,
@@ -58,13 +59,23 @@ CREATE_REGISTRATION_RESPONSES: dict[int | str, dict[str, Any]] = {
         "The alter changed, started or was finalized",
         {"detail": "registration_closed"},
     ),
-    **_single(422, "Invalid field", "invalid_phone", "Not a usable phone number", {"detail": "invalid_phone"}),
+    **merge_error_responses(
+        _single(422, "Invalid field", "invalid_phone", "Not a usable phone number", {"detail": "invalid_phone"}),
+        _single(
+            422,
+            "Invalid field",
+            "invalid_telegram",
+            "Not a Telegram username (a-z, 0-9 and _, 5 to 32 characters)",
+            {"detail": "invalid_telegram"},
+        ),
+    ),
 }
 
 REQUEST_EXAMPLE = {
     "id": "aa11bb22-cc33-4d44-8e55-ff6677889900",
     "alias": "Lu",
     "phone": "+5491144445555",
+    "telegram_username": "lu_tg",
     "referred_by": "Caro",
     "status": "pending",
     "created_at": "2026-12-08T21:15:00Z",
@@ -80,6 +91,8 @@ REQUEST_EXAMPLE = {
         "already_rsvped": False,
         "previous_requests": 1,
         "previous_rejected": 0,
+        "guest_telegram_username": None,
+        "telegram_owner": {"id": "cc33dd44-ee55-4f66-8a77-1188990011bb", "displayname": "Lucia"},
     },
 }
 

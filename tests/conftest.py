@@ -305,6 +305,7 @@ def make_guest(
     displayname: str = "Guest User",
     instagram_username: str | None = None,
     phone: str | None = None,
+    telegram_username: str | None = None,
 ) -> Guest:
     """
     Helper to create a Guest (identity only) directly in the test session.
@@ -324,6 +325,7 @@ def make_guest(
         displayname=displayname,
         instagram_username=instagram_username,
         phone=phone,
+        telegram_username=telegram_username,
     )
     session.add(guest)
     session.flush()
@@ -452,6 +454,7 @@ def make_registration_request(
     meetup: Meetup,
     token: OrgApiToken,
     phone: str,
+    telegram_username: str = "alias_tg",
     alias: str = "Alias",
     status: str = "pending",
     created_at: datetime | None = None,
@@ -462,6 +465,7 @@ def make_registration_request(
         org_id=meetup.org_id,
         meetup_id=meetup.id,
         phone=phone,
+        telegram_username=telegram_username,
         alias=alias,
         accepted_rules_at=created_at,
         confirmed_adult_at=created_at,

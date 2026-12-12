@@ -61,7 +61,8 @@ class GuestPublic(BaseModel):
     linked guests that haven't appeared in a sync or link-mazmo call yet
     - two different situations, same null result here.
 
-    phone is E.164, or None when staff never set one.
+    phone is E.164, or None when staff never set one. telegram_username is
+    lowercase without @, or None.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -72,9 +73,10 @@ class GuestPublic(BaseModel):
     displayname: str
     instagram_username: str | None
     phone: str | None
+    telegram_username: str | None
     mazmo_profile: GuestMazmoProfilePublic | None = None
 
-    @field_serializer("phone", "instagram_username")
+    @field_serializer("phone", "instagram_username", "telegram_username")
     def _contact(self, value: str | None) -> str | None:
         return contact_value(value)
 
@@ -230,20 +232,22 @@ class MergeGuestsRequest(BaseModel):
 
 class UpdateGuestRequest(BaseModel):
     """
-    Request body for editing a guest's displayname, Instagram handle and/or phone.
+    Request body for editing a guest's displayname, Instagram handle, phone and/or Telegram handle.
 
     Every field is optional (partial update). Whether an omitted key
     means "don't touch" or an explicit null means "clear it" is
     resolved by the router via payload.model_fields_set, not by this
     schema - see update_guest() in app/routers/guests.py.
 
-    phone is taken in any format the person wrote it in; the router
-    normalizes it to E.164 (app.services.phone).
+    phone and telegram_username are taken in any format the person wrote
+    them in; the router normalizes them (app.services.phone,
+    app.services.telegram).
     """
 
     displayname: str | None = Field(default=None, min_length=1, max_length=255)
     instagram_username: str | None = Field(default=None, max_length=64)
     phone: str | None = Field(default=None, max_length=32)
+    telegram_username: str | None = Field(default=None, max_length=64)
 
     _normalize_instagram = field_validator("instagram_username")(_strip_leading_at)
 

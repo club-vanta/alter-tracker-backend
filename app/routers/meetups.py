@@ -222,6 +222,7 @@ def _meetup_guest_public(rsvp: MeetupRsvp, guest: Guest, *, is_banned: bool, pri
             displayname=guest.displayname,
             instagram_username=guest.instagram_username,
             phone=guest.phone,
+            telegram_username=guest.telegram_username,
             is_banned=is_banned,
             mazmo_profile=GuestMazmoProfilePublic.model_validate(guest.mazmo_profile) if guest.mazmo_profile else None,
         ),
