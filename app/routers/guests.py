@@ -732,7 +732,7 @@ def _phone_taken(owner_id: uuid.UUID) -> HTTPException:
 @router.patch(
     "/{guest_id:uuid}",
     response_model=GuestPublic,
-    summary="Edit a guest's displayname, Instagram handle and/or phone",
+    summary="Edit a guest's displayname, phone, Instagram and Telegram handles",
     responses=UPDATE_GUEST_RESPONSES,
 )
 async def update_guest(
@@ -785,6 +785,14 @@ async def update_guest(
         _require_contact_access(session, staff, org_id)
     guest = get_guest_in_org_or_404(session, org_id, guest_id)
 
+    telegram_set = "telegram_username" in payload.model_fields_set
+    new_telegram = _normalize_telegram_or_422(payload.telegram_username) if telegram_set else None
+    if telegram_set and new_telegram != guest.telegram_username:
+        # An approval writes the handle under the lock: wait for one in flight and reload the
+        # column, before anything else changes, so the refresh has nothing pending to flush.
+        lock_org(session, org_id)
+        session.refresh(guest, attribute_names=["telegram_username"])
+
     phone_changed = False
     if "phone" in payload.model_fields_set:
         new_phone = _normalize_phone_or_422(payload.phone)
@@ -832,24 +840,17 @@ async def update_guest(
             )
     if "instagram_username" in payload.model_fields_set:
         guest.instagram_username = payload.instagram_username
-    if "telegram_username" in payload.model_fields_set:
-        new_telegram = _normalize_telegram_or_422(payload.telegram_username)
-        if new_telegram != guest.telegram_username:
-            # An approval writes the handle under the lock: wait for one in flight, then compare
-            # again with what it left. Only this column is reloaded: the other edits stay pending.
-            lock_org(session, org_id)
-            session.refresh(guest, attribute_names=["telegram_username"])
-        if new_telegram != guest.telegram_username:
-            session.add(
-                EventLog(
-                    event_type=EventType.GUEST_TELEGRAM_CHANGED,
-                    org_id=org_id,
-                    actor_id=staff.id,
-                    guest_id=guest.id,
-                    reason=telegram_change_reason(guest.telegram_username, new_telegram),
-                )
+    if telegram_set and new_telegram != guest.telegram_username:
+        session.add(
+            EventLog(
+                event_type=EventType.GUEST_TELEGRAM_CHANGED,
+                org_id=org_id,
+                actor_id=staff.id,
+                guest_id=guest.id,
+                reason=telegram_change_reason(guest.telegram_username, new_telegram),
             )
-            guest.telegram_username = new_telegram
+        )
+        guest.telegram_username = new_telegram
 
     session.add(guest)
     try:
@@ -880,12 +881,26 @@ async def update_guest(
 # -- Merge two guests -------------------------------------------------------------
 
 
-def _merge_reason(absorb_name: str, absorb_id: uuid.UUID, summary: MergeSummary, phone: str | None) -> str:
-    """GUESTS_MERGED reason: enough to undo the merge by hand, never the full phone."""
-    taken = [f"phone {mask_phone(phone)}" if f == "phone" and phone else f for f in summary.fields_from_absorb]
+def _merge_reason(
+    absorb_name: str,
+    absorb_id: uuid.UUID,
+    summary: MergeSummary,
+    phone: str | None,
+    telegram: str | None,
+    dropped_telegram: str | None,
+) -> str:
+    """
+    GUESTS_MERGED reason: enough to undo the merge by hand, never the full phone.
+
+    Telegram handles go whole, like in a Telegram change: the one keep took
+    from absorb, or absorb's own when keep kept a different one.
+    """
+    labels = {"phone": f"phone {mask_phone(phone)}" if phone else "phone", "telegram_username": f"telegram @{telegram}"}
+    taken = [labels.get(field, field) for field in summary.fields_from_absorb]
+    dropped = f" Telegram dropped: @{dropped_telegram}." if dropped_telegram else ""
     return (
         f"Merged guest '{absorb_name[:80]}' (id={absorb_id}) into this guest. "
-        f"From absorbed: {', '.join(taken) or 'nothing'}. "
+        f"From absorbed: {', '.join(taken) or 'nothing'}.{dropped} "
         f"RSVPs moved: {summary.rsvps_moved}, combined: {summary.rsvps_combined}. Ban: {summary.ban}."
     )[:500]
 
@@ -907,8 +922,8 @@ async def merge_guest(
     Move everything of absorb_id to keep_id and delete absorb_id, in one commit.
 
     For the person who came through the website and then got a second
-    guest from the Mazmo sync. keep takes absorb's Mazmo account, phone and
-    Instagram when it has none (its displayname stays), and every RSVP,
+    guest from the Mazmo sync. keep takes absorb's Mazmo account, phone,
+    Instagram and Telegram when it has none (its displayname stays), and every RSVP,
     ban, displayname history row and event of absorb (see
     app.services.guest_merge for how shared meetups and two bans combine).
 
@@ -916,7 +931,8 @@ async def merge_guest(
     org. 409 {"code": "merge_conflict", "field": ...} if both guests have
     a different Mazmo account or phone; 422 if both ids are the same; 404
     if either guest is not of this org. Writes EventLog(GUESTS_MERGED) on
-    keep with what was combined.
+    keep with what was combined, and absorb's Telegram handle when keep
+    kept a different one (redacted for staff, like a Telegram change).
     """
     lock_org(session, org_id)
     if keep_id == payload.absorb_id:
@@ -931,6 +947,8 @@ async def merge_guest(
     keep = get_guest_in_org_or_404(session, org_id, keep_id)
     absorb = get_guest_in_org_or_404(session, org_id, payload.absorb_id)
     absorb_id, absorb_name, absorb_phone = absorb.id, absorb.displayname, absorb.phone
+    absorb_telegram = absorb.telegram_username
+    dropped_telegram = absorb_telegram if keep.telegram_username not in (None, absorb_telegram) else None
 
     try:
         summary = merge_guests(session, org_id=org_id, keep=keep, absorb=absorb)
@@ -946,7 +964,7 @@ async def merge_guest(
             org_id=org_id,
             actor_id=staff.id,
             guest_id=keep.id,
-            reason=_merge_reason(absorb_name, absorb_id, summary, absorb_phone),
+            reason=_merge_reason(absorb_name, absorb_id, summary, absorb_phone, absorb_telegram, dropped_telegram),
         )
     )
     session.commit()

@@ -22,7 +22,11 @@ class InvalidTelegramError(ValueError):
 
 def normalize_telegram(raw: str) -> str:
     """Return raw as a lowercase username without @ or t.me link, or raise InvalidTelegramError."""
-    username = _LINK_PREFIX.sub("", raw.strip()).removeprefix("@").lower()
+    username = _LINK_PREFIX.sub("", raw.strip()).removeprefix("@")
+    # Checked before lowercasing: some non-ASCII letters lowercase to ASCII (the Kelvin sign to "k").
+    if not username.isascii():
+        raise InvalidTelegramError(raw)
+    username = username.lower()
     if not _USERNAME.fullmatch(username):
         raise InvalidTelegramError(raw)
     return username

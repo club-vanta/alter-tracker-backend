@@ -3953,7 +3953,7 @@
         "tags": [
           "guests"
         ],
-        "summary": "Edit a guest's displayname, Instagram handle and/or phone",
+        "summary": "Edit a guest's displayname, phone, Instagram and Telegram handles",
         "description": "Edit a guest's displayname, instagram_username, phone and/or telegram_username.\n\nA key omitted from the request body is left untouched. A key sent\nexplicitly as null clears it - but only for instagram_username, phone\nand telegram_username.\ndisplayname is typed str | None on the request schema, so the schema\nitself accepts {\"displayname\": null} without a 422; it is this\nfunction's own guard (payload.displayname is not None) that silently\nignores an explicit null for displayname instead of clearing it,\nbecause Guest.displayname is non-nullable and cannot actually be\ncleared. This distinction uses payload.model_fields_set, since\npayload.instagram_username is None in both the \"omitted\" and\n\"explicitly cleared\" cases.\n\nmazmo_user_id and mazmo_handle cannot be changed here - use\nlink-mazmo/unlink-mazmo for that.\n\nA real displayname change (new value differs from the current one)\nwrites a GuestDisplaynameHistory row (source=MANUAL_EDIT) and an\nEventLog(GUEST_DISPLAYNAME_CHANGED) entry, in the same commit as the\nguest update. Omitting displayname, or \"changing\" it to its current\nvalue, writes neither - only a real change is audited.\n\nphone is normalized to E.164 (422 \"invalid_phone\" if it is not a\nusable number). A real change (or clearing it) takes the org lock\nfirst, so it never races an approval creating a guest with the same\nnumber, then answers 409 phone_taken with the owner's id if another\nguest of the org has it, and writes EventLog(GUEST_PHONE_CHANGED)\nwith the number masked. The same number in another format is no change.\n\ntelegram_username is normalized like a registration's (422\n\"invalid_telegram\" if it breaks Telegram's rules). It is not unique: a\nreal change writes EventLog(GUEST_TELEGRAM_CHANGED) with the previous\nhandle.\n\nSending the phone, instagram_username or telegram_username key at all\n(null clears) takes an org admin: 403 \"contact_admin_only\".",
         "operationId": "update_guest_organizations__org_id__guests__guest_id__patch",
         "security": [
@@ -4606,7 +4606,7 @@
           "guests"
         ],
         "summary": "Merge another guest of the org into this one",
-        "description": "Move everything of absorb_id to keep_id and delete absorb_id, in one commit.\n\nFor the person who came through the website and then got a second\nguest from the Mazmo sync. keep takes absorb's Mazmo account, phone and\nInstagram when it has none (its displayname stays), and every RSVP,\nban, displayname history row and event of absorb (see\napp.services.guest_merge for how shared meetups and two bans combine).\n\nRuns under the org lock, so it never interleaves with a sync of the\norg. 409 {\"code\": \"merge_conflict\", \"field\": ...} if both guests have\na different Mazmo account or phone; 422 if both ids are the same; 404\nif either guest is not of this org. Writes EventLog(GUESTS_MERGED) on\nkeep with what was combined.",
+        "description": "Move everything of absorb_id to keep_id and delete absorb_id, in one commit.\n\nFor the person who came through the website and then got a second\nguest from the Mazmo sync. keep takes absorb's Mazmo account, phone,\nInstagram and Telegram when it has none (its displayname stays), and every RSVP,\nban, displayname history row and event of absorb (see\napp.services.guest_merge for how shared meetups and two bans combine).\n\nRuns under the org lock, so it never interleaves with a sync of the\norg. 409 {\"code\": \"merge_conflict\", \"field\": ...} if both guests have\na different Mazmo account or phone; 422 if both ids are the same; 404\nif either guest is not of this org. Writes EventLog(GUESTS_MERGED) on\nkeep with what was combined, and absorb's Telegram handle when keep\nkept a different one (redacted for staff, like a Telegram change).",
         "operationId": "merge_guest_organizations__org_id__guests__keep_id__merge_post",
         "security": [
           {
@@ -13203,7 +13203,7 @@
           "registration-requests"
         ],
         "summary": "Approve a registration request: the person goes on the list",
-        "description": "Approve a pending request, under the org lock: the guest with that\nphone (created from the alias if none) gets a WEB RSVP to the meetup.\n\n409 \"already_decided\" if another admin decided it first,\n\"meetup_finalized\" after the night, \"guest_banned\" if the phone's\nguest is banned (lift the ban first). 404 if the request is not of\nthis org and meetup.",
+        "description": "Approve a pending request, under the org lock: the guest with that\nphone (created from the alias if none) gets a WEB RSVP to the meetup.\nThe guest takes the request's Telegram handle; replacing a different\none writes EventLog(GUEST_TELEGRAM_CHANGED) with the previous handle.\nVelvet asks before replacing, but the server does not check what the\nadmin saw: an edit between loading and approving is replaced too, and\nstays in the audit log.\n\n409 \"already_decided\" if another admin decided it first,\n\"meetup_finalized\" after the night, \"guest_banned\" if the phone's\nguest is banned (lift the ban first). 404 if the request is not of\nthis org and meetup.",
         "operationId": "approve_registration_request_organizations__org_id__meetups__meetup_id__registration_requests__request_id__approve_post",
         "security": [
           {
@@ -17490,7 +17490,7 @@
           },
           "telegram_username": {
             "type": "string",
-            "maxLength": 64,
+            "maxLength": 256,
             "title": "Telegram Username"
           },
           "referred_by": {
@@ -18865,7 +18865,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 64
+                "maxLength": 256
               },
               {
                 "type": "null"

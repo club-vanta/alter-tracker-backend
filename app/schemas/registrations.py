@@ -29,7 +29,8 @@ class RegistrationCreateRequest(BaseModel):
     meetup_id: uuid.UUID
     alias: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
     phone: str = Field(max_length=32)
-    telegram_username: str = Field(max_length=64)
+    # Room for a pasted t.me link: normalize_telegram decides, with its own 422.
+    telegram_username: str = Field(max_length=256)
     referred_by: Annotated[
         Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None,
         BeforeValidator(_blank_to_none),

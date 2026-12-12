@@ -638,6 +638,11 @@ Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no expli
 **Schemas**
 
 - Un `BeforeValidator` que vuelve `None` un texto vacio no va al lado de `StringConstraints` en el mismo `Annotated`: las constraints se aplican igual al `None` y da un `TypeError` (500). Poner las constraints en el `str` interno: `Annotated[Annotated[str, StringConstraints(...)] | None, BeforeValidator(...)]` (ver `referred_by` en `app/schemas/registrations.py`).
+- Un `field_serializer` generico (`TypeVar`) que cubre varios campos de tipos distintos deja esos campos como `unknown` en `openapi.json` (Velvet los genera como `unknown`). Un serializer concreto por tipo (ver `RegistrationSignalsPublic`), y mirar el schema regenerado.
+
+**Concurrencia**
+
+- `session.refresh()` hace autoflush antes de recargar, aunque sea con `attribute_names`: los cambios pendientes se escriben ahi, fuera del `try` que espera el `IntegrityError` del `commit`, y un 409 sale como 500. Recargar despues de `lock_org` y antes de modificar nada (ver el Telegram en `update_guest`), o dentro de `with session.no_autoflush:`.
 
 **Migraciones**
 

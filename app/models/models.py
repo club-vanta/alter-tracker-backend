@@ -523,7 +523,7 @@ class Guest(SQLModel, table=True):
 
     Each org has its own guests: the same Mazmo account can be a guest of
     several orgs (one row per org, unique on (org_id, mazmo_user_id)).
-    displayname, instagram_username, mazmo_handle and phone are the org's
+    displayname, instagram_username, telegram_username, mazmo_handle and phone are the org's
     data. The Mazmo profile is shared by account (see MazmoProfile).
 
     phone is E.164 (app.services.phone.normalize_phone), unique per org

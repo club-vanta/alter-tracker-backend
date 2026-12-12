@@ -150,3 +150,75 @@ def test_patch_telegram_with_other_fields_keeps_them(
     assert resp.status_code == status.HTTP_200_OK
     body = resp.json()
     assert (body["displayname"], body["phone"], body["telegram_username"]) == ("Nuevo", PHONE, "juan_tg")
+
+
+def _approval_in_flight(monkeypatch: pytest.MonkeyPatch, session: Session, guest: Guest, handle: str) -> None:
+    """Make the org lock return after an approval wrote `handle` on the guest (the lock's reason to exist)."""
+    from app.routers import guests as guests_router
+
+    real_lock = guests_router.lock_org
+
+    def lock_after_approval(lock_session: Session, org_id) -> None:
+        real_lock(lock_session, org_id)
+        lock_session.execute(
+            text("UPDATE guests SET telegram_username = :h WHERE id = :id"), {"h": handle, "id": guest.id}
+        )
+
+    monkeypatch.setattr(guests_router, "lock_org", lock_after_approval)
+
+
+def test_patch_telegram_compares_with_what_an_approval_left(
+    client: TestClient,
+    org_admin_headers: dict,
+    session: Session,
+    org: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """WHY: The previous handle in the audit log must be the one the edit replaced, not a stale read."""
+    guest = _manual(session, org, telegram="viejo_tg")
+    _approval_in_flight(monkeypatch, session, guest, "aprobado_tg")
+
+    resp = client.patch(_url(org, guest), json={"telegram_username": "nuevo_tg"}, headers=org_admin_headers)
+
+    assert resp.status_code == status.HTTP_200_OK
+    [changed] = _telegram_events(session, guest)
+    assert changed.reason == "Telegram changed from @aprobado_tg to @nuevo_tg"
+
+
+def test_patch_telegram_logs_nothing_when_an_approval_already_set_it(
+    client: TestClient,
+    org_admin_headers: dict,
+    session: Session,
+    org: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """WHY: After the lock the edit is no change at all, so it must not log one."""
+    guest = _manual(session, org, telegram="viejo_tg")
+    _approval_in_flight(monkeypatch, session, guest, "nuevo_tg")
+
+    resp = client.patch(_url(org, guest), json={"telegram_username": "nuevo_tg"}, headers=org_admin_headers)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert _telegram_events(session, guest) == []
+
+
+def test_patch_invalid_telegram_with_a_phone_answers_422_before_the_lock(
+    client: TestClient,
+    org_admin_headers: dict,
+    session: Session,
+    org: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """WHY: A request that is going to fail must not hold the org lock or query phone owners."""
+    from app.routers import guests as guests_router
+
+    def no_lock(*_args: object) -> None:
+        raise AssertionError("took the org lock")
+
+    monkeypatch.setattr(guests_router, "lock_org", no_lock)
+    guest = _manual(session, org)
+
+    resp = client.patch(_url(org, guest), json={"phone": PHONE, "telegram_username": "abc"}, headers=org_admin_headers)
+
+    assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert resp.json() == {"detail": "invalid_telegram"}

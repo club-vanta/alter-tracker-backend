@@ -342,6 +342,36 @@ def test_merge_writes_guests_merged_event(
     assert "44445555" not in event.reason
 
 
+@pytest.mark.parametrize(
+    ("keep_telegram", "absorb_telegram", "in_reason", "not_in_reason"),
+    [
+        (None, "absorb_tg", "From absorbed: telegram @absorb_tg.", "dropped"),
+        ("keep_tg", "absorb_tg", "Telegram dropped: @absorb_tg.", "From absorbed: telegram"),
+        ("same_tg", "same_tg", "From absorbed: nothing.", "same_tg"),
+    ],
+)
+def test_merge_reason_keeps_the_absorbed_telegram(
+    client: TestClient,
+    org_admin_headers: dict,
+    session: Session,
+    org: Organization,
+    keep_telegram: str | None,
+    absorb_telegram: str,
+    in_reason: str,
+    not_in_reason: str,
+):
+    """WHY: A handle the merge takes or drops must stay in the audit log, to undo it by hand."""
+    keep = _manual(session, org, "Keep", telegram_username=keep_telegram)
+    absorb = _manual(session, org, "Absorb", telegram_username=absorb_telegram)
+
+    assert _merge(client, org_admin_headers, org.id, keep, absorb).status_code == status.HTTP_200_OK
+
+    [event] = session.exec(select(EventLog).where(EventLog.event_type == EventType.GUESTS_MERGED)).all()
+    assert event.reason is not None
+    assert in_reason in event.reason
+    assert not_in_reason not in event.reason
+
+
 def test_merge_returns_401_without_auth(client: TestClient, session: Session, org: Organization):
     """WHY: Only staff of the org may merge."""
     keep = _manual(session, org, "Keep")

@@ -247,7 +247,8 @@ class UpdateGuestRequest(BaseModel):
     displayname: str | None = Field(default=None, min_length=1, max_length=255)
     instagram_username: str | None = Field(default=None, max_length=64)
     phone: str | None = Field(default=None, max_length=32)
-    telegram_username: str | None = Field(default=None, max_length=64)
+    # Room for a pasted t.me link: normalize_telegram decides, with its own 422.
+    telegram_username: str | None = Field(default=None, max_length=256)
 
     _normalize_instagram = field_validator("instagram_username")(_strip_leading_at)
 

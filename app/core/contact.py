@@ -24,6 +24,8 @@ CONTACT_VISIBLE: ContextVar[bool] = ContextVar("contact_visible", default=False)
 _PHONE_IN_REASON = re.compile(r"\+[\d*]{4,}")
 # A Telegram change reason carries the handles whole, with their @.
 _TELEGRAM_IN_REASON = re.compile(r"@\w+")
+# A merge reason names the absorbed guest's handle after "telegram" (taken or dropped).
+_TELEGRAM_IN_MERGE_REASON = re.compile(r"(?i)(telegram(?: dropped:)? )@\w+")
 
 
 async def contact_scope(
@@ -53,8 +55,15 @@ def redact_phone_in_reason(reason: str | None) -> str | None:
 
 
 def redact_event_reason(reason: str | None, event_type: str) -> str | None:
-    """An event's reason without phones, nor Telegram handles in a Telegram change, for who may not see contact data."""
+    """
+    An event's reason for who may not see contact data: without phones, nor
+    the Telegram handles of a Telegram change or a merge.
+    """
     reason = redact_phone_in_reason(reason)
-    if reason is None or CONTACT_VISIBLE.get() or event_type != EventType.GUEST_TELEGRAM_CHANGED:
+    if reason is None or CONTACT_VISIBLE.get():
         return reason
-    return _TELEGRAM_IN_REASON.sub("[hidden]", reason)
+    if event_type == EventType.GUEST_TELEGRAM_CHANGED:
+        return _TELEGRAM_IN_REASON.sub("[hidden]", reason)
+    if event_type == EventType.GUESTS_MERGED:
+        return _TELEGRAM_IN_MERGE_REASON.sub(r"\1[hidden]", reason)
+    return reason
