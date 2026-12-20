@@ -258,6 +258,8 @@ override.tf.json
 
 # Include tfplan files to ignore the plan output of command: terraform plan -out=tfplan
 # example: *tfplan*
+# A plan file embeds the state, secrets included (the tunnel token): never commit one.
+*.tfplan
 
 # Ignore CLI configuration files
 .terraformrc

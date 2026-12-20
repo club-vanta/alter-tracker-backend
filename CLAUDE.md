@@ -644,6 +644,10 @@ Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no expli
 
 - `session.refresh()` hace autoflush antes de recargar, aunque sea con `attribute_names`: los cambios pendientes se escriben ahi, fuera del `try` que espera el `IntegrityError` del `commit`, y un 409 sale como 500. Recargar despues de `lock_org` y antes de modificar nada (ver el Telegram en `update_guest`), o dentro de `with session.no_autoflush:`.
 
+**Infra**
+
+- Un plan de tofu (`tofu plan -out=...`) lleva adentro el state completo, con el token del Cloudflare Tunnel en texto plano. Nunca commitearlo (el repo es publico): `.gitignore` ignora `*.tfplan`, y el plan se borra despues del `apply`. En 2026-11 se commiteo uno y el token quedo expuesto hasta rotarlo.
+
 **Migraciones**
 
 - Una base armada con las migraciones no es igual a los modelos: `compare_metadata` sobre `alembic upgrade head` muestra drift viejo (`ondelete` de las FKs a `users`, las FKs con `CASCADE` a `organizations` en `user_organizations` y `organization_bans`, `ix_event_log_guest_meetup`, `ix_guest_displayname_history_guest_recorded`, `ix_user_organizations_org_id`). Por eso `alembic check` sale con error aunque el cambio no tenga drift: para ver lo propio, imprimir las ops de `compare_metadata` contra la base migrada y descartar esa lista. Revisar cada op de un `--autogenerate` y borrar las que no son del cambio. Para probar una migracion contra el esquema de produccion, correr la cadena real en una base descartable (`alembic upgrade <rev anterior>`, sembrar, `alembic upgrade head`), no solo el test con `create_all`.
