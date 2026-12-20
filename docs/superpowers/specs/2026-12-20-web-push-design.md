@@ -1,7 +1,7 @@
 # Avisos push de solicitudes nuevas
 
 **Fecha:** 2026-12-20
-**Estado:** decisiones de producto del usuario cerradas (2026-12-20). Revisado por un agente contra el codigo y corregido. Listo para plan (`docs/superpowers/plans/2026-12-20-web-push.md`).
+**Estado:** decisiones de producto del usuario cerradas (2026-12-20). Revisado por un agente contra el codigo el 2026-12-20 y corregido (lock sin rollback, filas sin aviso no cuentan para MIN_GAP, variables VAPID vacias en los tests, SITE_ADMIN con orgs cargando, apagado del loop, puerto invalido, SW registrado al cargar). Listo para plan (`docs/superpowers/plans/2026-12-20-web-push.md`).
 **Repos:** `alter-tracker-backend` (rama `feat/web-push`), `velvet` (rama `feat/web-push`). `club-vanta-com` no cambia.
 
 ## Objetivo
@@ -71,7 +71,7 @@ Opciones evaluadas:
 
 **Eleccion: C.** La API es el unico proceso que existe siempre que pueden entrar solicitudes; no suma contenedor ni memoria. El costo es una consulta trivial cada 15 segundos por worker. El envio y las consultas van en `asyncio.to_thread`, asi que el event loop de la API no se bloquea, y el handler de `/integrations/registrations` no cambia (anti-objetivo de latencia). Si algun dia el volumen crece, el mismo `run_tick` se puede correr desde un contenedor (opcion A) sin tocar la logica: la tarea del lifespan es solo el loop.
 
-En tests el despachador no arranca: solo arranca si hay configuracion VAPID valida, y los tests no la tienen (ver "Traps" del plan).
+En tests el despachador no arranca: solo arranca si hay configuracion VAPID valida, y los tests no la tienen (ver plan, Task A1 Step 3: `tests/conftest.py` vacia las variables VAPID antes de importar la app, porque los tests leen el mismo `.env`; y Task A7).
 
 ### Agrupado
 
@@ -85,7 +85,7 @@ Numeros elegidos:
 | `STALE_AFTER` | 30 min | Una solicitud sin avisar mas vieja que esto se marca sin mandar nada. Cubre el caso "push estuvo apagado un rato y despues se prende": no salen avisos viejos de golpe |
 | `TTL` | 12 h | Si el telefono esta apagado, el servicio de push guarda el aviso 12 horas; despues ya no sirve |
 
-Un meetup esta "a punto" si `min(created_at)` de sus solicitudes sin avisar es `<= now - BATCH_WINDOW` y el ultimo aviso del meetup (`max(notified_at)`) es `NULL` o `<= now - MIN_GAP`. Latencia tipica: entre 60 y 75 segundos.
+Un meetup esta "a punto" si `min(created_at)` de sus solicitudes sin avisar es `<= now - BATCH_WINDOW` y el ultimo aviso del meetup (`max(notified_at)`) es `NULL` o `<= now - MIN_GAP`. Latencia tipica: entre 60 y 75 segundos. Para que `max(notified_at)` sea de verdad "el ultimo aviso enviado", las filas que se marcan sin mandar nada (descartadas por viejas, o reclamadas ya decididas) quedan con `notified_at = created_at`, no `now`.
 
 Del lado del cliente: `tag = "registration-requests:<meetup_id>"` y `renotify: true`. Un aviso nuevo del mismo meetup reemplaza al anterior en la bandeja en vez de apilarse, y vuelve a sonar porque trae solicitudes nuevas (`renotify` exige `tag`, MDN `Notification()`). Ademas el request al servicio de push lleva el header `Topic: <meetup_id.hex>` (32 caracteres, alfabeto base64url, RFC 8030 seccion 5.4): si el telefono esta offline, el servicio guarda solo el ultimo aviso de ese meetup en vez de entregar varios al volver.
 
@@ -265,10 +265,10 @@ Cada paso es reversible solo: sin el paso 2 el 3 no muestra nada (`enabled: fals
 
 ## Riesgos abiertos
 
-- **iOS**: el texto "Agregar a inicio" depende del idioma y la version de iOS; confirmarlo en un iPhone real. Safari puede exigir un gesto del usuario para `subscribe()` aun con permiso dado: si la resuscripcion por rotacion falla en iOS, Velvet vuelve a mostrar el banner (estado `off`).
+- **iOS**: el texto "Agregar a inicio" depende del idioma y la version de iOS; confirmarlo en un iPhone real. Safari puede exigir un gesto del usuario para `subscribe()` aun con permiso dado. Para achicar el riesgo, Velvet registra `/sw.js` al cargar (para ADMIN con push habilitado) y el click solo espera el permiso y suscribe. Si la resuscripcion por rotacion falla en iOS, Velvet vuelve a mostrar el banner (estado `off`).
 - **Pages y `_redirects`**: la doc dice que los redirects se aplican aunque el asset exista; la evidencia actual (los bundles cargan) dice lo contrario para el rewrite 200. Se verifica en el preview antes del merge.
 - **Lista de hosts**: un navegador con otro servicio de push queda afuera hasta sumarlo.
 - **Migracion 0034**: el spec de roles configurables tambien planea una 0034. El numero se renumera al mergear: la que entre segunda toma el siguiente libre y ajusta `down_revision` y su `tests/test_migration_00NN.py`.
 - **Roles configurables**: esa feature tiene que reemplazar `app/services/org_admins.py` y `get_org_admin` juntas, y decidir que permiso da "recibir avisos de solicitudes".
 - **Smoke de Velvet en CI**: corre contra la rama del backend con el mismo nombre (`velvet/CLAUDE.md:112`); hay que pushear `feat/web-push` del backend antes que el de Velvet.
-- **Perdida de un aviso** si la API muere justo despues de reclamarlo (aceptado, decision 3).
+- **Perdida de un aviso** si la API muere justo despues de reclamarlo, o si un deploy la para en medio de un envio (el apagado espera hasta 8 segundos y deja de mandar entre envios). Aceptado, decision 3.
