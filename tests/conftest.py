@@ -13,6 +13,17 @@ Architecture
 - `client` is a synchronous TestClient (no async needed in tests).
 """
 
+# ruff: noqa: E402
+# The imports below come after the os.environ lines on purpose.
+import os
+
+# The tests read the same .env as dev, and the app lifespan starts the push dispatcher
+# when VAPID keys exist, against the DEV database (app/core/database.py).
+# Environment variables win over .env, so blank keys keep push off in every test.
+# This must run before app.core.database is imported: it caches the settings.
+os.environ["VAPID_PUBLIC_KEY"] = ""
+os.environ["VAPID_PRIVATE_KEY"] = ""
+
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
