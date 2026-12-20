@@ -13,8 +13,7 @@ Architecture
 - `client` is a synchronous TestClient (no async needed in tests).
 """
 
-# ruff: noqa: E402
-# The imports below come after the os.environ lines on purpose.
+import base64
 import os
 
 # The tests read the same .env as dev, and the app lifespan starts the push dispatcher
@@ -31,6 +30,8 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlmodel import Session, SQLModel, select
@@ -228,6 +229,24 @@ def user_role(session: Session) -> Role:
 @pytest.fixture()
 def site_admin_role(session: Session) -> Role:
     return _get_role(session, PossibleRoles.SITE_ADMIN)
+
+
+def make_vapid_pair() -> tuple[str, str]:
+    """
+    A fresh VAPID key pair in the format of the production secret.
+
+    Returns (public, private): the public key is the uncompressed P-256 point and the
+    private key is the PKCS8 DER, both base64url without padding.
+    """
+    key = ec.generate_private_key(ec.SECP256R1())
+    public = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    private = key.private_bytes(
+        serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    return (
+        base64.urlsafe_b64encode(public).rstrip(b"=").decode(),
+        base64.urlsafe_b64encode(private).rstrip(b"=").decode(),
+    )
 
 
 def make_user(
