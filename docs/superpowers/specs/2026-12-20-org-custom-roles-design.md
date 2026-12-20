@@ -103,7 +103,7 @@ Admin de la org (`get_org_admin`):
 | `POST .../weather/refresh` | `app/routers/meetups.py:1563` |
 | `POST .../registration-requests/{id}/approve`, `reject`, `contacted` | `app/routers/registration_requests.py:132`, `:178`, `:210` |
 | `GET .../events/` | `app/routers/events.py:201` |
-| `GET .../stats/*` (8 rutas y `get_stats_scope`) | `app/routers/stats.py:79`, `:103` a `:208` |
+| `GET .../stats/*` (8 rutas y la dependencia `stats_scope`) | `app/routers/stats.py:66`, `:103` a `:208` |
 | `POST/GET/PATCH/DELETE .../api-tokens...`, `POST .../roll` | `app/routers/api_tokens.py:85`, `:124`, `:146`, `:192`, `:229` |
 
 SITE_ADMIN (`get_site_admin`): `POST/GET /organizations/` y `PATCH /organizations/{org_id}` (`app/routers/organizations.py:100`, `:139`, `:182`), y todo `/staff/*` (`app/routers/staff.py:62` a `:248`).
@@ -116,7 +116,7 @@ API token: `POST /integrations/registrations` con `registrations:create` (`app/r
 
 - Nada impide sacar o bajar al ultimo ADMIN de una org (`app/routers/organizations.py:338` y `:385`): una org puede quedar sin nadie que la administre.
 - Los cambios de miembros no dejan `EventLog`, solo un log (`app/routers/organizations.py:297`, `:345`, `:390`). La regla 3 del `CLAUDE.md` pide audit trail.
-- Los docstrings de `app/routers/organizations.py:8-11` y `app/openapi_examples/organizations_examples.py:9-12` dicen SITE_ADMIN para los miembros, pero el codigo pide `get_org_admin`. Se corrigen en el PR 2.
+- El docstring de `app/routers/organizations.py:11` y `app/openapi_examples/organizations_examples.py:9-12` dicen SITE_ADMIN para los miembros, pero el codigo pide `get_org_admin` (las lineas 8 a 10 ya estan bien). Se corrigen en el PR 2, junto con el docstring de `app/routers/api_tokens.py:4`, que nombra `get_org_admin`.
 
 ### 2.4 Velvet
 
@@ -141,13 +141,25 @@ Un solo hook decide: `useIsOrgAdmin` (`src/domain/session/OrgContext.tsx:104`), 
 | Solicitudes | `src/features/meetups/components/RegistrationRequestsTab.tsx:41`, `RegistrationRequestCard.tsx:50`, `:84`, `:90`, `:133` | aprobar, rechazar, contactado; telefono y Telegram | `registrations:review` y `guests:contact` |
 | Badge de solicitudes | `src/features/meetups/components/MeetupRow.tsx:45`, `src/features/dashboard/components/FeaturedMeetup.tsx:103`, `DashboardPage.tsx:27` | contador y su refresco | `registrations:review` |
 | Perfil de invitado | `src/features/guests/components/GuestProfileActions.tsx:64`, `:74` | fusionar; vetar y desvetar | `guests:merge`, `guests:ban` |
-| Directorio | `src/features/guests/components/DirectoryRow.tsx:45`, `DirectoryRowActions.tsx:100`, `VantedGuestsTab.tsx:73` | vetar y desvetar | `guests:ban` |
+| Directorio: vetar | `src/features/guests/components/DirectoryRowActions.tsx:100` (le llega por `AllGuestsTab.tsx:95` y `DirectoryRow.tsx:66`), `VantedGuestsTab.tsx:73` | vetar y desvetar | `guests:ban` |
+| Directorio: Instagram | `src/features/guests/components/DirectoryRow.tsx:45`, `AllGuestsTab.tsx:38` (`useDirectoryView`) y `:75` | el valor redactado | `guests:contact` |
 | Fusionar invitados | `src/features/guests/MergeGuestsPage.tsx:53`, `GuestDialog.tsx:37` | la pantalla | `guests:merge` |
-| Contacto | `src/features/guests/components/ProfileIds.tsx:18`, `AllGuestsTab.tsx:75`, `GuestsPage.tsx:50`, `GuestDialog.tsx:29` | ver y editar contacto | `guests:contact` |
+| Contacto | `src/features/guests/components/ProfileIds.tsx:18`, `GuestsPage.tsx:50`, `GuestDialog.tsx:29` | ver y editar contacto | `guests:contact` |
+| Un flag para dos cosas | `src/features/guests/GuestsPage.tsx:42`, `:45` pasan un solo `isOrgAdmin` a `AllGuestsTab` y `VantedGuestsTab`, que lo usan para contacto y para vetar | | se parte en `canSeeContact` y `canBan` |
+| Check-in y deshacer | `src/features/meetups/components/CheckInButton.tsx:36`, `:59` (montado en `GuestTableRow.tsx:84` y `MeetupGuestCard.tsx:57`), deshacer en `GuestTableRow.tsx:79` | hoy sin gate | `door:checkin` |
+| Walk-in | `src/features/meetups/components/MeetupToolbar.tsx:58` | hoy sin gate | `door:checkin` |
+| Sincronizar meetup | `src/features/meetups/components/SyncButton.tsx:35` (montado en `MeetupToolbar.tsx:53`) | hoy sin gate | `meetups:import` |
+| Nuevo meetup | `src/features/meetups/MeetupsPage.tsx:101` (`NewMeetupDialog`), `src/features/dashboard/DashboardPage.tsx:50` | hoy sin gate | `meetups:import` |
+| Agregar invitado | `src/features/guests/GuestsPage.tsx:49` (`AddGuestDialog`) | hoy sin gate | `guests:edit` |
+| Editar, vincular y desvincular Mazmo | `src/features/guests/components/GuestDialog.tsx:27`, `:35` (`EditGuestDialog`, `LinkMazmoDialog`), `GuestProfileActions.tsx:47`, `DirectoryRowActions.tsx:67` | hoy sin gate | `guests:edit` |
+| Refrescar desde Mazmo | `src/features/guests/components/RefreshFromMazmoButton.tsx:15` (montado en `GuestsPage.tsx:26`) | hoy sin gate | `guests:edit` |
 | "Solo visible para admins" | `src/components/AdminOnlyValue.tsx`, texto en `src/lib/i18n/messages/common.ts:34` | el valor redactado | ver 9.4 |
 | Org: crear y editar | `src/features/organizations/OrganizationsPage.tsx:15`, `OrganizationDetailPage.tsx:24` | sigue siendo SITE_ADMIN | sin cambio |
 | Staff global | `src/features/staff/components/StaffRow.tsx:20`, `src/app/layout/api/usePendingStaffCount.ts:8` | sigue siendo SITE_ADMIN | sin cambio |
 | Selector de rol | `src/features/organizations/components/OrgRoleSelect.tsx:44`, `AddMemberDialog.tsx:36` | STAFF y ADMIN fijos | roles de la org |
+
+Las filas "hoy sin gate" son de permisos que hoy tiene todo miembro (3.2) y pasan a poder apagarse: hoy Velvet no las oculta porque no hace falta.
+Las trampas de `velvet/CLAUDE.md:125` y `:128` nombran `useIsOrgAdmin` y "admin-only": el PR 4 las actualiza.
 
 ## 3. Catalogo de permisos
 
@@ -165,9 +177,9 @@ Viven en codigo, en un `StrEnum` nuevo `OrgPermission` (`app/core/permissions.py
 | Clave | Grupo | Rutas (de 2.2) | STAFF por defecto | Notas |
 |-------|-------|----------------|-------------------|-------|
 | `door:checkin` | Puerta | checkin, undo-checkin, add-walkin | si | |
-| `guests:edit` | Invitados | `guests/mazmo`, `guests/manual`, link y unlink de Mazmo, `PATCH guests/{id}` sin campos de contacto, `refresh-mazmo` | si | |
+| `guests:edit` | Invitados | `guests/mazmo`, `guests/manual`, link y unlink de Mazmo, `PATCH guests/{id}`, `refresh-mazmo` | si | con campos de contacto en el cuerpo, ademas `guests:contact` |
 | `meetups:import` | Meetups | `POST meetups/`, `POST meetups/{id}/sync` | si | ambos traen datos de Mazmo |
-| `door:guest_type` | Puerta | `PATCH .../type` | no | |
+| `door:guest_type` | Puerta | `PATCH .../type` | no | requiere `payments:manage` |
 | `payments:manage` | Puerta | `PATCH .../payment`, `.../payment/undo` | no | |
 | `meetups:manage` | Meetups | enable y disable payment, location, `geocode`, finalize, unfinalize, `weather/refresh` | no | |
 | `guests:ban` | Invitados | ban, unban | no | |
@@ -180,13 +192,16 @@ Viven en codigo, en un `StrEnum` nuevo `OrgPermission` (`app/core/permissions.py
 | `members:manage` | Administracion | `GET/POST/PATCH/DELETE members` | no | reservado a ADMIN |
 | `roles:manage` | Administracion | todo `roles` (seccion 6) | no | reservado a ADMIN |
 
-`PermissionSpec` tiene: `group`, `reserved_for_admin: bool`, `requires: frozenset[OrgPermission]`, `staff_default: bool`.
+`PermissionSpec` tiene: `group: OrgPermissionGroup` (otro `StrEnum`, ver 6.1), `reserved_for_admin: bool`, `requires: frozenset[OrgPermission]`, `staff_default: bool`.
 Los textos para humanos (nombre y descripcion en castellano) viven en Velvet, con el resto de los textos de la UI.
 
 Reglas del catalogo:
 
+- **Dos permisos en una ruta**: `POST guests/mazmo` y `POST guests/manual` con `instagram_username`, y `PATCH guests/{id}` con `phone`, `instagram_username` o `telegram_username` en el cuerpo (`app/routers/guests.py:192`, `:285`, `:785`), piden `guests:edit` (dependencia de la ruta) y ademas `guests:contact` (`_require_contact_access`, 403 `contact_admin_only`). Sin esos campos, solo `guests:edit`. La tabla de 5.3 anota ese segundo permiso como condicional.
+- **Aprobar una solicitud** crea un invitado y un RSVP WEB (`app/routers/registration_requests.py:132`) sin pedir `guests:edit`: es parte de revisar la solicitud, igual que hoy.
+
 - **Reservados a ADMIN**: `api_tokens:manage`, `members:manage` y `roles:manage` solo los tiene el rol ADMIN. Un rol propio o STAFF no los puede tener (422). Asi nadie fuera de ADMIN puede subir sus propios permisos ni crear tokens.
-- **Dependencias**: `registrations:review` o `guests:merge` sin `guests:contact` es 422. Revisar una solicitud es contactar a la persona, y el telefono y el Telegram son lo que se usa para eso. Una fusion copia el telefono y el Telegram del invitado absorbido al que queda (`app/routers/guests.py:967`): es escribir contacto, que hoy pide `guests:contact`.
+- **Dependencias**: `registrations:review` o `guests:merge` sin `guests:contact` es 422, y `door:guest_type` sin `payments:manage` tambien. INVITED, VENDOR y STAFF no pagan (`app/services/payment.py:4`), asi que cambiar el tipo es eximir del cobro. Revisar una solicitud es contactar a la persona, y el telefono y el Telegram son lo que se usa para eso. Una fusion copia el telefono, el Instagram y el Telegram del invitado absorbido al que queda (`app/services/guest_merge.py:111-115`): es escribir contacto, que hoy pide `guests:contact`.
 - **Permisos nuevos en el futuro**: ADMIN los tiene solo (sus permisos no se guardan, se calculan: ver 4.1). Para STAFF y los roles propios, una migracion de datos los agrega cuando haga falta conservar un comportamiento. Si no, arrancan apagados.
 - **Un test guardian** (`tests/test_permission_catalog.py`): cada `OrgPermission` tiene spec, cada `requires` apunta a un permiso no reservado, y el conjunto STAFF por defecto es exactamente `{door:checkin, guests:edit, meetups:import}`.
 
@@ -243,16 +258,17 @@ class UserOrganization(SQLModel, table=True):
 - El FK compuesto `(role_id, org_id)` impide asignar un rol de otra org, igual que `fk_meetup_rsvps_guest_org`.
 - Sin `ON DELETE`: un rol con miembros no se puede borrar (409, ver 6.2), y el FK lo garantiza tambien en la base.
 - `index=True` en `role_id`: la consulta "cuantos miembros tiene este rol" y la cuenta de admins filtran por esa columna (leccion de reviews: indices para patrones nuevos).
-- La columna `role` se borra en la misma migracion que crea `role_id`: no hay escritura doble. El campo `role` de las respuestas (legado, ver 6.3 y 6.4) se calcula al serializar: `"ADMIN"` si el rol es el de sistema ADMIN y `"STAFF"` en cualquier otro caso.
+- La columna `role` queda nullable y sin uso desde el PR 1, y se borra en el PR 6: no hay escritura doble. El campo `role` de las respuestas (legado, ver 6.3 y 6.4) se calcula al serializar: `"ADMIN"` si el rol es el de sistema ADMIN y `"STAFF"` en cualquier otro caso.
 - Los `overlaps` evitan el warning de SQLAlchemy por `org_id` escrito desde dos relaciones, como en `MeetupRsvp` (`app/models/models.py:504`). Sin ellos falla `tests/test_guest_org_integrity.py`, que no admite warnings de mappers.
-- La migracion: crea `org_roles`, inserta ADMIN y STAFF por org (STAFF con `{door:checkin,guests:edit,meetups:import}`), agrega `role_id` nulo, lo llena desde `role`, falla con un mensaje si queda algun `role_id` nulo (un `role` que no sea ADMIN ni STAFF), lo pone `NOT NULL`, agrega el FK compuesto y borra `role`. `downgrade()` vuelve a crear `role` como `VARCHAR(32) NOT NULL` (como hoy, `app/models/models.py:421`) desde `system_key` (un rol propio pasa a `STAFF`), y despues borra el FK compuesto, el indice de `role_id`, la columna y `org_roles`, en ese orden.
+- La migracion: crea `org_roles`, inserta ADMIN y STAFF por org (STAFF con `{door:checkin,guests:edit,meetups:import}`), agrega `role_id` nulo, lo llena desde `role`, falla con un mensaje si queda algun `role_id` nulo (un `role` que no sea ADMIN ni STAFF), lo pone `NOT NULL`, agrega el FK compuesto y pone `role` nullable. No borra `role`: la imagen vieja sigue sirviendo hasta que el compose recrea `app` despues de `migrate` (`docker-compose.yml:78-80`), y lee esa columna en cada request (`app/core/deps.py:109`, `:138`, `:165`, `app/routers/auth.py:150`). Borrarla en el mismo deploy daria 500 durante esos segundos. El codigo nuevo no lee ni escribe `role`. La columna se borra en el PR 6 (contract). `downgrade()` rellena `role` desde `system_key` donde haga falta (un rol propio pasa a `STAFF`), la vuelve `NOT NULL` como hoy (`VARCHAR(32)`, `app/models/models.py:421`), y despues borra el FK compuesto, el indice de `role_id`, la columna `role_id` y `org_roles`, en ese orden.
+- En la ventana del deploy, un `POST members` atendido por la imagen vieja escribe una fila sin `role_id` y falla con 500 (`NOT NULL`). Se acepta: es una accion de admin rara y dura segundos.
 
 ### 4.3 Roles de sistema y una org nueva
 
 `app/services/org_roles.py` tiene `create_system_roles(session, org)`, que agrega las dos filas sin commit.
-Los tests de migraciones viejas (`tests/test_migration_0027.py:157-164` y los que siembran orgs o miembros despues de `run_downgrades_after`) corren con el esquema anterior a `org_roles`: no pueden usar los helpers nuevos. Siembran con SQL crudo en la forma vieja (un helper `seed_member_pre_roles` en `tests/migration_helpers.py`), y el PR 1 los ajusta.
+Los tests de migraciones viejas (`tests/test_migration_0027.py:157-164` y los que siembran orgs o miembros despues de `run_downgrades_after`) corren con el esquema anterior a `org_roles`: no pueden usar los helpers nuevos. `_seed_old_shape` llama `make_org` y `make_org_member` despues de `run_downgrades_after` (`tests/test_migration_0027.py:159`, `:256`, `:316-319`), y `make_org` va a llamar `create_system_roles` sobre una tabla que no existe. Siembran con SQL crudo en la forma vieja (helpers `make_org_pre_roles` y `make_member_pre_roles` en `tests/migration_helpers.py`), y el PR 1 los ajusta. Ojo: `run_upgrades_after` (`:578`) corre tambien la migracion nueva sobre esos datos, asi que el backfill de `role_id` tiene que funcionar con lo que sembro el test.
 
-La llaman `create_organization` (`app/routers/organizations.py:127`, en el mismo commit), `scripts/seed_e2e.py`, y los helpers de tests (`make_org` o el fixture `org` de `tests/conftest.py`; `make_org_member` pasa a recibir `role: OrgRole | OrgRoleRow` y busca el rol de sistema de la org).
+La llaman `create_organization` (`app/routers/organizations.py:127`, en el mismo commit), `scripts/seed_e2e.py` (solo cuando `_upsert_org`, `scripts/seed_e2e.py:89-96`, crea la org; las membresias de `:145-148` buscan el rol de sistema por `system_key`), y los helpers de tests (`make_org` o el fixture `org` de `tests/conftest.py`; `make_org_member` pasa a recibir `role: OrgRole | OrgRoleRow` y busca el rol de sistema de la org).
 
 ## 5. Como se decide un permiso en el backend
 
@@ -325,6 +341,8 @@ Todas piden `roles:manage`, tambien el `GET` que usa el selector de rol de miemb
 ```jsonc
 // OrgPermissionInfo
 { "key": "door:checkin", "group": "door", "reserved_for_admin": false, "requires": [] }
+// group es un enum OrgPermissionGroup: door, guests, meetups, registrations, audit, stats, admin.
+// Velvet lo traduce (Puerta, Invitados, Meetups, Solicitudes, Auditoria, Estadisticas, Administracion).
 
 // OrgRolePublic
 {
@@ -355,6 +373,7 @@ Ningun campo de respuesta tiene default (leccion de reviews).
 | `DELETE /organizations/{org_id}/roles/{role_id:uuid}` | | 204 | 404; 409 rol de sistema; 409 rol con miembros (dice cuantos y que se reasignen primero) |
 
 - `name`: 1 a 40 caracteres despues de `strip`, `StringConstraints` en el `str` interno.
+- `permissions` se tipa `list[OrgPermission]` en requests y responses: una clave desconocida es 422 de validacion, y el enum queda en `openapi.json`.
 - `permissions` es la lista completa que queda, no un diff. Duplicados se descartan. El orden guardado es el del catalogo.
 - STAFF acepta `permissions` y rechaza `name` (409).
 - El limite de 20 roles propios por org es para que la UI no tenga que paginar y no tiene otro motivo.
@@ -427,9 +446,17 @@ El chequeo "un token no puede tener mas que su creador" no hace falta mientras e
 
 ### 7.3 Notificaciones push
 
-El trabajo de notificaciones (`feat/web-push`) manda avisos de solicitudes nuevas "solo a los admins".
-Con roles, los destinatarios pasan a ser los miembros con `registrations:review`, resuelto con `resolve_permissions`.
-Si push se mergea primero, su consulta de destinatarios lee `user_organizations.role`, que el PR 1 borra: el PR 1 la pasa a `system_key == ADMIN`, y el PR 3 a `registrations:review`, con su test.
+El spec de push (`docs/superpowers/specs/2026-12-20-web-push-design.md`, seccion "Quien recibe") manda avisos de solicitudes nuevas "solo a los admins", como pidio el usuario.
+Crea `app/services/org_admins.py` con tres funciones sobre el mismo filtro de membresia ADMIN: `org_admin_recipient_ids` (destinatarios), `user_admin_org_ids` (elegibilidad: `eligible` de `GET /push/config` y el 403 `push_not_eligible` de `PUT /push/subscriptions`) e `is_org_admin`, que se muda desde `app/core/deps.py:161-168` y deja ahi un wrapper.
+Las tres excluyen al SITE_ADMIN que no es miembro, y se evaluan al mandar.
+
+Con roles:
+
+- Destinatarios y elegibilidad se mueven **juntos**, con una sola regla: miembro real de la org (el SITE_ADMIN no miembro sigue afuera) cuyo rol es el de sistema ADMIN. Es la regla de hoy dicha con `system_key`, para no cambiar a quien le llega.
+- Las tres funciones pasan a `app/services/org_roles.py`, junto a `resolve_permissions`, y `org_admins.py` se borra. `is_org_admin` desaparece con el PR 2, como el resto (5.1).
+- El banner de Velvet que pide activar avisos sigue usando `eligible` del backend: no se gatea con `useCan`, porque `useCan` da todo a un SITE_ADMIN y la elegibilidad no.
+- Si push se mergea primero: su filtro lee `user_organizations.role`, que el PR 1 deja sin uso. El PR 1 lo pasa a `system_key == ADMIN` y mueve las funciones a `org_roles.py`. Si roles se mergea primero, push nace con `org_roles.py`.
+- Que reciba tambien quien tenga `registrations:review` (un rol propio que revisa solicitudes) es una decision del usuario (seccion 13). El cambio seria solo la regla de esas funciones: `"registrations:review" in resolve_permissions(...)`, siempre con membresia real.
 
 ## 8. Audit trail
 
@@ -456,10 +483,10 @@ Si push se mergea primero, su consulta de destinatarios lee `user_organizations.
 
 ### 9.1 Sesion
 
-- `src/domain/session/OrgContext.tsx`: `useOrgPermissions(): Set<OrgPermission>` y `useCan(permission): boolean`. Para un SITE_ADMIN (sin `org_memberships`) es todo el catalogo. `generate:api` (`velvet/package.json:20`) genera solo el tipo union, sin valores, asi que la lista va escrita a mano en `src/domain/session/permissions.ts` con `satisfies Record<OrgPermission, true>`: un permiso nuevo en el backend rompe el typecheck hasta sumarlo.
-- `useIsOrgAdmin` se reemplaza por `useCan(...)` en cada lugar de la tabla de 2.4 y se borra. Donde hoy significa "administra la org" (menu Organizaciones), pasa a `useCan("members:manage")`.
+- `src/domain/session/OrgContext.tsx`: `useOrgPermissions(): Set<OrgPermission>` y `useCan(permission): boolean`. Para un SITE_ADMIN (sin `org_memberships`) es todo el catalogo. El tipo `OrgPermission` es el generado (`velvet/CLAUDE.md:13`: los tipos de la API no se escriben a mano). `generate:api` (`velvet/package.json:20`) genera solo la union, sin valores, asi que `src/domain/session/permissions.ts` tiene solo el array de valores en runtime, chequeado con `satisfies Record<OrgPermission, true>`: un permiso nuevo en el backend rompe el typecheck hasta sumarlo.
+- `useIsOrgAdmin` se reemplaza por `useCan(...)` en cada lugar de la tabla de 2.4 y se borra. Las filas "hoy sin gate" suman su `useCan`: el boton o la accion no se muestra sin el permiso. Las props que hoy llevan un `isOrgAdmin` para varias cosas se parten en una prop por permiso. Donde hoy significa "administra la org" (menu Organizaciones), pasa a `useCan("members:manage")`.
 - `src/app/access.ts`: `Access` pasa a `"everyone" | "siteAdmin" | { permission: OrgPermission }`. `navItems.ts` usa los permisos de la tabla de 2.4.
-- Permisos frescos: `AuthContext` suma `refreshUser()`. Se llama al volver el foco a la pestana (`visibilitychange`) y cuando una llamada a una ruta de org responde 403, desde el middleware del cliente `api`. Varios 403 en paralelo (por ejemplo `contact_admin_only` mas otro) disparan un solo refresco: se reusa la promesa en curso. Sin esto, un permiso nuevo o quitado no se ve hasta recargar, porque `userinfo` se pide una vez (`AuthContext.tsx:24`).
+- Permisos frescos: `AuthContext` suma `refreshUser()`. Se llama al volver el foco a la pestana (`visibilitychange`) y cuando una llamada a una ruta de org responde 403, desde el middleware del cliente `api`. Varios 403 en paralelo (por ejemplo `contact_admin_only` mas otro) disparan un solo refresco: se reusa la promesa en curso, y no se refresca por 403 si el ultimo refresco fue hace menos de 30 segundos (un 403 que se repite no genera un bucle de pedidos). Sin esto, un permiso nuevo o quitado no se ve hasta recargar, porque `userinfo` se pide una vez (`AuthContext.tsx:24`).
 
 ### 9.2 Ajustes de roles
 
@@ -470,7 +497,7 @@ Nueva seccion "Roles" en `OrganizationDetailPage`, al lado de `MembersSection` y
 - Permisos agrupados por `group` (Puerta, Invitados, Meetups, Solicitudes, Auditoria, Estadisticas, Administracion), un interruptor por permiso con nombre y una linea de descripcion.
 - Admin: todos prendidos y bloqueados, con la nota "El rol Admin siempre tiene todos los permisos".
 - Reservados: en Staff y roles propios se ven apagados y bloqueados, con la nota "Solo para Admin".
-- Dependencias: prender `registrations:review` prende `guests:contact`; apagar `guests:contact` apaga `registrations:review`. La UI lo hace sola y lo dice en un texto chico, y el backend lo valida igual.
+- Dependencias (los `requires` de 3.2): prender `registrations:review` o `guests:merge` prende `guests:contact`, y prender `door:guest_type` prende `payments:manage`; apagar uno requerido apaga los que dependen de el. La UI lo hace sola y lo dice en un texto chico, y el backend lo valida igual.
 - Guardado: barra "Tenes cambios sin guardar" con Guardar y Descartar, como Discord. Guarda con un `PATCH` con la lista completa. Salir con cambios pide confirmacion.
 - Crear rol: dialogo con nombre; arranca sin permisos.
 - Borrar rol: confirmacion. Si tiene miembros, el boton esta deshabilitado con "Reasigna a sus N miembros primero".
@@ -491,14 +518,14 @@ El componente `AdminOnlyValue` se renombra `RestrictedValue` y su test de Cypres
 
 ### 9.5 Tipos
 
-`npm run generate:api` despues de cada PR de backend.
-`OrgPermission` sale del `openapi.json` como union de strings: Velvet no escribe la lista a mano.
+`npm run generate:api` despues de cada PR de backend. `OrgPermission` y `OrgPermissionGroup` salen del `openapi.json`.
 
 ## 10. Tests
 
 ### 10.1 Backend
 
-- **Equivalencia del dia uno** (`tests/test_route_permissions.py`, PR 2): la tabla de 5.3, mas un recorrido de todas las rutas de 2.2 con un STAFF y un ADMIN de sistema. Para cada una, afirma que el status es 403 cuando la tabla de 2.2 dice que hoy es 403, y que no es 403 cuando hoy pasa. Se escribe y se pone en verde **contra main antes del refactor** (en el PR 2, primer commit), y el refactor no lo toca. Es lo que prueba "cero cambio de comportamiento". Recorre tambien con un no miembro (403 en todas) y con un SITE_ADMIN que no es miembro (pasa en todas).
+- **Equivalencia del dia uno** (`tests/test_route_permissions.py`, PR 2): la tabla de 5.3, mas un recorrido de todas las rutas de 2.2 con un STAFF y un ADMIN de sistema. Para cada una, afirma que el status es 403 cuando la tabla de 2.2 dice que hoy es 403, y que no es 403 cuando hoy pasa. Ademas del status, el recorrido compara lo que cambia con 200: `GET events/guests/{id}` de STAFF trae solo BAN y UNBAN y el de ADMIN todo (`app/routers/events.py:327`); `GET events/staff/{otro}` es 403 para STAFF y 200 para ADMIN, y el propio 200 para los dos (`:393`); contacto redactado para STAFF y visible para ADMIN; y los cuerpos de `guests/mazmo`, `guests/manual` y `PATCH guests/{id}` van con y sin campos de contacto, porque `contact_admin_only` solo sale con esos campos. El primer commit del PR 2 tiene solo ese recorrido de comportamiento, en verde **contra main antes del refactor**; la tabla de dependencias de 5.3 entra con el refactor. El refactor no toca el recorrido. Es lo que prueba "cero cambio de comportamiento". Recorre tambien con un no miembro (403 en todas) y con un SITE_ADMIN que no es miembro (pasa en todas).
+- **Editar sin contacto y al reves**: un rol con `guests:contact` sin `guests:edit` recibe 403 en `PATCH guests/{id}` aunque solo mande `phone`; un rol con `guests:edit` sin `guests:contact` puede editar `displayname` y recibe `contact_admin_only` si manda `phone`.
 - **Un test por permiso**: un rol propio con solo ese permiso pasa en sus rutas y recibe 403 en las rutas de los demas. Parametrizado sobre `PERMISSIONS`, asi un permiso nuevo sin rutas en la tabla falla.
 - **Contacto** (`tests/test_contact_visibility.py`): `staff_walk` y `admin_walk` siguen igual. Se suman dos recorridos: Staff con `guests:contact` prendido (tiene que ver todo, igual que `test_admin_sees_contact`) y un rol propio sin `guests:contact` pero con `guests:ban` y `payments:manage` (sus rutas de admin no muestran contacto). La parametrizacion de `test_admin_sees_contact` pasa a ser sobre "quien tiene `guests:contact`".
 - **Migracion** (`tests/test_migration_0034.py` o el numero que toque): sembrar orgs con miembros ADMIN y STAFF en la revision anterior, subir, y comprobar roles, `role_id`, permisos de STAFF y que un `role` raro hace fallar la migracion. `downgrade()` probado con `run_downgrades_after`.
@@ -516,7 +543,8 @@ El componente `AdminOnlyValue` se renombra `RestrictedValue` y su test de Cypres
 - Unit de `useCan` y `canAccess` con ADMIN, STAFF, rol propio y SITE_ADMIN.
 - Cypress de componente para la seccion de roles: bloqueos de Admin, reservados, la dependencia contacto y solicitudes, la barra de cambios, borrar con miembros.
 - Cada componente de la tabla de 2.4 que hoy recibe `isOrgAdmin` en su test pasa a recibir el permiso concreto.
-- `scripts/seed_e2e.py` suma un usuario con un rol propio ("e2e-caja": `payments:manage` y `door:checkin`) para un e2e que cobra sin ser admin.
+- `scripts/seed_e2e.py` suma un usuario con un rol propio ("e2e-caja": `door:checkin` y `payments:manage`, sin `guests:edit` ni `meetups:import`) para un e2e que cobra sin ser admin y no ve los botones de agregar invitado, sincronizar ni crear meetup. El rol se busca por nombre y sus permisos se reescriben en cada corrida (upsert, como el resto del seed).
+- Cypress de componente para cada fila "hoy sin gate" de 2.4: sin el permiso, el boton no esta (check-in, walk-in, sincronizar, nuevo meetup, agregar, editar, vincular y desvincular, refrescar desde Mazmo).
 
 ## 11. Entrega en PRs chicos
 
@@ -524,17 +552,19 @@ Orden de deploy: cada PR de backend se deploya antes del PR de Velvet que lo usa
 
 | PR | Repo | Que | Cambia comportamiento |
 |----|------|-----|-----------------------|
-| 1 | backend | `OrgPermission` y `PERMISSIONS`; `org_roles`; migracion de 4.2 (roles de sistema por org, `role_id`, se borra `role`); miembros, `create_organization`, seeds y helpers de tests escriben `role_id`; `role` legado calculado en las respuestas. Todo lo que hoy lee `user_organizations.role` pasa a leer `role_row.system_key`: `get_org_admin` e `is_org_admin` (`app/core/deps.py:152`, `:168`), el validator de `OrgMembershipPublic` (`app/schemas/auth.py:29`, con el `selectinload` de `role_row` en `app/routers/auth.py:150` ya en este PR), las rutas de miembros (`app/routers/organizations.py:247`, `:289`, `:293`, `:302`, `:306`, `:338`, `:350`, `:354`), `scripts/seed_e2e.py:147` y `tests/test_seed_e2e.py:34`. El detail del 409 de `:289` y el campo `new_role` del log de `:350` siguen con el string legado. Ninguna regla cambia todavia | no |
-| 2 | backend | Test de equivalencia en verde contra el codigo viejo (primer commit). Despues `get_org_access`, `require_org_permission`, `can_see_contact(access)`, todas las rutas de 2.2 migradas, `get_org_admin` e `is_org_admin` borrados, docstrings de 2.3 corregidos | no (el test lo prueba) |
-| 3 | backend | Router de roles, `role_id` en miembros, regla del ultimo admin, eventos de 8, campos nuevos en `userinfo` y `OrgMemberPublic`, destinatarios de push si ya existe | si: suma la regla del ultimo admin y la API nueva |
+| 1 | backend | `OrgPermission` y `PERMISSIONS`; `org_roles`; migracion de 4.2 (roles de sistema por org, `role_id`, `role` pasa a nullable y sin uso); miembros, `create_organization`, seeds y helpers de tests escriben `role_id`; `role` legado calculado en las respuestas. Todo lo que hoy lee `user_organizations.role` pasa a leer `role_row.system_key`: `get_org_admin` e `is_org_admin` (`app/core/deps.py:152`, `:168`), el validator de `OrgMembershipPublic` (`app/schemas/auth.py:29`, con el `selectinload` de `role_row` en `app/routers/auth.py:150` ya en este PR), las rutas de miembros (`app/routers/organizations.py:247`, `:289`, `:293`, `:302`, `:306`, `:338`, `:350`, `:354`), `scripts/seed_e2e.py:147` y `tests/test_seed_e2e.py:34`. El detail del 409 de `:289` y el campo `new_role` del log de `:350` siguen con el string legado. Ninguna regla cambia todavia | no |
+| 2 | backend | Recorrido de equivalencia de 10.1 en verde contra el codigo viejo (primer commit). Despues `get_org_access`, `require_org_permission`, `can_see_contact(access)`, todas las rutas de 2.2 migradas, `get_org_admin` e `is_org_admin` borrados, docstrings de 2.3 corregidos | no (el test lo prueba) |
+| 3 | backend | Router de roles, `role_id` en miembros, regla del ultimo admin, eventos de 8, campos nuevos en `userinfo` y `OrgMemberPublic`, push sin cambios de regla (7.3) | si: suma la regla del ultimo admin y la API nueva |
 | 4 | velvet | `useCan`, `Access` por permiso, `refreshUser`, todos los gates de 2.4, "Oculto" | no (con roles de sistema da lo mismo) |
 | 5 | velvet | Seccion Roles, selector de rol en miembros, etiquetas de auditoria | si |
+| 6 | backend | Migracion que borra la columna `user_organizations.role` (contract). Solo la columna: el `role` legado de la API se queda | no |
 
 - La migracion del PR 1 la corre el servicio `migrate` del compose con la imagen nueva (`docker-compose.yml:44-46`), y `app` arranca solo si termina bien (`scripts/deploy.sh`).
 - Rollback a una imagen anterior al PR 1: esa imagen no conoce la revision nueva y su `migrate` falla, asi que la app no arranca. El orden es: con la imagen nueva, `alembic downgrade <revision anterior>` (que rearma `role` desde `system_key`), y despues redeploy del sha viejo con `gh workflow run deploy.yml`. Lo escribe el runbook del PR 1: por `admin-ssh.sh`, `docker compose run --rm migrate alembic downgrade <revision anterior>` con `IMAGE_TAG` de la imagen nueva (el compose lo exige).
-- Rollback del PR 2 o el PR 3: no toca la base. Con la imagen del PR 2, los roles propios siguen funcionando (se resuelven desde `role_id`); solo se pierde la API de roles. Con la imagen del PR 1, un miembro con rol propio cuenta como STAFF hasta volver a avanzar.
+- Rollback del PR 2 o el PR 3: no toca la base. Con la imagen del PR 2, los roles propios siguen funcionando (se resuelven desde `role_id`); solo se pierde la API de roles. Con la imagen del PR 1, un miembro con rol propio cuenta como STAFF hasta volver a avanzar. Rollback del PR 6: igual que el del PR 1, `downgrade` con la imagen nueva antes del redeploy.
 - El `role` legado de las respuestas y el cuerpo `{"role": ...}` no se borran en este trabajo. Velvet no recarga sola despues de un deploy, y un telefono de la puerta puede tener una pestana vieja abierta dias: esa pestana sigue funcionando porque el campo sigue estando. Borrarlo pide antes un aviso de version nueva en Velvet (fuera de alcance).
-- El numero de migracion se elige al abrir el PR 1 (hoy `0034` esta libre; `feat/web-push` todavia no tiene commits).
+- Numero de migracion: este spec y el de push (`docs/superpowers/specs/2026-12-20-web-push-design.md` en la rama de push) piden los dos la `0034`. La que se mergea segunda toma el siguiente numero libre y ajusta `down_revision` y su `tests/test_migration_00NN.py`.
+- Si push se mergea primero, las referencias de linea del PR 1 a `app/core/deps.py:161-168` (`is_org_admin`) quedan viejas: esa funcion ya vive en `app/services/org_admins.py` (ver 7.3).
 
 ## 12. Fuera de alcance
 
@@ -577,12 +607,15 @@ Todas se tomaron sin consulta, con el criterio de cambiar lo minimo.
 | "Oculto" con tooltip en vez de "Solo visible para admins" | Dejar el texto | El texto viejo seria falso apenas Staff tenga el permiso de contacto |
 | Guardar permisos con boton, como Discord | Guardar cada interruptor al tocarlo | Evita dejar un rol a medio cambiar y escribe un solo evento por cambio |
 | `contact_admin_only` sigue como detail del 403 | Renombrarlo | Velvet podria depender de el; cambiarlo no aporta |
-| `guests:merge` requiere `guests:contact` | Fusionar sin permiso de contacto | La fusion escribe telefono y Telegram en el invitado que queda |
-| La migracion borra `user_organizations.role` y el `role` de la API se calcula | Escritura doble de `role` y `role_id` | El deploy corre `migrate` con la imagen nueva y una imagen vieja no arranca sin `downgrade`, asi que la columna doble no ayuda al rollback y si puede desincronizarse |
+| `guests:merge` requiere `guests:contact` | Fusionar sin permiso de contacto | La fusion escribe telefono, Instagram y Telegram en el invitado que queda |
+| `door:guest_type` requiere `payments:manage` | Independientes | Marcar a alguien INVITED, VENDOR o STAFF lo exime del cobro |
+| Avisos push: solo miembros con el rol ADMIN (lo que pidio el usuario) | Tambien quien tenga `registrations:review` | Respeta lo pedido; abrirlo es cambiar una regla en `org_roles.py` (7.3) |
+| `org_roles.org_id` sin `ON DELETE` | `CASCADE` como `user_organizations.org_id` en produccion (`alembic/versions/0010_user_organizations.py:32`) | Las orgs no se borran en ningun flujo; si algun dia se borra una, que falle y obligue a pensar el orden es mas seguro que borrar roles en cascada. Como `user_organizations` si tiene `CASCADE` a `organizations`, borrar una org fallaria por el FK de `org_roles`, que es lo buscado |
+| `user_organizations.role` queda nullable y sin uso en el PR 1 y se borra en el PR 6 (expand y contract); el `role` de la API se calcula | Borrarla en el PR 1, o escritura doble de `role` y `role_id` | La imagen vieja sigue sirviendo durante `migrate` y leeria una columna borrada. La escritura doble no ayuda al rollback (una imagen vieja no arranca sin `downgrade`) y puede desincronizarse |
 | El `role` legado de la API se queda | Borrarlo en un PR final | Velvet no recarga sola y una pestana vieja perderia los controles de admin |
 
 ## 14. Dudas abiertas
 
 - Los defaults de STAFF salen del codigo de hoy. Si en la practica los ADMIN de Club Vanta quieren que Staff haga algo mas (por ejemplo cobrar), es un cambio de un interruptor despues del PR 5, no del diseno.
-- Si `feat/web-push` se mergea antes, el PR 1 y el PR 3 tocan su consulta de destinatarios (ver 7.3).
-- El rollback a antes del PR 1 necesita un `downgrade` a mano antes del redeploy (ver 11). Es el costo de no mantener la columna `role` en paralelo.
+- Si `feat/web-push` se mergea antes, el PR 1 mueve sus funciones de destinatarios y elegibilidad a `org_roles.py` (ver 7.3).
+- El rollback a antes del PR 1 necesita un `downgrade` a mano antes del redeploy (ver 11). Es el costo de no mantener la columna `role` al dia en paralelo.
