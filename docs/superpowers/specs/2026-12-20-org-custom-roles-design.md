@@ -245,11 +245,13 @@ class UserOrganization(SQLModel, table=True):
 - `index=True` en `role_id`: la consulta "cuantos miembros tiene este rol" y la cuenta de admins filtran por esa columna (leccion de reviews: indices para patrones nuevos).
 - La columna `role` se borra en la misma migracion que crea `role_id`: no hay escritura doble. El campo `role` de las respuestas (legado, ver 6.3 y 6.4) se calcula al serializar: `"ADMIN"` si el rol es el de sistema ADMIN y `"STAFF"` en cualquier otro caso.
 - Los `overlaps` evitan el warning de SQLAlchemy por `org_id` escrito desde dos relaciones, como en `MeetupRsvp` (`app/models/models.py:504`). Sin ellos falla `tests/test_guest_org_integrity.py`, que no admite warnings de mappers.
-- La migracion: crea `org_roles`, inserta ADMIN y STAFF por org (STAFF con `{door:checkin,guests:edit,meetups:import}`), agrega `role_id` nulo, lo llena desde `role`, falla con un mensaje si queda algun `role_id` nulo (un `role` que no sea ADMIN ni STAFF), lo pone `NOT NULL`, agrega el FK compuesto y borra `role`. `downgrade()` vuelve a crear `role` desde `system_key` (un rol propio pasa a `STAFF`) y borra lo nuevo.
+- La migracion: crea `org_roles`, inserta ADMIN y STAFF por org (STAFF con `{door:checkin,guests:edit,meetups:import}`), agrega `role_id` nulo, lo llena desde `role`, falla con un mensaje si queda algun `role_id` nulo (un `role` que no sea ADMIN ni STAFF), lo pone `NOT NULL`, agrega el FK compuesto y borra `role`. `downgrade()` vuelve a crear `role` como `VARCHAR(32) NOT NULL` (como hoy, `app/models/models.py:421`) desde `system_key` (un rol propio pasa a `STAFF`), y despues borra el FK compuesto, el indice de `role_id`, la columna y `org_roles`, en ese orden.
 
 ### 4.3 Roles de sistema y una org nueva
 
 `app/services/org_roles.py` tiene `create_system_roles(session, org)`, que agrega las dos filas sin commit.
+Los tests de migraciones viejas (`tests/test_migration_0027.py:157-164` y los que siembran orgs o miembros despues de `run_downgrades_after`) corren con el esquema anterior a `org_roles`: no pueden usar los helpers nuevos. Siembran con SQL crudo en la forma vieja (un helper `seed_member_pre_roles` en `tests/migration_helpers.py`), y el PR 1 los ajusta.
+
 La llaman `create_organization` (`app/routers/organizations.py:127`, en el mismo commit), `scripts/seed_e2e.py`, y los helpers de tests (`make_org` o el fixture `org` de `tests/conftest.py`; `make_org_member` pasa a recibir `role: OrgRole | OrgRoleRow` y busca el rol de sistema de la org).
 
 ## 5. Como se decide un permiso en el backend
@@ -427,7 +429,7 @@ El chequeo "un token no puede tener mas que su creador" no hace falta mientras e
 
 El trabajo de notificaciones (`feat/web-push`) manda avisos de solicitudes nuevas "solo a los admins".
 Con roles, los destinatarios pasan a ser los miembros con `registrations:review`, resuelto con `resolve_permissions`.
-Si push se mergea primero, usa `system_key == ADMIN` (o el `role` legado) y el PR 3 de este diseno lo cambia a `registrations:review` con su test.
+Si push se mergea primero, su consulta de destinatarios lee `user_organizations.role`, que el PR 1 borra: el PR 1 la pasa a `system_key == ADMIN`, y el PR 3 a `registrations:review`, con su test.
 
 ## 8. Audit trail
 
@@ -522,14 +524,14 @@ Orden de deploy: cada PR de backend se deploya antes del PR de Velvet que lo usa
 
 | PR | Repo | Que | Cambia comportamiento |
 |----|------|-----|-----------------------|
-| 1 | backend | `OrgPermission` y `PERMISSIONS`; `org_roles`; migracion de 4.2 (roles de sistema por org, `role_id`, se borra `role`); miembros, `create_organization`, seeds y helpers de tests escriben `role_id`; `role` legado calculado en las respuestas. El chequeo de admin de `get_org_admin` pasa a mirar `system_key`. Ninguna regla cambia todavia | no |
+| 1 | backend | `OrgPermission` y `PERMISSIONS`; `org_roles`; migracion de 4.2 (roles de sistema por org, `role_id`, se borra `role`); miembros, `create_organization`, seeds y helpers de tests escriben `role_id`; `role` legado calculado en las respuestas. Todo lo que hoy lee `user_organizations.role` pasa a leer `role_row.system_key`: `get_org_admin` e `is_org_admin` (`app/core/deps.py:152`, `:168`), el validator de `OrgMembershipPublic` (`app/schemas/auth.py:29`, con el `selectinload` de `role_row` en `app/routers/auth.py:150` ya en este PR), las rutas de miembros (`app/routers/organizations.py:247`, `:289`, `:293`, `:302`, `:306`, `:338`, `:350`, `:354`), `scripts/seed_e2e.py:147` y `tests/test_seed_e2e.py:34`. El detail del 409 de `:289` y el campo `new_role` del log de `:350` siguen con el string legado. Ninguna regla cambia todavia | no |
 | 2 | backend | Test de equivalencia en verde contra el codigo viejo (primer commit). Despues `get_org_access`, `require_org_permission`, `can_see_contact(access)`, todas las rutas de 2.2 migradas, `get_org_admin` e `is_org_admin` borrados, docstrings de 2.3 corregidos | no (el test lo prueba) |
 | 3 | backend | Router de roles, `role_id` en miembros, regla del ultimo admin, eventos de 8, campos nuevos en `userinfo` y `OrgMemberPublic`, destinatarios de push si ya existe | si: suma la regla del ultimo admin y la API nueva |
 | 4 | velvet | `useCan`, `Access` por permiso, `refreshUser`, todos los gates de 2.4, "Oculto" | no (con roles de sistema da lo mismo) |
 | 5 | velvet | Seccion Roles, selector de rol en miembros, etiquetas de auditoria | si |
 
 - La migracion del PR 1 la corre el servicio `migrate` del compose con la imagen nueva (`docker-compose.yml:44-46`), y `app` arranca solo si termina bien (`scripts/deploy.sh`).
-- Rollback a una imagen anterior al PR 1: esa imagen no conoce la revision nueva y su `migrate` falla, asi que la app no arranca. El orden es: con la imagen nueva, `alembic downgrade <revision anterior>` (que rearma `role` desde `system_key`), y despues redeploy del sha viejo con `gh workflow run deploy.yml`. Lo escribe el runbook del PR 1, con el comando por `admin-ssh.sh`.
+- Rollback a una imagen anterior al PR 1: esa imagen no conoce la revision nueva y su `migrate` falla, asi que la app no arranca. El orden es: con la imagen nueva, `alembic downgrade <revision anterior>` (que rearma `role` desde `system_key`), y despues redeploy del sha viejo con `gh workflow run deploy.yml`. Lo escribe el runbook del PR 1: por `admin-ssh.sh`, `docker compose run --rm migrate alembic downgrade <revision anterior>` con `IMAGE_TAG` de la imagen nueva (el compose lo exige).
 - Rollback del PR 2 o el PR 3: no toca la base. Con la imagen del PR 2, los roles propios siguen funcionando (se resuelven desde `role_id`); solo se pierde la API de roles. Con la imagen del PR 1, un miembro con rol propio cuenta como STAFF hasta volver a avanzar.
 - El `role` legado de las respuestas y el cuerpo `{"role": ...}` no se borran en este trabajo. Velvet no recarga sola despues de un deploy, y un telefono de la puerta puede tener una pestana vieja abierta dias: esa pestana sigue funcionando porque el campo sigue estando. Borrarlo pide antes un aviso de version nueva en Velvet (fuera de alcance).
 - El numero de migracion se elige al abrir el PR 1 (hoy `0034` esta libre; `feat/web-push` todavia no tiene commits).
@@ -582,5 +584,5 @@ Todas se tomaron sin consulta, con el criterio de cambiar lo minimo.
 ## 14. Dudas abiertas
 
 - Los defaults de STAFF salen del codigo de hoy. Si en la practica los ADMIN de Club Vanta quieren que Staff haga algo mas (por ejemplo cobrar), es un cambio de un interruptor despues del PR 5, no del diseno.
-- Si `feat/web-push` se mergea antes, el PR 3 tiene que tocar su query de destinatarios (ver 7.3).
+- Si `feat/web-push` se mergea antes, el PR 1 y el PR 3 tocan su consulta de destinatarios (ver 7.3).
 - El rollback a antes del PR 1 necesita un `downgrade` a mano antes del redeploy (ver 11). Es el costo de no mantener la columna `role` en paralelo.
