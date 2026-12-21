@@ -81,6 +81,7 @@ resource "oci_core_instance" "app" {
     vault_id           = oci_kms_vault.this.id
     app_secret_name    = local.app_secret_name
     tunnel_secret_name = local.tunnel_secret_name
+    vapid_secret_name  = local.vapid_secret_name
   }
 
   lifecycle {

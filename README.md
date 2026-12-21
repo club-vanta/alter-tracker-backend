@@ -125,8 +125,26 @@ The migration from AWS copied the existing JSON instead (see
 `alter-tracker-backend-tunnel-token`, holds the Cloudflare Tunnel token and is
 managed by tofu.
 
+A third secret, `alter-tracker-backend-vapid`, holds the web push key pair as
+JSON (`public_key`, `private_key`) and only the `app` service gets it. Tofu
+creates it with `{}`, which leaves web push off. To load or rotate the keys,
+run the script below and redeploy. Rotating invalidates every subscription:
+Velvet subscribes again on its next load, and the old ones are deleted when
+the push service answers 404 or 410.
+
+```bash
+infra/oci/scripts/set-vapid-secret.sh "$(tofu -chdir=infra/oci output -raw vapid_secret_id)"
+```
+
+To turn web push off, set the secret back to `{}` and redeploy:
+`oci vault secret update-base64 --secret-id <id> --secret-content-content "$(printf '{}' | base64 -w0)"`.
+
 **Local dev:** `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `JWT_SIGNING_KEY`, `DB_USER`,
 and `DB_PASSWORD` are all set in `devenv.nix`, so no cloud access is needed.
+Web push is off without VAPID keys. To try it, generate a pair with the block
+in `infra/oci/scripts/set-vapid-secret.sh` and export it only in the shell
+that runs the server (`VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... dev-backend`),
+never in `.env` (the tests read it) or in `devenv.nix`.
 
 ---
 

@@ -10,6 +10,7 @@ locals {
 
   app_secret_name    = "${local.project_name}-secrets"
   tunnel_secret_name = "${local.project_name}-tunnel-token"
+  vapid_secret_name  = "${local.project_name}-vapid"
 
   # Custom metrics published by deploy/host/push-metrics.sh.
   metric_namespace = "alter_tracker"

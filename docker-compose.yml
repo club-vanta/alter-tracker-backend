@@ -6,6 +6,8 @@
 #   DB_USER, DB_PASSWORD, JWT_SIGNING_KEY, ADMIN_USERNAME, ADMIN_PASSWORD,
 #   TUNNEL_TOKEN, IMAGE_TAG, BACKUP_BUCKET, OCI_NAMESPACE, OCI_REGION,
 #   OCI_COMPARTMENT_ID
+# Optional: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY (web push, app only; empty
+#   turns it off)
 
 # Fixed project name: every release runs from its own directory, and the
 # project name decides the volume and container names.
@@ -75,6 +77,8 @@ services:
     environment:
       <<: *app-env
       PUBLIC_ALTERS_ORG_SLUG: club-vanta
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
     # The web push dispatcher may finish a send (up to 6 s) before the API exits.
     stop_grace_period: 20s
     depends_on:
