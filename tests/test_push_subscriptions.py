@@ -154,25 +154,30 @@ def test_put_subscription_twice_keeps_one_row_with_new_keys_and_lang(
     assert (row.p256dh, row.auth, row.lang) == (new_keys["p256dh"], new_keys["auth"], "en")
 
 
-def test_put_subscription_moves_the_endpoint_to_the_new_user(
+def test_put_subscription_returns_409_when_the_endpoint_is_another_users(
     client: TestClient,
     session: Session,
     org: Organization,
     org_admin_headers: dict,
     vapid_config: VapidConfig,
 ):
-    """WHY: another admin who logs in on the same browser takes the device over."""
+    """
+    Verify that an endpoint registered by another user is not taken over.
+
+    WHY: whoever learns an endpoint could otherwise redirect the pushes of someone else's device to themselves.
+    """
     first = session.exec(select(User).where(User.username == "staff")).one()
     second = make_user(session, username="second_admin")
     make_org_member(session, org=org, user=second, role=OrgRole.ADMIN)
-    make_push_subscription(session, user=first, endpoint=FCM)
+    original = make_push_subscription(session, user=first, endpoint=FCM)
     headers = get_auth_headers(client, "second_admin", "a-very-secure-passphrase")
 
     resp = client.put("/push/subscriptions", json=_body(), headers=headers)
 
-    assert resp.status_code == status.HTTP_204_NO_CONTENT
+    assert resp.status_code == status.HTTP_409_CONFLICT
+    assert resp.json() == {"detail": "push_endpoint_taken"}
     [row] = _rows(session)
-    assert row.user_id == second.id
+    assert (row.user_id, row.p256dh, row.auth) == (first.id, original.p256dh, original.auth)
 
 
 def test_put_subscription_returns_403_for_staff(client: TestClient, org_staff_headers: dict, vapid_config: VapidConfig):

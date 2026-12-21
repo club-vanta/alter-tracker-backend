@@ -93,6 +93,13 @@ PUT_SUBSCRIPTION_RESPONSES: ResponsesDict = {
         ),
         _single(409, "Push is off", "push_disabled", "The backend has no VAPID keys", "push_disabled"),
         _single(
+            409,
+            "Endpoint belongs to another user",
+            "push_endpoint_taken",
+            "Another user already registered this browser; unsubscribe and subscribe again to get a new endpoint",
+            "push_endpoint_taken",
+        ),
+        _single(
             422,
             "Unsupported push service",
             "unsupported_push_service",

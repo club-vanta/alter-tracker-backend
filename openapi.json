@@ -13805,7 +13805,7 @@
           "push"
         ],
         "summary": "Save this browser's push subscription",
-        "description": "Errors, in this order: 409 push_disabled, 403 push_not_eligible, 422 unsupported_push_service.",
+        "description": "Errors, in this order: 409 push_disabled, 403 push_not_eligible, 422 unsupported_push_service,\n409 push_endpoint_taken (the endpoint belongs to another user: the browser has to unsubscribe and subscribe again).",
         "operationId": "put_subscription_push_subscriptions_put",
         "requestBody": {
           "content": {
@@ -13902,6 +13902,12 @@
                     "summary": "The backend has no VAPID keys",
                     "value": {
                       "detail": "push_disabled"
+                    }
+                  },
+                  "push_endpoint_taken": {
+                    "summary": "Another user already registered this browser; unsubscribe and subscribe again to get a new endpoint",
+                    "value": {
+                      "detail": "push_endpoint_taken"
                     }
                   }
                 }

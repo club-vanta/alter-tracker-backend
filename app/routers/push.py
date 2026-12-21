@@ -74,7 +74,10 @@ async def put_subscription(
     session: Session = Depends(get_session),
     config: VapidConfig | None = Depends(get_vapid_config),
 ) -> Response:
-    """Errors, in this order: 409 push_disabled, 403 push_not_eligible, 422 unsupported_push_service."""
+    """
+    Errors, in this order: 409 push_disabled, 403 push_not_eligible, 422 unsupported_push_service,
+    409 push_endpoint_taken (the endpoint belongs to another user: the browser has to unsubscribe and subscribe again).
+    """
     assert user.id is not None
     if config is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="push_disabled")
@@ -83,7 +86,8 @@ async def put_subscription(
     if not is_supported_push_endpoint(payload.endpoint):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="unsupported_push_service")
 
-    save_subscription(session, user.id, payload, datetime.now(UTC))
+    if not save_subscription(session, user.id, payload, datetime.now(UTC)):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="push_endpoint_taken")
     session.commit()
     log.info("Push subscription saved", user_id=user.id, endpoint_host=endpoint_host(payload.endpoint))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
