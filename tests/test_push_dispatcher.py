@@ -2,15 +2,17 @@
 
 import asyncio
 import threading
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlmodel import Session
 from structlog.testing import capture_logs
 
 from app.jobs import push_dispatcher
 from app.jobs.push_dispatcher import DispatcherHandle, run_dispatcher, start_push_dispatcher, stop_push_dispatcher
-from app.services.push import get_vapid_config, load_vapid_config
+from app.main import app
+from app.services.push import WebPushSender, get_vapid_config, load_vapid_config
 from tests.conftest import make_vapid_pair
 from tests.test_push_config import _settings
 
@@ -36,6 +38,12 @@ async def test_start_push_dispatcher_starts_and_stops_with_a_valid_config():
         await stop_push_dispatcher(handle)
 
     assert run_tick.call_count == 1
+    session_factory, sender_factory = run_tick.call_args.args[:2]
+    with session_factory() as session:
+        assert isinstance(session, Session)
+    sender = sender_factory()
+    assert isinstance(sender, WebPushSender)
+    sender.close()
     assert handle.task.done()
     enabled = [entry for entry in logs if entry["event"] == "Web push enabled"]
     assert enabled[0]["public_key_prefix"] == public[:8]
@@ -101,3 +109,17 @@ def test_app_lifespan_does_not_start_the_dispatcher_in_tests(client: TestClient)
     keys in .env and this fails, tests/conftest.py no longer blanks them before the app loads.
     """
     assert get_vapid_config() is None
+
+
+def test_app_lifespan_starts_and_stops_the_dispatcher_when_configured():
+    """WHY: the lifespan is what ties the dispatcher to the life of the API process."""
+    handle = MagicMock()
+    with (
+        patch("app.main.start_push_dispatcher", return_value=handle) as start,
+        patch("app.main.stop_push_dispatcher", new=AsyncMock()) as stop,
+        TestClient(app),
+    ):
+        start.assert_called_once()
+        stop.assert_not_called()
+
+    stop.assert_awaited_once_with(handle)

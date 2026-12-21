@@ -21,7 +21,7 @@ from app.models.models import (
     User,
 )
 from app.services.push import PushBatch, build_payload
-from app.services.push_dispatch import PUSH_DISPATCH_LOCK, claim_due_batches, deliver_batch, run_tick
+from app.services.push_dispatch import PUSH_DISPATCH_LOCK, _claim_meetup, claim_due_batches, deliver_batch, run_tick
 from tests.conftest import (
     make_api_token,
     make_meetup,
@@ -481,3 +481,8 @@ def test_run_tick_claims_and_delivers_once(session: Session, org: Organization, 
     assert len(senders) == 1
     assert len(senders[0].calls) == 1
     assert senders[0].closed
+
+
+def test_claim_meetup_returns_none_when_the_meetup_is_gone(session: Session, org: Organization):
+    """WHY: a meetup deleted between the selection and the lock must not crash the tick."""
+    assert _claim_meetup(session, NOW, org.id, uuid.uuid4()) is None

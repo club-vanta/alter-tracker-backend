@@ -11,7 +11,14 @@ from sqlmodel import Session, col, select
 
 from app.main import app
 from app.models.models import Organization, OrgRole, PossibleRoles, PushSubscription, User
-from app.services.push import MAX_SUBSCRIPTIONS_PER_USER, VapidConfig, get_vapid_config, load_vapid_config
+from app.services.push import (
+    MAX_SUBSCRIPTIONS_PER_USER,
+    VapidConfig,
+    endpoint_host,
+    get_vapid_config,
+    is_supported_push_endpoint,
+    load_vapid_config,
+)
 from tests.conftest import (
     get_auth_headers,
     make_org_member,
@@ -238,8 +245,10 @@ def test_put_subscription_accepts_known_push_services(
     [
         {"p256dh": "not base64url!", "auth": "tBHItJI5svbpez7KI4CCXg"},
         {"p256dh": make_push_keys()["p256dh"], "auth": "AAAAAAAAAAAAAAAAAAAA"},
+        {"p256dh": "A", "auth": "tBHItJI5svbpez7KI4CCXg"},
+        {"p256dh": "AAAA", "auth": "tBHItJI5svbpez7KI4CCXg"},
     ],
-    ids=["p256dh_not_base64url", "auth_of_15_bytes"],
+    ids=["p256dh_not_base64url", "auth_of_15_bytes", "p256dh_bad_padding", "p256dh_too_short"],
 )
 def test_put_subscription_returns_422_for_bad_keys(
     client: TestClient, org_admin_headers: dict, vapid_config: VapidConfig, keys: dict[str, str]
@@ -315,3 +324,19 @@ def test_delete_subscription_leaves_another_users_row(client: TestClient, sessio
 
     assert resp.status_code == status.HTTP_204_NO_CONTENT
     assert [row.endpoint for row in _rows(session)] == [FCM]
+
+
+def test_endpoint_helpers_treat_an_unparseable_url_as_unsupported():
+    """WHY: urlsplit raises ValueError on some inputs, and a bad endpoint must be a 422 and a log, not a 500."""
+    assert is_supported_push_endpoint("https://[bad/") is False
+    assert endpoint_host("https://[bad/") == "unknown"
+    assert endpoint_host("https://fcm.googleapis.com/fcm/send/secret") == "fcm.googleapis.com"
+
+
+def test_get_push_config_is_disabled_without_overrides_in_the_test_environment(
+    client: TestClient, org_admin_headers: dict
+):
+    """WHY: the real get_vapid_config (cached, from the env) must work as a dependency, and tests have no keys."""
+    resp = client.get("/push/config", headers=org_admin_headers)
+
+    assert resp.json() == {"enabled": False, "public_key": None, "eligible": True}

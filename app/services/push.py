@@ -72,10 +72,11 @@ def load_vapid_config(settings: Settings) -> VapidConfig | None:
         return None
     try:
         vapid = Vapid.from_string(settings.vapid_private_key.get_secret_value())
-        public_key = vapid.public_key
-        if public_key is None:
-            raise ValueError("no public key")
-        derived = _b64url(public_key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint))
+        derived = _b64url(
+            vapid.public_key.public_bytes(  # pyright: ignore[reportOptionalMemberAccess]
+                Encoding.X962, PublicFormat.UncompressedPoint
+            )
+        )
     except Exception as exc:
         # Never str(exc): library errors can quote the key material.
         log.error("Web push disabled: invalid VAPID private key", error=type(exc).__name__)
