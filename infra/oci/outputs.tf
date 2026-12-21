@@ -31,6 +31,11 @@ output "app_secret_id" {
   value       = oci_vault_secret.app.id
 }
 
+output "vapid_secret_id" {
+  description = "Secret to populate with infra/oci/scripts/set-vapid-secret.sh"
+  value       = oci_vault_secret.vapid.id
+}
+
 output "test_url" {
   description = "Health check through the tunnel's test hostname"
   value       = "https://${local.test_hostname}.${var.cloudflare_domain}/health"

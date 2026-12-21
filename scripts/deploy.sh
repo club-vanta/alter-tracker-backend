@@ -73,6 +73,20 @@ TUNNEL_TOKEN="$(read_secret "$(meta tunnel_secret_name)")"
 export DB_USER DB_PASSWORD JWT_SIGNING_KEY ADMIN_USERNAME ADMIN_PASSWORD TUNNEL_TOKEN
 unset app_secrets
 
+# Web push keys (optional). Without the metadata key or with an empty secret,
+# the app starts with web push off.
+VAPID_PUBLIC_KEY=""
+VAPID_PRIVATE_KEY=""
+vapid_secret_name="$(jq -r '.metadata.vapid_secret_name // empty' <<<"$instance")"
+if [[ -n "$vapid_secret_name" ]]; then
+  vapid="$(read_secret "$vapid_secret_name")"
+  VAPID_PUBLIC_KEY="$(jq -r '.public_key // empty' <<<"$vapid")"
+  VAPID_PRIVATE_KEY="$(jq -r '.private_key // empty' <<<"$vapid")"
+  unset vapid
+fi
+[[ -n "$VAPID_PRIVATE_KEY" ]] || echo "Web push disabled: no VAPID keys in Vault (see README, \"Production secrets\")."
+export VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY
+
 # Same tag the CD workflow pushes (docker/metadata-action, format=short).
 IMAGE_TAG="sha-${sha:0:7}"
 export IMAGE_TAG

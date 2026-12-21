@@ -16,7 +16,7 @@ resource "oci_identity_policy" "instance" {
   freeform_tags  = local.tags
 
   statements = [
-    # deploy.sh reads the app and tunnel secrets.
+    # deploy.sh reads the app, tunnel and VAPID secrets.
     "Allow dynamic-group ${oci_identity_dynamic_group.instance.name} to read secret-bundles in compartment id ${oci_identity_compartment.this.id} where target.vault.id = '${oci_kms_vault.this.id}'",
     # Run Command: the agent fetches and reports commands for itself only.
     "Allow dynamic-group ${oci_identity_dynamic_group.instance.name} to use instance-agent-command-execution-family in compartment id ${oci_identity_compartment.this.id} where request.instance.id = target.instance.id",

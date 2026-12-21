@@ -533,7 +533,7 @@ El README tiene la guia para humanos y `docs/runbooks/oci-migration.md` la migra
 | Puertos abiertos | Ninguno. Deploy por Run Command, shell por OCI Bastion |
 | Archivos en el server | `/opt/alter-tracker/current` -> release del ultimo deploy (repo completo en ese commit). `/usr/local/bin/alter-deploy` |
 | Contenedores | `alter-tracker-{db,app,weather-worker,cloudflared,backup}-1` |
-| Secrets | OCI Vault, secret `alter-tracker-backend-secrets`, los lee `deploy.sh` con instance principal. Nunca leerlos desde afuera. El secret `alter-tracker-backend-vapid` (claves del push, opcional: sin el, el push queda apagado) lo crea la parte de infra del push |
+| Secrets | OCI Vault, secret `alter-tracker-backend-secrets`, los lee `deploy.sh` con instance principal. Nunca leerlos desde afuera. El secret `alter-tracker-backend-vapid` (claves del push, opcional: con `{}` el push queda apagado) lo crea tofu y lo carga `infra/oci/scripts/set-vapid-secret.sh`, que solo imprime la clave publica |
 | Logs | OCI Logging, log group `alter-tracker-backend`, log `server`. En el server: `/var/log/alter-tracker/deploy.log` y `docker logs` |
 | Organizaciones | Club Vanta tiene slug `club-vanta`. La base es multi-organizacion: hay otras orgs que no se exponen en nada publico. |
 | Cuenta OCI | Pay As You Go (desde 2026-11-29). Nada fuera de Always Free: las quotas del compartment lo bloquean y el budget avisa |
