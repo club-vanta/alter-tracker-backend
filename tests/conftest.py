@@ -50,6 +50,7 @@ from app.models.models import (
     OrgApiToken,
     OrgRole,
     PossibleRoles,
+    PushSubscription,
     RegistrationRequest,
     Role,
     RsvpSource,
@@ -478,6 +479,31 @@ def make_api_token(
     return token, secret
 
 
+def make_push_subscription(
+    session: Session,
+    *,
+    user: User,
+    endpoint: str | None = None,
+    lang: str = "es",
+    updated_at: datetime | None = None,
+) -> PushSubscription:
+    """Helper to create a push subscription of user, on an FCM-looking endpoint by default."""
+    assert user.id is not None
+    now = updated_at or datetime.now(UTC)
+    subscription = PushSubscription(
+        user_id=user.id,
+        endpoint=endpoint or f"https://fcm.googleapis.com/fcm/send/{uuid.uuid4()}",
+        p256dh="BOrKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKey",
+        auth="authauthauthauthauthau",
+        lang=lang,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(subscription)
+    session.flush()
+    return subscription
+
+
 def make_registration_request(
     session: Session,
     *,
@@ -488,6 +514,7 @@ def make_registration_request(
     alias: str = "Alias",
     status: str = "pending",
     created_at: datetime | None = None,
+    notified_at: datetime | None = None,
 ) -> RegistrationRequest:
     """Helper to create a registration request of meetup's org, as if token had sent it."""
     created_at = created_at or datetime.now(UTC)
@@ -501,6 +528,7 @@ def make_registration_request(
         confirmed_adult_at=created_at,
         status=status,
         created_at=created_at,
+        notified_at=notified_at,
         created_via_token_id=token.id,
     )
     session.add(request)

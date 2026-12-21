@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     event,
+    text,
 )
 from sqlmodel import Field, Relationship, SQLModel
 
@@ -115,6 +116,13 @@ class ApiTokenPermission(StrEnum):
     """What an org API token may do. One permission per real integration need."""
 
     REGISTRATIONS_CREATE = "registrations:create"
+
+
+class PushLang(StrEnum):
+    """Language of a push subscription: the language of the push text. Stored as VARCHAR(2)."""
+
+    ES = "es"
+    EN = "en"
 
 
 class RegistrationStatus(StrEnum):
@@ -422,6 +430,35 @@ class UserOrganization(SQLModel, table=True):
 
     user: User = Relationship(back_populates="org_memberships")
     org: Organization = Relationship(back_populates="memberships")
+
+
+# ── PushSubscription (one browser or device of a user) ────────────────────────
+
+
+class PushSubscription(SQLModel, table=True):
+    """
+    A browser's Web Push subscription: where to send the new-request push of a user.
+
+    endpoint is a capability URL (whoever has it can push to that browser), so it is
+    never logged whole. The row is physically deleted when the push service says the
+    subscription is gone (404 or 410), when the user logs out of that device, or
+    when the user goes over the per-user limit.
+    """
+
+    __tablename__ = "push_subscriptions"  # type: ignore[assignment]
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    endpoint: str = Field(max_length=2048, unique=True)
+    p256dh: str = Field(max_length=128)
+    auth: str = Field(max_length=64)
+    lang: str = Field(max_length=2)
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    updated_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
 
 
 # ── Guests, meetups and RSVPs ─────────────────────────────────────────────────
@@ -868,6 +905,8 @@ class RegistrationRequest(SQLModel, table=True):
         ),
         # For the approval signals: earlier requests of the same phone in the org.
         Index("ix_registration_requests_org_phone", "org_id", "phone"),
+        # For the push dispatcher: the meetups with requests not yet announced.
+        Index("ix_registration_requests_unnotified", "meetup_id", postgresql_where=text("notified_at IS NULL")),
     )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
@@ -890,6 +929,10 @@ class RegistrationRequest(SQLModel, table=True):
         default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
     )
     created_via_token_id: uuid.UUID
+    # Set when the new-request push for it was claimed (or skipped as stale); NULL means not yet.
+    # A row marked without a push has notified_at == created_at, so only a real push counts as the
+    # last notice of its meetup.
+    notified_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
 
 
 class EventLog(SQLModel, table=True):
