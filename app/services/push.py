@@ -32,6 +32,17 @@ log = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
+class PushBatch:
+    """The new requests of one meetup that go out in a single push (see push_dispatch.claim_due_batches)."""
+
+    org_id: uuid.UUID
+    meetup_id: uuid.UUID
+    meetup_name: str
+    new_pending: int
+    pending_total: int
+
+
+@dataclass(frozen=True)
 class VapidConfig:
     """A validated VAPID key pair, ready to sign pushes."""
 

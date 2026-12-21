@@ -1,0 +1,172 @@
+"""
+Which new registration requests are due for a push, and the delivery of it.
+
+The design and the reason for each number are in
+docs/superpowers/specs/2026-12-20-web-push-design.md ("Agrupado" and
+"Que marca una solicitud como avisada").
+
+A request is announced at most once: claim_due_batches marks the requests
+(notified_at) and commits BEFORE anything is sent, so a crash between the
+commit and the send loses that push and never repeats it.
+"""
+
+import uuid
+from datetime import datetime, timedelta
+
+import structlog
+from sqlalchemy import case, func, text
+from sqlalchemy import update as sa_update
+from sqlmodel import Session, col, select
+
+from app.models.models import Meetup, RegistrationRequest, RegistrationStatus
+from app.services.push import PushBatch
+
+log = structlog.get_logger(__name__)
+
+# How often each API worker looks for due requests.
+TICK_SECONDS = 15
+
+# Wait this long from the first unannounced request of a meetup, so a burst goes out as one push.
+# A fixed window from the first, not "60 seconds of silence": a long burst cannot delay it forever.
+BATCH_WINDOW = timedelta(seconds=60)
+
+# At least this long between two pushes of the same meetup. What arrives in between goes out together.
+MIN_GAP = timedelta(minutes=5)
+
+# An unannounced request older than this is marked without a push, so turning push on
+# (or back on) after a pause does not announce old requests.
+STALE_AFTER = timedelta(minutes=30)
+
+# How long the push service keeps a push for a device that is offline.
+PUSH_TTL_SECONDS = 12 * 60 * 60
+
+# Advisory lock so that only one API worker claims per tick. pg_try_advisory_xact_lock(int4, int4)
+# has a key space apart from the single bigint key of lock_org (app/services/org_lock.py), so it
+# cannot collide with the lock of any org. The class id is fixed: it is "WPSH" in ASCII.
+PUSH_DISPATCH_LOCK = (0x57505348, 1)
+
+
+def claim_due_batches(session: Session, now: datetime) -> list[PushBatch]:
+    """
+    Mark the requests that are due and return one batch per meetup to announce. Commits.
+
+    Returns [] without doing anything when another worker holds the dispatch lock (no rollback:
+    the caller's session closes, and that releases the transaction).
+    """
+    got_lock = session.execute(
+        text("SELECT pg_try_advisory_xact_lock(CAST(:class_id AS integer), CAST(:obj_id AS integer))"),
+        {"class_id": PUSH_DISPATCH_LOCK[0], "obj_id": PUSH_DISPATCH_LOCK[1]},
+    ).scalar_one()
+    if not got_lock:
+        return []
+
+    _discard_stale(session, now)
+
+    last_push = (
+        select(col(RegistrationRequest.meetup_id), func.max(col(RegistrationRequest.notified_at)).label("last_push"))
+        .where(col(RegistrationRequest.notified_at) > col(RegistrationRequest.created_at))
+        .group_by(col(RegistrationRequest.meetup_id))
+        .subquery()
+    )
+    due = session.exec(
+        select(col(RegistrationRequest.org_id), col(RegistrationRequest.meetup_id))
+        .outerjoin(last_push, last_push.c.meetup_id == col(RegistrationRequest.meetup_id))
+        .where(col(RegistrationRequest.notified_at).is_(None))
+        .group_by(col(RegistrationRequest.org_id), col(RegistrationRequest.meetup_id), last_push.c.last_push)
+        .having(
+            func.min(col(RegistrationRequest.created_at)) <= now - BATCH_WINDOW,
+            (last_push.c.last_push.is_(None)) | (last_push.c.last_push <= now - MIN_GAP),
+        )
+        .order_by(col(RegistrationRequest.meetup_id))
+    ).all()
+
+    batches: list[PushBatch] = []
+    for org_id, meetup_id in due:
+        batch = _claim_meetup(session, now, org_id, meetup_id)
+        if batch is not None:
+            batches.append(batch)
+    session.commit()
+
+    for batch in batches:
+        log.info(
+            "Push batch claimed",
+            org_id=str(batch.org_id),
+            meetup_id=str(batch.meetup_id),
+            new=batch.new_pending,
+            pending=batch.pending_total,
+        )
+    return batches
+
+
+def _discard_stale(session: Session, now: datetime) -> None:
+    """
+    Mark the unannounced requests older than STALE_AFTER as done, without a push.
+
+    FOR UPDATE SKIP LOCKED in id order: it never waits for a row that a finalize or a guest merge
+    holds (the next tick takes it), and it locks in the same order as everyone else.
+    notified_at = created_at, not now: a discarded request must not count as a push for MIN_GAP.
+    """
+    stale_ids = session.exec(
+        select(col(RegistrationRequest.id))
+        .where(
+            col(RegistrationRequest.notified_at).is_(None),
+            col(RegistrationRequest.created_at) < now - STALE_AFTER,
+        )
+        .order_by(col(RegistrationRequest.id))
+        .with_for_update(skip_locked=True)
+    ).all()
+    if not stale_ids:
+        return
+    session.execute(
+        sa_update(RegistrationRequest)
+        .where(col(RegistrationRequest.id).in_(stale_ids))
+        .values(notified_at=RegistrationRequest.created_at)
+    )
+    log.info("Push skipped stale requests", count=len(stale_ids))
+
+
+def _claim_meetup(session: Session, now: datetime, org_id: uuid.UUID, meetup_id: uuid.UUID) -> PushBatch | None:
+    """
+    Claim every unannounced request of the meetup; the batch is None when none of them is still pending.
+
+    The meetup is read FOR SHARE first, like create_registration_request: finalizing takes it
+    FOR UPDATE and then updates its requests, so updating the requests first could deadlock with it.
+    A request that is already decided is claimed too, but it does not count as a push for MIN_GAP
+    (notified_at = created_at) and does not count in new_pending.
+    """
+    meetup = session.exec(
+        select(Meetup).where(Meetup.id == meetup_id, Meetup.org_id == org_id).with_for_update(read=True)
+    ).first()
+    if meetup is None:
+        return None
+    pending = RegistrationStatus.PENDING.value
+    statuses = (
+        session.execute(
+            sa_update(RegistrationRequest)
+            .where(col(RegistrationRequest.meetup_id) == meetup_id, col(RegistrationRequest.notified_at).is_(None))
+            .values(
+                notified_at=case(
+                    (col(RegistrationRequest.status) == pending, now),
+                    else_=col(RegistrationRequest.created_at),
+                )
+            )
+            .returning(col(RegistrationRequest.status))
+        )
+        .scalars()
+        .all()
+    )
+    new_pending = sum(1 for status in statuses if status == pending)
+    if new_pending == 0:
+        return None
+    pending_total = session.exec(
+        select(func.count())
+        .select_from(RegistrationRequest)
+        .where(col(RegistrationRequest.meetup_id) == meetup_id, col(RegistrationRequest.status) == pending)
+    ).one()
+    return PushBatch(
+        org_id=org_id,
+        meetup_id=meetup_id,
+        meetup_name=meetup.name,
+        new_pending=new_pending,
+        pending_total=pending_total,
+    )
