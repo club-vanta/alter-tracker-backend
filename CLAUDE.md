@@ -661,6 +661,8 @@ Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no expli
 **Infra**
 
 - Un plan de tofu (`tofu plan -out=...`) lleva adentro el state completo, con el token del Cloudflare Tunnel en texto plano. Nunca commitearlo (el repo es publico): `.gitignore` ignora `*.tfplan`, y el plan se borra despues del `apply`. En 2026-11 se commiteo uno y el token quedo expuesto hasta rotarlo.
+- `tofu -chdir=infra/oci` lee el token y el account ID de Cloudflare de `infra/oci/terraform.tfvars` (ignorado por git; son los mismos de `../club-vanta-com/.envrc.local`). Sin esas lineas pide las variables a mano.
+- Rotar el token del tunel (en el dashboard, con "disconnect replicas") deja la API en 530 hasta el proximo deploy: `cloudflared` toma el token del Vault solo al desplegar. Orden: rotar, `tofu apply` (actualiza el secret `tunnel_token`), `gh workflow run deploy.yml -f sha=<main>`.
 
 **Migraciones**
 
