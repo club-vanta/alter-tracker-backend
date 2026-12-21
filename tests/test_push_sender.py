@@ -1,5 +1,6 @@
 """Tests of WebPushSender: how it calls pywebpush and what it makes of the answers."""
 
+import io
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -86,21 +87,24 @@ def test_webpush_sender_reports_a_local_validation_error_as_gone(
         assert sender.send(subscription, "{}", "t") == GONE_STATUS
 
 
-def test_webpush_sender_session_does_not_follow_redirects(sender: WebPushSender):
-    """WHY: a push service has no reason to redirect, and following one would send the push elsewhere."""
-    assert sender._session.max_redirects == 0  # pyright: ignore[reportPrivateUsage]
+def test_webpush_sender_reports_a_redirect_as_a_network_failure(sender: WebPushSender, subscription: PushSubscription):
+    """
+    Verify that a 301 from the push service is not followed and comes out as a network failure (None).
 
+    WHY: a push service has no reason to redirect, and following one would send the push (and the VAPID
+    signature) to another host.
+    """
 
-def test_webpush_sender_logs_no_endpoint_or_keys(sender: WebPushSender, subscription: PushSubscription):
-    """WHY: the endpoint is a capability URL and the keys are secrets."""
-    from structlog.testing import capture_logs
+    def redirect(request: requests.PreparedRequest, **kwargs: object) -> requests.Response:
+        response = requests.Response()
+        response.status_code = 301
+        response.headers["Location"] = "https://evil.example/steal"
+        response.url = request.url or ""
+        response.request = request
+        response.raw = io.BytesIO(b"")
+        return response
 
-    error = WebPushException("Push failed", response=_response(500))
+    with patch("requests.adapters.HTTPAdapter.send", side_effect=redirect) as adapter_send:
+        assert sender.send(subscription, "{}", "t") is None
 
-    with capture_logs() as logs, patch("app.services.push.webpush", side_effect=error):
-        sender.send(subscription, "{}", "t")
-
-    text = str(logs)
-    assert "secret-capability-token" not in text
-    assert subscription.p256dh not in text
-    assert subscription.auth not in text
+    assert adapter_send.call_count == 1

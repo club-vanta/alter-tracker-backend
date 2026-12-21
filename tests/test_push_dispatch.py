@@ -5,10 +5,12 @@ import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import event, text
 from sqlmodel import Session, select
+from structlog.testing import capture_logs
 
 from app.models.models import (
     Meetup,
@@ -230,35 +232,67 @@ def test_claim_does_not_touch_other_meetups_requests(
     assert _reload(session, young).notified_at is None
 
 
-def test_claim_reads_the_meetup_for_share_before_updating(session: Session, meetup: Meetup, token: OrgApiToken):
+def test_claim_reads_the_meetup_for_share_before_any_of_its_rows_and_commits_per_meetup(
+    session: Session, meetup: Meetup, token: OrgApiToken, org: Organization
+):
     """
-    Verify the lock order in the SQL: stale rows FOR UPDATE SKIP LOCKED, then the meetup FOR SHARE, then the UPDATE.
+    Verify the lock order in the SQL, per meetup: the meetup FOR SHARE, then its stale rows FOR UPDATE
+    SKIP LOCKED, then the UPDATEs, and a commit before the next meetup starts.
 
-    WHY: finalizing takes the meetup FOR UPDATE and then updates its requests, so the reverse order could deadlock.
+    WHY: finalizing takes the meetup FOR UPDATE and then updates its requests, and a guest merge
+    updates requests of several meetups in one statement. Locking requests first, or holding the rows
+    of two meetups in one transaction, could deadlock with them.
     """
-    _request(session, meetup, token, age=timedelta(minutes=40))
-    _request(session, meetup, token, age=timedelta(seconds=70))
+    other = make_meetup(session, org=org, mazmo_meetup_url="https://mazmo.net/o/other-3")
+    for each in sorted((meetup, other), key=lambda m: m.id):
+        _request(session, each, token, age=timedelta(minutes=40))
+        _request(session, each, token, age=timedelta(seconds=70))
     statements: list[str] = []
 
     def record(conn, cursor, statement, parameters, context, executemany):
         statements.append(statement)
 
+    def record_commit(_session: Session) -> None:
+        statements.append("COMMIT")
+
     connection = session.connection()
     event.listen(connection, "before_cursor_execute", record)
+    event.listen(session, "after_commit", record_commit)
     try:
-        claim_due_batches(session, NOW)
+        assert len(claim_due_batches(session, NOW)) == 2
     finally:
         event.remove(connection, "before_cursor_execute", record)
+        event.remove(session, "after_commit", record_commit)
 
-    def first(fragment: str) -> int:
-        return next(i for i, sql in enumerate(statements) if fragment in sql)
-
-    assert "FOR UPDATE SKIP LOCKED" in statements[first("FOR UPDATE SKIP LOCKED")]
-    share = first("FOR SHARE")
-    assert "FROM meetups" in statements[share]
+    shares = [i for i, sql in enumerate(statements) if "FROM meetups" in sql and "FOR SHARE" in sql]
+    skips = [i for i, sql in enumerate(statements) if "FOR UPDATE SKIP LOCKED" in sql]
     updates = [i for i, sql in enumerate(statements) if sql.startswith("UPDATE registration_requests")]
-    assert len(updates) == 2
-    assert first("FOR UPDATE SKIP LOCKED") < updates[0] < share < updates[1]
+    commits = [i for i, sql in enumerate(statements) if sql == "COMMIT"]
+    assert len(shares) == len(skips) == 2
+    assert len(updates) == 4
+    # Meetup 1: share, then rows; a commit; only then meetup 2.
+    assert shares[0] < skips[0] < updates[0] < updates[1] < commits[0] < shares[1] < skips[1] < updates[2]
+
+
+def test_claim_stops_when_another_dispatcher_takes_the_lock_between_meetups(
+    session: Session, meetup: Meetup, token: OrgApiToken, org: Organization
+):
+    """WHY: each meetup is its own transaction, so the lock is taken again."""
+    other = make_meetup(session, org=org, mazmo_meetup_url="https://mazmo.net/o/other-4")
+    _request(session, meetup, token, age=timedelta(seconds=70))
+    late = _request(session, other, token, age=timedelta(seconds=70))
+
+    with patch("app.services.push_dispatch._try_dispatch_lock", side_effect=[True, False]):
+        batches = claim_due_batches(session, NOW)
+
+    assert len(batches) == 1
+    claimed_meetup = batches[0].meetup_id
+    unclaimed = other if claimed_meetup == meetup.id else meetup
+    assert (
+        session.exec(select(RegistrationRequest.notified_at).where(RegistrationRequest.meetup_id == unclaimed.id)).one()
+        is None
+    )
+    assert late is not None
 
 
 # -- Payload ----------------------------------------------------------------------
@@ -329,13 +363,20 @@ def test_payload_truncates_a_long_meetup_name():
 class FakeSender:
     """Records every send and answers with the programmed statuses (201 by default)."""
 
-    def __init__(self, statuses: dict[str, int | None | Exception] | None = None) -> None:
+    def __init__(
+        self,
+        statuses: dict[str, int | None | Exception] | None = None,
+        on_send: Callable[[PushSubscription], None] | None = None,
+    ) -> None:
         self.statuses = statuses or {}
+        self.on_send = on_send
         self.calls: list[tuple[PushSubscription, dict, str]] = []
         self.closed = False
 
     def send(self, subscription: PushSubscription, payload: str, topic: str) -> int | None:
         self.calls.append((subscription, json.loads(payload), topic))
+        if self.on_send is not None:
+            self.on_send(subscription)
         result = self.statuses.get(subscription.endpoint, 201)
         if isinstance(result, Exception):
             raise result
@@ -486,3 +527,51 @@ def test_run_tick_claims_and_delivers_once(session: Session, org: Organization, 
 def test_claim_meetup_returns_none_when_the_meetup_is_gone(session: Session, org: Organization):
     """WHY: a meetup deleted between the selection and the lock must not crash the tick."""
     assert _claim_meetup(session, NOW, org.id, uuid.uuid4()) is None
+
+
+def test_deliver_keeps_a_gone_subscription_that_was_renewed_during_the_send(
+    session: Session, org: Organization, meetup: Meetup
+):
+    """
+    Verify that a 410 deletes the row only if it is unchanged since it was read.
+
+    WHY: the browser may resubscribe with the same endpoint while the send is in flight, and that
+    row is alive with new keys.
+    """
+    admin = _admin(session, org, "admin_renew")
+    subscription = make_push_subscription(session, user=admin)
+
+    def renew(sub: PushSubscription) -> None:
+        session.execute(
+            text("UPDATE push_subscriptions SET updated_at = updated_at + interval '1 second' WHERE id = :id"),
+            {"id": sub.id},
+        )
+
+    sender = FakeSender({subscription.endpoint: 410}, on_send=renew)
+
+    summary = _deliver(session, sender, org, meetup)
+
+    assert (summary.sent, summary.removed, summary.failed) == (0, 0, 0)
+    session.expire_all()
+    assert session.get(PushSubscription, subscription.id) is not None
+
+
+def test_deliver_logs_failures_by_host_and_never_the_endpoint_or_keys(
+    session: Session, org: Organization, meetup: Meetup
+):
+    """WHY: the endpoint is a capability URL and the keys are secrets: logs get the host and the id only."""
+    admin = _admin(session, org, "admin_logs")
+    failing = make_push_subscription(session, user=admin, endpoint="https://fcm.googleapis.com/fcm/send/secret-1")
+    crashing = make_push_subscription(session, user=admin, endpoint="https://fcm.googleapis.com/fcm/send/secret-2")
+    sender = FakeSender({failing.endpoint: 500, crashing.endpoint: RuntimeError("boom")})
+
+    with capture_logs() as logs:
+        _deliver(session, sender, org, meetup)
+
+    events = {entry["event"]: entry for entry in logs}
+    assert events["Push delivery failed"]["endpoint_host"] == "fcm.googleapis.com"
+    assert events["Push delivery failed"]["status"] == 500
+    assert events["Push delivery crashed"]["endpoint_host"] == "fcm.googleapis.com"
+    text_logs = str(logs)
+    for secret in ("secret-1", "secret-2", failing.p256dh, failing.auth, crashing.p256dh, crashing.auth):
+        assert secret not in text_logs

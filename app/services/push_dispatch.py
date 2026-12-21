@@ -48,48 +48,47 @@ STALE_AFTER = timedelta(minutes=30)
 PUSH_DISPATCH_LOCK = (0x57505348, 1)
 
 
+def _try_dispatch_lock(session: Session) -> bool:
+    """Take the dispatch lock for the current transaction; False when another worker holds it."""
+    return bool(
+        session.execute(
+            text("SELECT pg_try_advisory_xact_lock(CAST(:class_id AS integer), CAST(:obj_id AS integer))"),
+            {"class_id": PUSH_DISPATCH_LOCK[0], "obj_id": PUSH_DISPATCH_LOCK[1]},
+        ).scalar_one()
+    )
+
+
 def claim_due_batches(session: Session, now: datetime) -> list[PushBatch]:
     """
     Mark the requests that are due and return one batch per meetup to announce. Commits.
 
+    One transaction per meetup, so no transaction ever holds request rows of two meetups (a guest
+    merge updates all the requests of a guest in one statement, and two such transactions in
+    opposite order would deadlock). Each transaction takes the dispatch lock again: the commit of
+    the one before released it. If another worker took it in between, this one stops: the rows the
+    other worker marked are not claimed twice, because the claim only touches notified_at IS NULL.
+
     Returns [] without doing anything when another worker holds the dispatch lock (no rollback:
     the caller's session closes, and that releases the transaction).
     """
-    got_lock = session.execute(
-        text("SELECT pg_try_advisory_xact_lock(CAST(:class_id AS integer), CAST(:obj_id AS integer))"),
-        {"class_id": PUSH_DISPATCH_LOCK[0], "obj_id": PUSH_DISPATCH_LOCK[1]},
-    ).scalar_one()
-    if not got_lock:
+    if not _try_dispatch_lock(session):
         return []
-
-    _discard_stale(session, now)
-
-    last_push = (
-        select(col(RegistrationRequest.meetup_id), func.max(col(RegistrationRequest.notified_at)).label("last_push"))
-        .where(col(RegistrationRequest.notified_at) > col(RegistrationRequest.created_at))
-        .group_by(col(RegistrationRequest.meetup_id))
-        .subquery()
-    )
-    due = session.exec(
+    meetups = session.exec(
         select(col(RegistrationRequest.org_id), col(RegistrationRequest.meetup_id))
-        .outerjoin(last_push, last_push.c.meetup_id == col(RegistrationRequest.meetup_id))
         .where(col(RegistrationRequest.notified_at).is_(None))
-        .group_by(col(RegistrationRequest.org_id), col(RegistrationRequest.meetup_id), last_push.c.last_push)
-        .having(
-            func.min(col(RegistrationRequest.created_at)) <= now - BATCH_WINDOW,
-            (last_push.c.last_push.is_(None)) | (last_push.c.last_push <= now - MIN_GAP),
-        )
+        .distinct()
         .order_by(col(RegistrationRequest.meetup_id))
     ).all()
 
     batches: list[PushBatch] = []
-    for org_id, meetup_id in due:
+    for index, (org_id, meetup_id) in enumerate(meetups):
+        if index > 0 and not _try_dispatch_lock(session):
+            break
         batch = _claim_meetup(session, now, org_id, meetup_id)
-        if batch is not None:
-            batches.append(batch)
-    session.commit()
-
-    for batch in batches:
+        session.commit()
+        if batch is None:
+            continue
+        batches.append(batch)
         log.info(
             "Push batch claimed",
             org_id=str(batch.org_id),
@@ -97,20 +96,22 @@ def claim_due_batches(session: Session, now: datetime) -> list[PushBatch]:
             new=batch.new_pending,
             pending=batch.pending_total,
         )
+    session.commit()
     return batches
 
 
-def _discard_stale(session: Session, now: datetime) -> None:
+def _discard_stale(session: Session, now: datetime, meetup_id: uuid.UUID) -> None:
     """
-    Mark the unannounced requests older than STALE_AFTER as done, without a push.
+    Mark the unannounced requests of the meetup older than STALE_AFTER as done, without a push.
 
-    FOR UPDATE SKIP LOCKED in id order: it never waits for a row that a finalize or a guest merge
-    holds (the next tick takes it), and it locks in the same order as everyone else.
+    The caller already holds the meetup FOR SHARE. The rows are taken FOR UPDATE SKIP LOCKED in id
+    order: it never waits for a row that a guest merge holds (the next tick takes it).
     notified_at = created_at, not now: a discarded request must not count as a push for MIN_GAP.
     """
     stale_ids = session.exec(
         select(col(RegistrationRequest.id))
         .where(
+            col(RegistrationRequest.meetup_id) == meetup_id,
             col(RegistrationRequest.notified_at).is_(None),
             col(RegistrationRequest.created_at) < now - STALE_AFTER,
         )
@@ -124,15 +125,34 @@ def _discard_stale(session: Session, now: datetime) -> None:
         .where(col(RegistrationRequest.id).in_(stale_ids))
         .values(notified_at=RegistrationRequest.created_at)
     )
-    log.info("Push skipped stale requests", count=len(stale_ids))
+    log.info("Push skipped stale requests", meetup_id=str(meetup_id), count=len(stale_ids))
+
+
+def _is_due(session: Session, now: datetime, meetup_id: uuid.UUID) -> bool:
+    """True if the first unannounced request is BATCH_WINDOW old and the last real push is MIN_GAP old."""
+    first_unannounced = session.exec(
+        select(func.min(col(RegistrationRequest.created_at))).where(
+            col(RegistrationRequest.meetup_id) == meetup_id, col(RegistrationRequest.notified_at).is_(None)
+        )
+    ).one()
+    if first_unannounced is None or first_unannounced > now - BATCH_WINDOW:
+        return False
+    last_push = session.exec(
+        select(func.max(col(RegistrationRequest.notified_at))).where(
+            col(RegistrationRequest.meetup_id) == meetup_id,
+            col(RegistrationRequest.notified_at) > col(RegistrationRequest.created_at),
+        )
+    ).one()
+    return last_push is None or last_push <= now - MIN_GAP
 
 
 def _claim_meetup(session: Session, now: datetime, org_id: uuid.UUID, meetup_id: uuid.UUID) -> PushBatch | None:
     """
-    Claim every unannounced request of the meetup; the batch is None when none of them is still pending.
+    Claim every unannounced request of the meetup if it is due; the batch is None when it is not
+    due or none of them is still pending.
 
-    The meetup is read FOR SHARE first, like create_registration_request: finalizing takes it
-    FOR UPDATE and then updates its requests, so updating the requests first could deadlock with it.
+    The meetup is read FOR SHARE first, before any of its requests: finalizing takes it FOR UPDATE
+    and then updates its requests, so locking the requests first could deadlock with it.
     A request that is already decided is claimed too, but it does not count as a push for MIN_GAP
     (notified_at = created_at) and does not count in new_pending.
     """
@@ -140,6 +160,9 @@ def _claim_meetup(session: Session, now: datetime, org_id: uuid.UUID, meetup_id:
         select(Meetup).where(Meetup.id == meetup_id, Meetup.org_id == org_id).with_for_update(read=True)
     ).first()
     if meetup is None:
+        return None
+    _discard_stale(session, now, meetup_id)
+    if not _is_due(session, now, meetup_id):
         return None
     pending = RegistrationStatus.PENDING.value
     statuses = (
@@ -233,8 +256,8 @@ def deliver_batch(
         if status in SENT_STATUSES:
             sent += 1
         elif status in GONE_STATUSES:
-            _remove_subscription(session_factory, subscription, status)
-            removed += 1
+            if _remove_subscription(session_factory, subscription, status):
+                removed += 1
         else:
             failed += 1
             log.warning(
@@ -247,16 +270,30 @@ def deliver_batch(
     return DeliverySummary(sent=sent, removed=removed, failed=failed)
 
 
-def _remove_subscription(session_factory: SessionFactory, subscription: PushSubscription, status: int | None) -> None:
+def _remove_subscription(session_factory: SessionFactory, subscription: PushSubscription, status: int | None) -> bool:
+    """
+    Delete the subscription the push service reported gone, only if it is the one that was sent to.
+
+    A browser can resubscribe with the same endpoint (new keys, new updated_at) while the send was
+    in flight: that row is alive, so it stays. Returns whether a row was deleted.
+    """
     with session_factory() as session:
-        session.exec(delete(PushSubscription).where(col(PushSubscription.id) == subscription.id))
+        result = session.exec(
+            delete(PushSubscription).where(
+                col(PushSubscription.id) == subscription.id,
+                col(PushSubscription.updated_at) == subscription.updated_at,
+            )
+        )
         session.commit()
+    if result.rowcount == 0:
+        return False
     log.info(
         "Push subscription removed",
         subscription_id=str(subscription.id),
         user_id=subscription.user_id,
         status=status,
     )
+    return True
 
 
 def run_tick(

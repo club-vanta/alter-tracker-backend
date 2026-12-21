@@ -148,6 +148,8 @@ guest = get_guest_in_org_or_404(session, org_id, guest_id)
 ### Avisos push
 
 - El despachador de avisos de solicitudes nuevas vive en el `lifespan` (`app/jobs/push_dispatcher.py`, logica en `app/services/push_dispatch.py`) y solo arranca con claves VAPID validas: los tests y un entorno sin claves no lo corren.
+- Excepcion a "Mensajes de error": en las rutas `/push` el `detail` es un codigo corto para Velvet (`push_disabled`, `push_not_eligible`, `push_endpoint_taken`, `unsupported_push_service`), no una frase "Cannot X:". Velvet se construye contra esos codigos exactos: no cambiarlos.
+- El despachador toma el meetup `FOR SHARE` antes de cualquiera de sus solicitudes y hace un commit por meetup (con el advisory lock tomado de nuevo): finalizar toma el meetup `FOR UPDATE` y despues sus solicitudes, y una fusion de guests actualiza solicitudes de varios meetups en un solo UPDATE. Una transaccion que sostenga filas de dos meetups, o las filas antes que el meetup, puede dar deadlock.
 - Quien recibe y quien puede suscribirse lo decide `app/services/org_admins.py`, en un solo lugar.
 - El texto del push es ASCII y nunca lleva telefono, Instagram, Telegram ni alias. Nunca loguear el endpoint de una suscripcion (es una URL de capacidad): `endpoint_host`.
 

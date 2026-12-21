@@ -130,10 +130,14 @@ def endpoint_host(endpoint: str) -> str:
         return "unknown"
 
 
-def save_subscription(session: Session, user_id: int, payload: PushSubscriptionUpsert, now: datetime) -> None:
+def save_subscription(session: Session, user_id: int, payload: PushSubscriptionUpsert, now: datetime) -> bool:
     """
-    Upsert the subscription by endpoint (it moves to user_id if it was another user's), then
-    trim the user to MAX_SUBSCRIPTIONS_PER_USER. Does not commit.
+    Upsert the subscription by endpoint, then trim the user to MAX_SUBSCRIPTIONS_PER_USER.
+    Does not commit.
+
+    An endpoint that is already another user's is never taken over (nothing is written and the
+    result is False): whoever knows an endpoint could otherwise steal the pushes of a device.
+    The device frees it by unsubscribing (DELETE by its owner) or when the push service reports it gone.
     """
     stmt = pg_insert(PushSubscription).values(
         id=uuid.uuid4(),
@@ -145,9 +149,10 @@ def save_subscription(session: Session, user_id: int, payload: PushSubscriptionU
         created_at=now,
         updated_at=now,
     )
-    session.execute(
+    saved = session.execute(
         stmt.on_conflict_do_update(
             index_elements=["endpoint"],
+            where=col(PushSubscription.user_id) == stmt.excluded.user_id,
             set_={
                 "user_id": stmt.excluded.user_id,
                 "p256dh": stmt.excluded.p256dh,
@@ -155,8 +160,10 @@ def save_subscription(session: Session, user_id: int, payload: PushSubscriptionU
                 "lang": stmt.excluded.lang,
                 "updated_at": stmt.excluded.updated_at,
             },
-        )
-    )
+        ).returning(col(PushSubscription.id))
+    ).first()
+    if saved is None:
+        return False
     keep = session.exec(
         select(PushSubscription.id)
         .where(col(PushSubscription.user_id) == user_id)
@@ -166,6 +173,7 @@ def save_subscription(session: Session, user_id: int, payload: PushSubscriptionU
     session.exec(
         delete(PushSubscription).where(col(PushSubscription.user_id) == user_id, col(PushSubscription.id).not_in(keep))
     )
+    return True
 
 
 def delete_subscription(session: Session, user_id: int, endpoint: str) -> bool:
