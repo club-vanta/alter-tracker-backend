@@ -6,6 +6,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.core.config import get_settings
 from app.core.logging import setup_logging
+from app.jobs.push_dispatcher import start_push_dispatcher, stop_push_dispatcher
 from app.middleware import RequestContextMiddleware
 from app.routers import (
     api_tokens,
@@ -17,11 +18,13 @@ from app.routers import (
     meta,
     organizations,
     public,
+    push,
     registration_requests,
     staff,
     stats,
     users,
 )
+from app.services.push import get_vapid_config
 
 settings = get_settings()
 
@@ -46,8 +49,11 @@ async def lifespan(app: FastAPI):
         summary="Prometheus metrics",
         response_description="Returns the metrics collected by Prometheus instrumentator",
     )
+    # Web push: only starts with a valid VAPID configuration, which the tests do not have.
+    push_dispatcher = start_push_dispatcher(get_vapid_config())
     yield
-    # Clean shutdown hooks go here if needed
+    if push_dispatcher is not None:
+        await stop_push_dispatcher(push_dispatcher)
 
 
 # ── App factory ───────────────────────────────────────────────────────────────
@@ -99,6 +105,13 @@ tags_metadata = [
     {
         "name": "users",
         "description": "User search. Search active users by username to add them to organizations.",
+    },
+    {
+        "name": "push",
+        "description": (
+            "Web push notifications of new registration requests. Only org admins can subscribe; "
+            "the backend answers 409 push_disabled while it has no VAPID keys."
+        ),
     },
     {
         "name": "meta",
@@ -163,3 +176,4 @@ app.include_router(public.router)
 app.include_router(api_tokens.router)
 app.include_router(integrations.router)
 app.include_router(registration_requests.router)
+app.include_router(push.router)

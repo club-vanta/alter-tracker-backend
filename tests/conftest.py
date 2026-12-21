@@ -13,6 +13,16 @@ Architecture
 - `client` is a synchronous TestClient (no async needed in tests).
 """
 
+import base64
+import os
+
+# The tests read the same .env as dev, and the app lifespan starts the push dispatcher
+# when VAPID keys exist, against the DEV database (app/core/database.py).
+# Environment variables win over .env, so blank keys keep push off in every test.
+# This must run before app.core.database is imported: it caches the settings.
+os.environ["VAPID_PUBLIC_KEY"] = ""
+os.environ["VAPID_PRIVATE_KEY"] = ""
+
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -20,6 +30,8 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlmodel import Session, SQLModel, select
@@ -38,6 +50,7 @@ from app.models.models import (
     OrgApiToken,
     OrgRole,
     PossibleRoles,
+    PushSubscription,
     RegistrationRequest,
     Role,
     RsvpSource,
@@ -217,6 +230,24 @@ def user_role(session: Session) -> Role:
 @pytest.fixture()
 def site_admin_role(session: Session) -> Role:
     return _get_role(session, PossibleRoles.SITE_ADMIN)
+
+
+def make_vapid_pair() -> tuple[str, str]:
+    """
+    A fresh VAPID key pair in the format of the production secret.
+
+    Returns (public, private): the public key is the uncompressed P-256 point and the
+    private key is the PKCS8 DER, both base64url without padding.
+    """
+    key = ec.generate_private_key(ec.SECP256R1())
+    public = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    private = key.private_bytes(
+        serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    return (
+        base64.urlsafe_b64encode(public).rstrip(b"=").decode(),
+        base64.urlsafe_b64encode(private).rstrip(b"=").decode(),
+    )
 
 
 def make_user(
@@ -448,6 +479,45 @@ def make_api_token(
     return token, secret
 
 
+def make_push_keys() -> dict[str, str]:
+    """A fresh browser key pair for a push subscription: a P-256 point and 16 auth bytes, base64url."""
+    point = (
+        ec.generate_private_key(ec.SECP256R1())
+        .public_key()
+        .public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    )
+    return {
+        "p256dh": base64.urlsafe_b64encode(point).rstrip(b"=").decode(),
+        "auth": base64.urlsafe_b64encode(os.urandom(16)).rstrip(b"=").decode(),
+    }
+
+
+def make_push_subscription(
+    session: Session,
+    *,
+    user: User,
+    endpoint: str | None = None,
+    lang: str = "es",
+    updated_at: datetime | None = None,
+) -> PushSubscription:
+    """Helper to create a push subscription of user, on an FCM-looking endpoint by default."""
+    assert user.id is not None
+    now = updated_at or datetime.now(UTC)
+    keys = make_push_keys()
+    subscription = PushSubscription(
+        user_id=user.id,
+        endpoint=endpoint or f"https://fcm.googleapis.com/fcm/send/{uuid.uuid4()}",
+        p256dh=keys["p256dh"],
+        auth=keys["auth"],
+        lang=lang,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(subscription)
+    session.flush()
+    return subscription
+
+
 def make_registration_request(
     session: Session,
     *,
@@ -458,6 +528,7 @@ def make_registration_request(
     alias: str = "Alias",
     status: str = "pending",
     created_at: datetime | None = None,
+    notified_at: datetime | None = None,
 ) -> RegistrationRequest:
     """Helper to create a registration request of meetup's org, as if token had sent it."""
     created_at = created_at or datetime.now(UTC)
@@ -471,6 +542,7 @@ def make_registration_request(
         confirmed_adult_at=created_at,
         status=status,
         created_at=created_at,
+        notified_at=notified_at,
         created_via_token_id=token.id,
     )
     session.add(request)

@@ -37,6 +37,7 @@ from sqlmodel import Session, select
 from app.core.database import get_session
 from app.core.security import decode_access_token
 from app.models.models import ApiTokenPermission, OrgRole, PossibleRoles, User, UserOrganization
+from app.services import org_admins
 from app.services.api_tokens import TokenPrincipal, find_valid_token, touch_last_used
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
@@ -160,12 +161,7 @@ def get_org_admin(
 
 def is_org_admin(user: User, org_id: uuid.UUID, session: Session) -> bool:
     """True if user is SITE_ADMIN or has the ADMIN role in org_id."""
-    if user.role and user.role.name == PossibleRoles.SITE_ADMIN:
-        return True
-    membership = session.exec(
-        select(UserOrganization).where(UserOrganization.user_id == user.id).where(UserOrganization.org_id == org_id)
-    ).first()
-    return membership is not None and membership.role == OrgRole.ADMIN
+    return org_admins.is_org_admin(session, user, org_id)
 
 
 def can_see_contact(user: User, org_id: uuid.UUID, session: Session) -> bool:

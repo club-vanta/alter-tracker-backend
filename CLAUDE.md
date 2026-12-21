@@ -145,6 +145,14 @@ guest = get_guest_in_org_or_404(session, org_id, guest_id)
 - `phone` e `instagram_username` solo los ve y los carga un ADMIN de la org (o SITE_ADMIN): `can_see_contact` (`app/core/deps.py`) es el unico lugar que lo decide. La redaccion ocurre al serializar (`field_serializer` + `app/core/contact.py`) y niega por defecto.
 - Una ruta nueva con `{org_id}` que devuelva guests, solicitudes o eventos necesita `contact_scope` (en el router o en la ruta), y entra en el recorrido de `tests/test_contact_visibility.py`. Un schema nuevo con esos campos necesita su `field_serializer`.
 
+### Avisos push
+
+- El despachador de avisos de solicitudes nuevas vive en el `lifespan` (`app/jobs/push_dispatcher.py`, logica en `app/services/push_dispatch.py`) y solo arranca con claves VAPID validas: los tests y un entorno sin claves no lo corren.
+- Excepcion a "Mensajes de error": en las rutas `/push` el `detail` es un codigo corto para Velvet (`push_disabled`, `push_not_eligible`, `push_endpoint_taken`, `unsupported_push_service`), no una frase "Cannot X:". Velvet se construye contra esos codigos exactos: no cambiarlos.
+- El despachador toma el meetup `FOR SHARE` antes de cualquiera de sus solicitudes y hace un commit por meetup (con el advisory lock tomado de nuevo): finalizar toma el meetup `FOR UPDATE` y despues sus solicitudes, y una fusion de guests actualiza solicitudes de varios meetups en un solo UPDATE. Una transaccion que sostenga filas de dos meetups, o las filas antes que el meetup, puede dar deadlock.
+- Quien recibe y quien puede suscribirse lo decide `app/services/org_admins.py`, en un solo lugar.
+- El texto del push es ASCII y nunca lleva telefono, Instagram, Telegram ni alias. Nunca loguear el endpoint de una suscripcion (es una URL de capacidad): `endpoint_host`.
+
 ### HTTP status codes
 
 | Situación | Status |
@@ -525,7 +533,7 @@ El README tiene la guia para humanos y `docs/runbooks/oci-migration.md` la migra
 | Puertos abiertos | Ninguno. Deploy por Run Command, shell por OCI Bastion |
 | Archivos en el server | `/opt/alter-tracker/current` -> release del ultimo deploy (repo completo en ese commit). `/usr/local/bin/alter-deploy` |
 | Contenedores | `alter-tracker-{db,app,weather-worker,cloudflared,backup}-1` |
-| Secrets | OCI Vault, secret `alter-tracker-backend-secrets`, los lee `deploy.sh` con instance principal. Nunca leerlos desde afuera |
+| Secrets | OCI Vault, secret `alter-tracker-backend-secrets`, los lee `deploy.sh` con instance principal. Nunca leerlos desde afuera. El secret `alter-tracker-backend-vapid` (claves del push, opcional: sin el, el push queda apagado) lo crea la parte de infra del push |
 | Logs | OCI Logging, log group `alter-tracker-backend`, log `server`. En el server: `/var/log/alter-tracker/deploy.log` y `docker logs` |
 | Organizaciones | Club Vanta tiene slug `club-vanta`. La base es multi-organizacion: hay otras orgs que no se exponen en nada publico. |
 | Cuenta OCI | Pay As You Go (desde 2026-11-29). Nada fuera de Always Free: las quotas del compartment lo bloquean y el budget avisa |
@@ -629,6 +637,12 @@ Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no expli
 - Algunos tests comparan el body exacto de una respuesta (por ejemplo `test_set_location_returns_200_with_the_saved_body_when_the_inline_fetch_hits_a_database_error` en `tests/test_meetup_weather.py`): un campo nuevo en `MeetupPublic` u otro schema los rompe. Correr la suite completa, no solo los tests de la tarea, antes de commitear.
 - Un test de "no toca la otra org" puede pasar sin el filtro por `org_id`: un dict por `mazmo_user_id` se queda con la ultima fila, que suele ser la de la org correcta. Crear el guest de la otra org despues del propio, o darle a la otra org una cuenta que la propia no tiene, y comprobar que el test falla al sacar el filtro.
 - Los fakes de `MazmoClient.fetch_user_by_username` tienen que ser `MazmoUserWithId` reales (con `MazmoAvatarEntry`), no `SimpleNamespace`: el router llama `as_entry()` para escribir el perfil con `write_mazmo_profiles`.
+
+**Push**
+
+- Algo que arranca en el `lifespan` corre con cada `TestClient` que se usa como context manager y toca la base de DEV: tiene que estar apagado sin configuracion. `tests/conftest.py` vacia `VAPID_PUBLIC_KEY` y `VAPID_PRIVATE_KEY` antes de importar la app porque los tests leen el mismo `.env` que el dev, y las variables de entorno le ganan a `.env`.
+- Para correr la suite en un checkout aparte sin pisar la base de otro, levantar otro Postgres en otro puerto (`docker run -e POSTGRES_DB=alter_event_tracker -p 5433:5432 postgres:18`) y pasar `DATABASE_URL`: `conftest.py` deriva los nombres de la base de test con un `replace` sobre la URL y fija `alter_event_tracker_test` en el chequeo de existencia, asi que un nombre de base distinto rompe.
+- `merge_error_responses` falla con `KeyError: 'content'` si se le pasa una respuesta de exito sin `content` (204): combinar solo errores y sumar el 200 o 204 aparte con `{200: ..., **merge_error_responses(...)}`.
 
 **CI**
 

@@ -93,6 +93,12 @@ from app.schemas.organizations import (
     OrgUpdate,
 )
 from app.schemas.public import PublicAlter, PublicAltersResponse
+from app.schemas.push import (
+    PushConfigPublic,
+    PushKeys,
+    PushSubscriptionDelete,
+    PushSubscriptionUpsert,
+)
 from app.schemas.registrations import (
     RegistrationCreateRequest,
     RegistrationRequestOut,
@@ -252,6 +258,10 @@ __all__ = [
     "PaymentStats",
     "PublicAlter",
     "PublicAltersResponse",
+    "PushConfigPublic",
+    "PushKeys",
+    "PushSubscriptionDelete",
+    "PushSubscriptionUpsert",
     "RecoveryCodeResponse",
     "RegistrationCreateRequest",
     "RegistrationRequestOut",

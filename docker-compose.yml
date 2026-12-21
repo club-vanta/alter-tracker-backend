@@ -75,6 +75,8 @@ services:
     environment:
       <<: *app-env
       PUBLIC_ALTERS_ORG_SLUG: club-vanta
+    # The web push dispatcher may finish a send (up to 6 s) before the API exits.
+    stop_grace_period: 20s
     depends_on:
       migrate:
         condition: service_completed_successfully

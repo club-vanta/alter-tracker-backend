@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Define the patterns as a list of strings
@@ -105,6 +106,27 @@ class Settings(BaseSettings):
     # Slug of the one organization whose alters GET /public/alters exposes
     # (env PUBLIC_ALTERS_ORG_SLUG). Unset means the public endpoint answers 404.
     public_alters_org_slug: str | None = None
+
+    # -- Web push (VAPID) ------------------------------------------------------------
+
+    # Public half of the VAPID key pair (base64url, uncompressed P-256 point).
+    # The browser needs it to subscribe. Unset means web push is off.
+    vapid_public_key: str | None = None
+
+    # Private half (base64url PKCS8 DER). Never logged: SecretStr hides it from repr.
+    # Unset means web push is off. Both keys must be set and match.
+    vapid_private_key: SecretStr | None = None
+
+    # Contact the push services can use for this sender (a URL or a mailto: address).
+    vapid_subject: str = "https://club-vanta.com"
+
+    @field_validator("vapid_public_key", "vapid_private_key", mode="before")
+    @classmethod
+    def _blank_vapid_key_is_none(cls, value: object) -> object:
+        """docker compose passes "" when the variable is empty: that means not set."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     # A regex of the allowed domains
     allowed_domains_regex: str = ALLOWED_DOMAINS_REGEX

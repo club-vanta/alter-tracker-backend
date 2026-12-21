@@ -13712,6 +13712,318 @@
           }
         }
       }
+    },
+    "/push/config": {
+      "get": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Web push configuration for the current user",
+        "description": "enabled: the backend has VAPID keys. eligible: the user is an ADMIN member of some org.",
+        "operationId": "get_push_config_push_config_get",
+        "responses": {
+          "200": {
+            "description": "Push configuration for this user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushConfigPublic"
+                },
+                "examples": {
+                  "enabled": {
+                    "summary": "Push is on and the user is an org admin",
+                    "value": {
+                      "enabled": true,
+                      "public_key": "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4Yf",
+                      "eligible": true
+                    }
+                  },
+                  "disabled": {
+                    "summary": "The backend has no VAPID keys",
+                    "value": {
+                      "enabled": false,
+                      "eligible": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account not approved or disabled",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "pending_approval": {
+                    "summary": "Account pending approval",
+                    "value": {
+                      "detail": "Your account is pending admin approval. Please try again later."
+                    }
+                  },
+                  "account_disabled": {
+                    "summary": "Account disabled",
+                    "value": {
+                      "detail": "Your account has been disabled."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/push/subscriptions": {
+      "put": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Save this browser's push subscription",
+        "description": "Errors, in this order: 409 push_disabled, 403 push_not_eligible, 422 unsupported_push_service,\n409 push_endpoint_taken (the endpoint belongs to another user: the browser has to unsubscribe and subscribe again).",
+        "operationId": "put_subscription_push_subscriptions_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushSubscriptionUpsert"
+              },
+              "examples": {
+                "chrome": {
+                  "summary": "Chrome on Android (FCM)",
+                  "value": {
+                    "endpoint": "https://fcm.googleapis.com/fcm/send/dQw4w9WgXcQ:APA91bExample",
+                    "keys": {
+                      "p256dh": "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM",
+                      "auth": "tBHItJI5svbpez7KI4CCXg"
+                    },
+                    "lang": "es"
+                  }
+                },
+                "safari": {
+                  "summary": "Safari on iOS (Apple)",
+                  "value": {
+                    "endpoint": "https://web.push.apple.com/QGexample",
+                    "keys": {
+                      "p256dh": "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM",
+                      "auth": "tBHItJI5svbpez7KI4CCXg"
+                    },
+                    "lang": "en"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Saved"
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account not approved or disabled",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "pending_approval": {
+                    "summary": "Account pending approval",
+                    "value": {
+                      "detail": "Your account is pending admin approval. Please try again later."
+                    }
+                  },
+                  "account_disabled": {
+                    "summary": "Account disabled",
+                    "value": {
+                      "detail": "Your account has been disabled."
+                    }
+                  },
+                  "push_not_eligible": {
+                    "summary": "The user is not an ADMIN of any org",
+                    "value": {
+                      "detail": "push_not_eligible"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Push is off",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "push_disabled": {
+                    "summary": "The backend has no VAPID keys",
+                    "value": {
+                      "detail": "push_disabled"
+                    }
+                  },
+                  "push_endpoint_taken": {
+                    "summary": "Another user already registered this browser; unsubscribe and subscribe again to get a new endpoint",
+                    "value": {
+                      "detail": "push_endpoint_taken"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unsupported push service",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "unsupported_push_service": {
+                    "summary": "The endpoint is not https on a known push service host",
+                    "value": {
+                      "detail": "unsupported_push_service"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "push"
+        ],
+        "summary": "Remove this browser's push subscription",
+        "description": "Deletes the row only if it is the user's; otherwise it does nothing and answers the same.",
+        "operationId": "delete_subscription_route_push_subscriptions_delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushSubscriptionDelete"
+              },
+              "examples": {
+                "chrome": {
+                  "summary": "The endpoint saved before",
+                  "value": {
+                    "endpoint": "https://fcm.googleapis.com/fcm/send/dQw4w9WgXcQ:APA91bExample"
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Removed, or there was nothing of this user to remove"
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account not approved or disabled",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "pending_approval": {
+                    "summary": "Account pending approval",
+                    "value": {
+                      "detail": "Your account is pending admin approval. Please try again later."
+                    }
+                  },
+                  "account_disabled": {
+                    "summary": "Account disabled",
+                    "value": {
+                      "detail": "Your account has been disabled."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -17452,6 +17764,109 @@
         ],
         "title": "PublicAltersResponse"
       },
+      "PushConfigPublic": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "public_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Key"
+          },
+          "eligible": {
+            "type": "boolean",
+            "title": "Eligible"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled",
+          "public_key",
+          "eligible"
+        ],
+        "title": "PushConfigPublic",
+        "description": "What Velvet needs to offer push: is it on, the public key, and may this user turn it on."
+      },
+      "PushKeys": {
+        "properties": {
+          "p256dh": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$",
+            "title": "P256Dh"
+          },
+          "auth": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$",
+            "title": "Auth"
+          }
+        },
+        "type": "object",
+        "required": [
+          "p256dh",
+          "auth"
+        ],
+        "title": "PushKeys",
+        "description": "The keys of PushSubscription.toJSON()."
+      },
+      "PushLang": {
+        "type": "string",
+        "enum": [
+          "es",
+          "en"
+        ],
+        "title": "PushLang",
+        "description": "Language of a push subscription: the language of the push text. Stored as VARCHAR(2)."
+      },
+      "PushSubscriptionDelete": {
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Endpoint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "endpoint"
+        ],
+        "title": "PushSubscriptionDelete",
+        "description": "Body of DELETE /push/subscriptions."
+      },
+      "PushSubscriptionUpsert": {
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Endpoint"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/PushKeys"
+          },
+          "lang": {
+            "$ref": "#/components/schemas/PushLang"
+          }
+        },
+        "type": "object",
+        "required": [
+          "endpoint",
+          "keys",
+          "lang"
+        ],
+        "title": "PushSubscriptionUpsert",
+        "description": "Body of PUT /push/subscriptions: PushSubscription.toJSON() plus the language (extra fields are ignored)."
+      },
       "RecoveryCodeResponse": {
         "properties": {
           "username": {
@@ -19416,6 +19831,10 @@
     {
       "name": "users",
       "description": "User search. Search active users by username to add them to organizations."
+    },
+    {
+      "name": "push",
+      "description": "Web push notifications of new registration requests. Only org admins can subscribe; the backend answers 409 push_disabled while it has no VAPID keys."
     },
     {
       "name": "meta",
