@@ -1,14 +1,37 @@
 """Tests of the push dispatch: which requests are due (claim) and how they are delivered."""
 
+import json
+import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import event, text
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from app.models.models import Meetup, Organization, OrgApiToken, RegistrationRequest, User
-from app.services.push_dispatch import PUSH_DISPATCH_LOCK, claim_due_batches
-from tests.conftest import make_api_token, make_meetup, make_org, make_registration_request, test_engine
+from app.models.models import (
+    Meetup,
+    Organization,
+    OrgApiToken,
+    OrgRole,
+    PushLang,
+    PushSubscription,
+    RegistrationRequest,
+    User,
+)
+from app.services.push import PushBatch, build_payload
+from app.services.push_dispatch import PUSH_DISPATCH_LOCK, claim_due_batches, deliver_batch, run_tick
+from tests.conftest import (
+    make_api_token,
+    make_meetup,
+    make_org,
+    make_org_member,
+    make_push_subscription,
+    make_registration_request,
+    make_user,
+    test_engine,
+)
 
 NOW = datetime(2026, 12, 20, 15, 0, tzinfo=UTC)
 
@@ -236,3 +259,225 @@ def test_claim_reads_the_meetup_for_share_before_updating(session: Session, meet
     updates = [i for i, sql in enumerate(statements) if sql.startswith("UPDATE registration_requests")]
     assert len(updates) == 2
     assert first("FOR UPDATE SKIP LOCKED") < updates[0] < share < updates[1]
+
+
+# -- Payload ----------------------------------------------------------------------
+
+MEETUP_ID = uuid.UUID("6f1c2d3e-0000-4000-8000-000000000001")
+ORG_ID = uuid.UUID("2b9e0000-0000-4000-8000-000000000002")
+
+
+def _batch(name: str = "Alter #12", new: int = 3, total: int = 5) -> PushBatch:
+    return PushBatch(org_id=ORG_ID, meetup_id=MEETUP_ID, meetup_name=name, new_pending=new, pending_total=total)
+
+
+def test_payload_has_only_the_contract_keys():
+    """WHY: Velvet's service worker reads exactly these keys, and an extra one could leak data."""
+    payload = build_payload(_batch(), PushLang.ES)
+
+    assert set(payload) == {"v", "title", "body", "tag", "url"}
+    assert payload["v"] == 1
+    assert payload["tag"] == f"registration-requests:{MEETUP_ID}"
+    assert payload["url"] == f"/meetups/{MEETUP_ID}?tab=requests&org={ORG_ID}"
+
+
+def test_payload_never_contains_contact_data(session: Session, meetup: Meetup, token: OrgApiToken):
+    """WHY: the push shows on the lock screen and goes through third party servers."""
+    request = make_registration_request(
+        session,
+        meetup=meetup,
+        token=token,
+        phone="+5491177778888",
+        telegram_username="secret_tg_handle",
+        alias="SecretAlias",
+        created_at=NOW - timedelta(seconds=70),
+    )
+    [batch] = claim_due_batches(session, NOW)
+
+    for lang in PushLang:
+        serialized = json.dumps(build_payload(batch, lang))
+        for secret in (request.phone, "77778888", request.telegram_username, request.alias):
+            assert secret not in serialized
+
+
+@pytest.mark.parametrize(
+    ("lang", "new", "title", "body"),
+    [
+        (PushLang.ES, 1, "1 solicitud nueva para Alter #12", "Pendientes de revisar: 5"),
+        (PushLang.ES, 3, "3 solicitudes nuevas para Alter #12", "Pendientes de revisar: 5"),
+        (PushLang.EN, 1, "1 new request for Alter #12", "Waiting for review: 5"),
+        (PushLang.EN, 3, "3 new requests for Alter #12", "Waiting for review: 5"),
+    ],
+)
+def test_payload_copy(lang: PushLang, new: int, title: str, body: str):
+    """WHY: the text is the product; the service worker shows it as it comes."""
+    payload = build_payload(_batch(new=new), lang)
+
+    assert (payload["title"], payload["body"]) == (title, body)
+
+
+def test_payload_truncates_a_long_meetup_name():
+    """WHY: a long name would push the count off the lock screen."""
+    payload = build_payload(_batch(name="A" * 80, new=1), PushLang.EN)
+
+    assert payload["title"] == f"1 new request for {'A' * 57}..."
+
+
+# -- Delivery ---------------------------------------------------------------------
+
+
+class FakeSender:
+    """Records every send and answers with the programmed statuses (201 by default)."""
+
+    def __init__(self, statuses: dict[str, int | None | Exception] | None = None) -> None:
+        self.statuses = statuses or {}
+        self.calls: list[tuple[PushSubscription, dict, str]] = []
+        self.closed = False
+
+    def send(self, subscription: PushSubscription, payload: str, topic: str) -> int | None:
+        self.calls.append((subscription, json.loads(payload), topic))
+        result = self.statuses.get(subscription.endpoint, 201)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _factory(session: Session) -> Callable[[], AbstractContextManager[Session]]:
+    return lambda: nullcontext(session)
+
+
+def _admin(session: Session, org: Organization, username: str, role: OrgRole = OrgRole.ADMIN) -> User:
+    user = make_user(session, username=username)
+    make_org_member(session, org=org, user=user, role=role)
+    return user
+
+
+def _deliver(session: Session, sender: FakeSender, org: Organization, meetup: Meetup, stop=lambda: False):
+    batch = PushBatch(org_id=org.id, meetup_id=meetup.id, meetup_name="Alter", new_pending=1, pending_total=1)
+    return deliver_batch(_factory(session), sender, batch, stop)  # type: ignore[arg-type]
+
+
+def test_deliver_sends_to_every_subscription_of_every_admin(session: Session, org: Organization, meetup: Meetup):
+    """WHY: each admin wants the notice on every device."""
+    first = _admin(session, org, "first")
+    second = _admin(session, org, "second")
+    for user, count in ((first, 2), (second, 1)):
+        for _ in range(count):
+            make_push_subscription(session, user=user)
+    sender = FakeSender()
+
+    summary = _deliver(session, sender, org, meetup)
+
+    assert (summary.sent, summary.removed, summary.failed) == (3, 0, 0)
+    assert len(sender.calls) == 3
+    assert {topic for _, _, topic in sender.calls} == {meetup.id.hex}
+
+
+def test_deliver_skips_staff_and_admins_of_other_orgs(session: Session, org: Organization, meetup: Meetup):
+    """WHY: only the admins of the org of the meetup are told about its requests."""
+    admin = _admin(session, org, "admin_in")
+    staff = _admin(session, org, "staff_in", OrgRole.STAFF)
+    other_org = make_org(session, name="Other", slug="other")
+    outsider = _admin(session, other_org, "admin_out")
+    wanted = make_push_subscription(session, user=admin)
+    for user in (staff, outsider):
+        make_push_subscription(session, user=user)
+    sender = FakeSender()
+
+    _deliver(session, sender, org, meetup)
+
+    assert [call[0].id for call in sender.calls] == [wanted.id]
+
+
+@pytest.mark.parametrize("status", [404, 410])
+def test_deliver_deletes_the_subscription_on_gone(session: Session, org: Organization, meetup: Meetup, status: int):
+    """WHY: the push service says the browser unsubscribed, so there is nothing to keep."""
+    admin = _admin(session, org, "admin_gone")
+    gone = make_push_subscription(session, user=admin, endpoint="https://fcm.googleapis.com/fcm/send/gone")
+    kept = make_push_subscription(session, user=admin, endpoint="https://fcm.googleapis.com/fcm/send/kept")
+    sender = FakeSender({gone.endpoint: status})
+
+    summary = _deliver(session, sender, org, meetup)
+
+    assert (summary.sent, summary.removed, summary.failed) == (1, 1, 0)
+    session.expire_all()
+    assert [row.id for row in session.exec(select(PushSubscription)).all()] == [kept.id]
+
+
+@pytest.mark.parametrize("status", [400, 403, 429, 500, None])
+def test_deliver_keeps_the_subscription_on_other_failures(
+    session: Session, org: Organization, meetup: Meetup, status: int | None
+):
+    """WHY: a push service that is down or limiting must not make us forget a good subscription."""
+    admin = _admin(session, org, "admin_fail")
+    subscription = make_push_subscription(session, user=admin)
+    sender = FakeSender({subscription.endpoint: status})
+
+    summary = _deliver(session, sender, org, meetup)
+
+    assert (summary.sent, summary.removed, summary.failed) == (0, 0, 1)
+    session.expire_all()
+    assert session.get(PushSubscription, subscription.id) is not None
+
+
+def test_deliver_continues_after_an_unexpected_error(session: Session, org: Organization, meetup: Meetup):
+    """WHY: one broken device must not take the notice away from the others."""
+    admin = _admin(session, org, "admin_boom")
+    boom = make_push_subscription(session, user=admin, endpoint="https://fcm.googleapis.com/fcm/send/boom")
+    make_push_subscription(session, user=admin, endpoint="https://fcm.googleapis.com/fcm/send/fine")
+    sender = FakeSender({boom.endpoint: RuntimeError("boom")})
+
+    summary = _deliver(session, sender, org, meetup)
+
+    assert (summary.sent, summary.removed, summary.failed) == (1, 0, 1)
+    assert len(sender.calls) == 2
+
+
+def test_deliver_uses_each_subscription_language(session: Session, org: Organization, meetup: Meetup):
+    """WHY: each device gets the text in the language it subscribed with."""
+    admin = _admin(session, org, "admin_lang")
+    spanish = make_push_subscription(session, user=admin, lang="es")
+    english = make_push_subscription(session, user=admin, lang="en")
+    sender = FakeSender()
+
+    _deliver(session, sender, org, meetup)
+
+    titles = {call[0].id: call[1]["title"] for call in sender.calls}
+    assert titles[spanish.id] == "1 solicitud nueva para Alter"
+    assert titles[english.id] == "1 new request for Alter"
+
+
+def test_deliver_stops_between_sends_when_asked(session: Session, org: Organization, meetup: Meetup):
+    """WHY: on shutdown the API must not keep sending past its grace period."""
+    admin = _admin(session, org, "admin_stop")
+    for _ in range(3):
+        make_push_subscription(session, user=admin)
+    sender = FakeSender()
+
+    summary = _deliver(session, sender, org, meetup, stop=lambda: len(sender.calls) >= 1)
+
+    assert summary.sent == 1
+    assert len(sender.calls) == 1
+
+
+def test_run_tick_claims_and_delivers_once(session: Session, org: Organization, meetup: Meetup, token: OrgApiToken):
+    """WHY: two ticks in a row must send one push, not two."""
+    admin = _admin(session, org, "admin_tick")
+    make_push_subscription(session, user=admin)
+    _request(session, meetup, token, age=timedelta(seconds=70))
+    senders: list[FakeSender] = []
+
+    def sender_factory() -> FakeSender:
+        senders.append(FakeSender())
+        return senders[-1]
+
+    first = run_tick(_factory(session), sender_factory, NOW, lambda: False)  # type: ignore[arg-type]
+    second = run_tick(_factory(session), sender_factory, NOW + timedelta(seconds=15), lambda: False)  # type: ignore[arg-type]
+
+    assert (first, second) == (1, 0)
+    assert len(senders) == 1
+    assert len(senders[0].calls) == 1
+    assert senders[0].closed

@@ -10,16 +10,21 @@ A request is announced at most once: claim_due_batches marks the requests
 commit and the send loses that push and never repeats it.
 """
 
+import json
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import structlog
 from sqlalchemy import case, func, text
 from sqlalchemy import update as sa_update
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, delete, select
 
-from app.models.models import Meetup, RegistrationRequest, RegistrationStatus
-from app.services.push import PushBatch
+from app.core.database import SessionFactory
+from app.models.models import Meetup, PushLang, PushSubscription, RegistrationRequest, RegistrationStatus
+from app.services.org_admins import org_admin_recipient_ids
+from app.services.push import PushBatch, PushSender, build_payload, endpoint_host
 
 log = structlog.get_logger(__name__)
 
@@ -36,9 +41,6 @@ MIN_GAP = timedelta(minutes=5)
 # An unannounced request older than this is marked without a push, so turning push on
 # (or back on) after a pause does not announce old requests.
 STALE_AFTER = timedelta(minutes=30)
-
-# How long the push service keeps a push for a device that is offline.
-PUSH_TTL_SECONDS = 12 * 60 * 60
 
 # Advisory lock so that only one API worker claims per tick. pg_try_advisory_xact_lock(int4, int4)
 # has a key space apart from the single bigint key of lock_org (app/services/org_lock.py), so it
@@ -170,3 +172,108 @@ def _claim_meetup(session: Session, now: datetime, org_id: uuid.UUID, meetup_id:
         new_pending=new_pending,
         pending_total=pending_total,
     )
+
+
+# -- Delivery ---------------------------------------------------------------------
+
+# Statuses of a push service that say the subscription is gone for good.
+GONE_STATUSES = (404, 410)
+SENT_STATUSES = (200, 201, 202)
+
+
+@dataclass(frozen=True)
+class DeliverySummary:
+    """What happened to the pushes of one batch."""
+
+    sent: int
+    removed: int
+    failed: int
+
+
+def deliver_batch(
+    session_factory: SessionFactory,
+    sender: PushSender,
+    batch: PushBatch,
+    should_stop: Callable[[], bool],
+) -> DeliverySummary:
+    """
+    Send the batch to every subscription of every current admin of its org.
+
+    The recipients are read now, not when the request came in: an admin who became STAFF or was
+    disabled meanwhile gets nothing. A subscription the push service reports gone (404, 410) is
+    deleted; any other failure is logged and the row stays. One failing send never stops the rest.
+    should_stop is checked before each send, so a shutdown loses the rest of the batch (at most once).
+    """
+    with session_factory() as session:
+        recipient_ids = org_admin_recipient_ids(session, batch.org_id)
+        subscriptions = list(
+            session.exec(
+                select(PushSubscription)
+                .where(col(PushSubscription.user_id).in_(recipient_ids))
+                .order_by(col(PushSubscription.user_id), col(PushSubscription.id))
+            ).all()
+        )
+    topic = batch.meetup_id.hex
+    sent = removed = failed = 0
+    for subscription in subscriptions:
+        if should_stop():
+            break
+        lang = PushLang.EN if subscription.lang == PushLang.EN else PushLang.ES
+        payload = json.dumps(build_payload(batch, lang), separators=(",", ":"))
+        try:
+            status = sender.send(subscription, payload, topic)
+        except Exception:
+            log.exception(
+                "Push delivery crashed",
+                subscription_id=str(subscription.id),
+                endpoint_host=endpoint_host(subscription.endpoint),
+            )
+            failed += 1
+            continue
+        if status in SENT_STATUSES:
+            sent += 1
+        elif status in GONE_STATUSES:
+            _remove_subscription(session_factory, subscription, status)
+            removed += 1
+        else:
+            failed += 1
+            log.warning(
+                "Push delivery failed",
+                subscription_id=str(subscription.id),
+                endpoint_host=endpoint_host(subscription.endpoint),
+                status=status,
+            )
+    log.info("Push batch delivered", meetup_id=str(batch.meetup_id), sent=sent, removed=removed, failed=failed)
+    return DeliverySummary(sent=sent, removed=removed, failed=failed)
+
+
+def _remove_subscription(session_factory: SessionFactory, subscription: PushSubscription, status: int | None) -> None:
+    with session_factory() as session:
+        session.exec(delete(PushSubscription).where(col(PushSubscription.id) == subscription.id))
+        session.commit()
+    log.info(
+        "Push subscription removed",
+        subscription_id=str(subscription.id),
+        user_id=subscription.user_id,
+        status=status,
+    )
+
+
+def run_tick(
+    session_factory: SessionFactory,
+    sender_factory: Callable[[], PushSender],
+    now: datetime,
+    should_stop: Callable[[], bool],
+) -> int:
+    """One pass of the dispatcher: claim the due batches, then deliver them. Returns how many batches."""
+    with session_factory() as session:
+        batches = claim_due_batches(session, now)
+    if not batches:
+        return 0
+    sender = sender_factory()
+    try:
+        for batch in batches:
+            deliver_batch(session_factory, sender, batch, should_stop)
+    finally:
+        sender.close()
+    return len(batches)

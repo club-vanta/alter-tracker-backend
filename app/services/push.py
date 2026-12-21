@@ -16,16 +16,19 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
+from typing import Protocol
 from urllib.parse import urlsplit
 
+import requests
 import structlog
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from py_vapid import Vapid  # type: ignore[import-untyped]
+from pywebpush import WebPushException, webpush
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import Session, col, delete, select
 
 from app.core.config import Settings, get_settings
-from app.models.models import PushSubscription
+from app.models.models import PushLang, PushSubscription
 from app.schemas.push import PushSubscriptionUpsert
 
 log = structlog.get_logger(__name__)
@@ -172,3 +175,111 @@ def delete_subscription(session: Session, user_id: int, endpoint: str) -> bool:
         )
     )
     return result.rowcount > 0
+
+
+# -- Payload ----------------------------------------------------------------------
+
+MAX_MEETUP_NAME_CHARS = 60
+
+# How long the push service keeps a push for a device that is offline (12 hours).
+PUSH_TTL_SECONDS = 12 * 60 * 60
+
+# (connect, read) seconds. The send runs in a thread of the API, so it cannot wait long.
+SEND_TIMEOUT = (3, 3)
+
+# Status that makes the dispatcher delete the subscription. A local validation error is reported
+# as this too: the stored keys are bad, and the push can never be sent.
+GONE_STATUS = 410
+
+
+def _short(name: str, limit: int) -> str:
+    """name cut to limit characters, ending in "..." when it was longer."""
+    return name if len(name) <= limit else name[: limit - 3] + "..."
+
+
+def build_payload(batch: PushBatch, lang: PushLang) -> dict[str, str | int]:
+    """
+    The push message of a batch, in the subscription's language.
+
+    Only the meetup name (from the org) goes in it: never a phone, Instagram, Telegram or alias,
+    because it shows on the lock screen. url is relative so the service worker resolves it
+    against its own origin. Keys and texts are the contract with Velvet's service worker.
+    """
+    name = _short(batch.meetup_name, MAX_MEETUP_NAME_CHARS)
+    if lang == PushLang.EN:
+        title = (
+            f"1 new request for {name}" if batch.new_pending == 1 else f"{batch.new_pending} new requests for {name}"
+        )
+        body = f"Waiting for review: {batch.pending_total}"
+    else:
+        title = (
+            f"1 solicitud nueva para {name}"
+            if batch.new_pending == 1
+            else f"{batch.new_pending} solicitudes nuevas para {name}"
+        )
+        body = f"Pendientes de revisar: {batch.pending_total}"
+    return {
+        "v": 1,
+        "title": title,
+        "body": body,
+        "tag": f"registration-requests:{batch.meetup_id}",
+        "url": f"/meetups/{batch.meetup_id}?tab=requests&org={batch.org_id}",
+    }
+
+
+# -- Sending ----------------------------------------------------------------------
+
+
+class PushSender(Protocol):
+    """Sends one push; returns the HTTP status of the push service, or None on a network error."""
+
+    def send(self, subscription: PushSubscription, payload: str, topic: str) -> int | None: ...
+
+    def close(self) -> None: ...
+
+
+class WebPushSender:
+    """PushSender over pywebpush, with one requests session that is reused for a whole tick."""
+
+    def __init__(self, config: VapidConfig) -> None:
+        self._config = config
+        self._session = requests.Session()
+        # A push service has no reason to redirect a POST, and requests would follow it.
+        self._session.max_redirects = 0
+
+    def close(self) -> None:
+        self._session.close()
+
+    def send(self, subscription: PushSubscription, payload: str, topic: str) -> int | None:
+        """
+        Send payload (a JSON string) to the subscription.
+
+        201 and 202 are success. A WebPushException carries the status of the push service.
+        A local validation error (WebPushException without a response, or a ValueError from
+        cryptography) is reported as 410, because the stored keys are bad for good.
+        A network error is None: the row stays and the next push tries again.
+        """
+        try:
+            response = webpush(
+                subscription_info={
+                    "endpoint": subscription.endpoint,
+                    "keys": {"p256dh": subscription.p256dh, "auth": subscription.auth},
+                },
+                data=payload,
+                vapid_private_key=self._config.vapid,
+                # A new dict per send: pywebpush writes aud and exp into it.
+                vapid_claims={"sub": self._config.subject},
+                ttl=PUSH_TTL_SECONDS,
+                # pywebpush types timeout as a float, but passes it to requests, which takes a pair.
+                timeout=SEND_TIMEOUT,  # type: ignore[arg-type]
+                headers={"Urgency": "normal", "Topic": topic},
+                requests_session=self._session,
+            )
+        except WebPushException as exc:
+            return exc.response.status_code if exc.response is not None else GONE_STATUS
+        except requests.RequestException:
+            # Before ValueError: InvalidURL is both, and it is a network-side error here.
+            return None
+        except ValueError:
+            return GONE_STATUS
+        return response.status_code if isinstance(response, requests.Response) else None
