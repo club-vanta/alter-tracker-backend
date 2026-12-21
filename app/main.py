@@ -6,6 +6,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.core.config import get_settings
 from app.core.logging import setup_logging
+from app.jobs.push_dispatcher import start_push_dispatcher, stop_push_dispatcher
 from app.middleware import RequestContextMiddleware
 from app.routers import (
     api_tokens,
@@ -23,6 +24,7 @@ from app.routers import (
     stats,
     users,
 )
+from app.services.push import get_vapid_config
 
 settings = get_settings()
 
@@ -47,8 +49,11 @@ async def lifespan(app: FastAPI):
         summary="Prometheus metrics",
         response_description="Returns the metrics collected by Prometheus instrumentator",
     )
+    # Web push: only starts with a valid VAPID configuration, which the tests do not have.
+    push_dispatcher = start_push_dispatcher(get_vapid_config())
     yield
-    # Clean shutdown hooks go here if needed
+    if push_dispatcher is not None:
+        await stop_push_dispatcher(push_dispatcher)
 
 
 # ── App factory ───────────────────────────────────────────────────────────────
