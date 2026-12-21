@@ -17,6 +17,7 @@ from app.routers import (
     meta,
     organizations,
     public,
+    push,
     registration_requests,
     staff,
     stats,
@@ -101,6 +102,13 @@ tags_metadata = [
         "description": "User search. Search active users by username to add them to organizations.",
     },
     {
+        "name": "push",
+        "description": (
+            "Web push notifications of new registration requests. Only org admins can subscribe; "
+            "the backend answers 409 push_disabled while it has no VAPID keys."
+        ),
+    },
+    {
         "name": "meta",
         "description": "Service metadata endpoints: health checks, root info, and ping.",
     },
@@ -163,3 +171,4 @@ app.include_router(public.router)
 app.include_router(api_tokens.router)
 app.include_router(integrations.router)
 app.include_router(registration_requests.router)
+app.include_router(push.router)

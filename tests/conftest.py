@@ -479,6 +479,19 @@ def make_api_token(
     return token, secret
 
 
+def make_push_keys() -> dict[str, str]:
+    """A fresh browser key pair for a push subscription: a P-256 point and 16 auth bytes, base64url."""
+    point = (
+        ec.generate_private_key(ec.SECP256R1())
+        .public_key()
+        .public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    )
+    return {
+        "p256dh": base64.urlsafe_b64encode(point).rstrip(b"=").decode(),
+        "auth": base64.urlsafe_b64encode(os.urandom(16)).rstrip(b"=").decode(),
+    }
+
+
 def make_push_subscription(
     session: Session,
     *,
@@ -490,11 +503,12 @@ def make_push_subscription(
     """Helper to create a push subscription of user, on an FCM-looking endpoint by default."""
     assert user.id is not None
     now = updated_at or datetime.now(UTC)
+    keys = make_push_keys()
     subscription = PushSubscription(
         user_id=user.id,
         endpoint=endpoint or f"https://fcm.googleapis.com/fcm/send/{uuid.uuid4()}",
-        p256dh="BOrKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKeyKey",
-        auth="authauthauthauthauthau",
+        p256dh=keys["p256dh"],
+        auth=keys["auth"],
         lang=lang,
         created_at=now,
         updated_at=now,
