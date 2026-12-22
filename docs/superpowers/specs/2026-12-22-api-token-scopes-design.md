@@ -1,0 +1,702 @@
+# API tokens con permisos por recurso, al estilo Cloudflare
+
+Fecha: 2026-12-22. Estado: diseno, sin implementar.
+Repos: `alter-tracker-backend` (este) y `velvet`.
+Relacionado: `docs/superpowers/specs/2026-12-20-org-custom-roles-design.md` (rama de roles, PR #47, borrador). En este documento se lo llama "el spec de roles".
+
+## 1. Objetivo
+
+Hoy una org puede tener varios API tokens (`app/models/models.py:840`), con vencimiento, secreto que se muestra una sola vez, guardado como hash, prefijo `vnt_`, roll con periodo de gracia y gestion solo de ADMIN (`app/routers/api_tokens.py:85` a `:255`).
+Ya se parecen a los account API tokens de Cloudflare en todo menos en lo que pueden hacer: hay un solo permiso, `registrations:create` (`app/models/models.py:115-118`), y una sola ruta que lo usa (`app/routers/integrations.py:31-41`).
+
+La idea: un catalogo grande, con lectura y edicion por recurso, que cubra todo lo que una org expone (meetups, invitados, listas, check-in, cobro, solicitudes, estadisticas, vetos, auditoria, clima, sincronizacion con Mazmo, miembros), para que una integracion (una app de puerta, un tablero, un bot, un cron) haga con un token lo que hoy solo se hace con una sesion de Velvet.
+Ademas, las restricciones de Cloudflare: filtro de IP, ventana de validez, plantillas y un resumen antes de crear.
+
+Condiciones duras:
+
+- El token del sitio que existe hoy (`registrations:create`) sigue funcionando sin tocar nada: ni el Worker, ni la base, ni el secreto.
+- Ningun usuario gana ni pierde acceso por este trabajo.
+- Ningun permiso de token sirve para gestionar tokens, miembros ni roles.
+- Un token nunca puede tener mas de lo que tiene quien lo crea.
+
+## 2. Como lo hace Cloudflare
+
+Lo que se copia, con su fuente:
+
+| Que | Cloudflare | Aca |
+|-----|-----------|-----|
+| Dueno del token | Los account API tokens son de la cuenta, no de una persona: "keep working when people leave" (`developers.cloudflare.com/terraform/versioning-with-git/recommended-workflow/`). Son "service principals with their own specific set of permissions" (`/fundamentals/api/get-started/account-owned-tokens/`) | Ya es asi: `OrgApiToken.org_id`, el creador queda en `created_by_id` |
+| Politicas | Cada permiso tiene nivel Read o Edit; "Edit allows full control, create, read, update, delete, and list, while read provides viewing rights only" (`/videos/create-api-tokens/`). Hay niveles extra en algunos productos (`run`, `purge`, `revoke`; `/fundamentals/api/how-to/account-owned-token-template/`) | Recurso con Read y Edit; Edit incluye Read. Un nivel extra, Create, para `registrations:create` (4.3) |
+| Tope del creador | "Account members may only grant account API tokens permissions which are a subset of their own account permissions" (`/fundamentals/api/get-started/account-owned-tokens/`), y desde 2026-10-01 "limited to the creator's access at creation time" (`/changelog/post/2026-10-01-account-api-token-provisioning/`) | Igual, chequeado al crear y al editar (8.2) |
+| Gestion de tokens | Crear account tokens pide Super Administrator o el rol API Token Provisioning; existe el permiso "Account API Tokens Edit" (`/fundamentals/api/how-to/create-via-api/`) | Solo un usuario con sesion. Ningun permiso de token gestiona tokens (8.1): se descarta el equivalente a "Account API Tokens Edit" |
+| Filtro de IP | `request.ip` con listas `in` y `not_in` en CIDR; "use `192.168.0.1/32` to specify a single IP address"; sin `in`, cualquier IP; `not_in` exceptua dentro de un rango permitido (`/fundamentals/api/how-to/create-via-api/`, `/fundamentals/api/how-to/restrict-tokens/`) | Igual (9.1) |
+| IP y verify | "Client IP address range filtering is not applied to the Verify Token endpoint" (`/fundamentals/api/how-to/restrict-tokens/`) | Igual para `GET /api-tokens/verify` (9.1) |
+| Ventana | `not_before` y `expires_on`, timestamps UTC; sin `not_before` vale desde que se crea, sin fin no vence (`/fundamentals/api/how-to/create-via-api/`, `restrict-tokens`) | `not_before` nuevo y `expires_at` (el nombre que ya tenemos, 5.1) |
+| Plantillas | "select a template from the available API token templates or select Start from scratch" (`/fundamentals/api/get-started/create-token/`) | Plantillas en codigo, la del sitio entre ellas (4.5) |
+| Resumen | "Continue to summary", la pantalla "API Token Summary" para confirmar antes de crear (`/analytics/graphql-api/getting-started/authentication/api-token-auth/`) | Paso de resumen en Velvet (14.3) |
+| Secreto | "The token secret is only shown once"; prefijo escaneable `cfat_` (`/fundamentals/api/get-started/account-owned-tokens/`) | Ya es asi (`vnt_`, `app/services/api_tokens.py:1-10`) |
+| Limites | 1200 requests cada 5 minutos por token, 429 por el resto de la ventana; 500 account tokens por cuenta (`/fundamentals/api/reference/limits/`). Headers `Ratelimit`, `Ratelimit-Policy` y `Retry-After` (`/changelog/post/2025-09-03-rate-limiting-improvement/`) | Igual en forma, con numeros propios (10) |
+
+Lo que no se copia:
+
+- Recursos dentro de la cuenta (zonas, "Specified AI Gateways"). Aca el recurso es siempre la org del token. Limitar un token a un meetup queda fuera de alcance (16).
+- "Bulk Select > Add all Read & Write permissions": no se ofrece "Edit de todo", porque es justo el token que nadie deberia tener. Hay una plantilla de solo lectura (4.5).
+- Pestanas JSON y Terraform del resumen.
+
+## 3. Inventario de rutas
+
+Todo sale del codigo de `main` en `df7fdf4`. Las lineas son la del decorador de la ruta.
+
+### 3.1 Dependencias de hoy
+
+| Que | Donde | Que decide |
+|-----|-------|------------|
+| `get_current_user` | `app/core/deps.py:47` | JWT valido (`oauth2_scheme`, `:43`). Un `vnt_...` no es un JWT: 401 |
+| `get_approved_user` | `app/core/deps.py:69` | aprobado y no deshabilitado |
+| `get_site_admin` | `app/core/deps.py:86` | rol global SITE_ADMIN |
+| `get_org_member` | `app/core/deps.py:98` | fila en `user_organizations`, o SITE_ADMIN |
+| `get_org_admin` | `app/core/deps.py:127` | `role == ADMIN` (`:153`), o SITE_ADMIN |
+| `is_org_admin`, `can_see_contact` | `app/core/deps.py:162`, `:167` | hoy son lo mismo (`app/services/org_admins.py:31`) |
+| `get_token_principal` | `app/core/deps.py:175` | token valido; registra el uso y hace commit (`app/services/api_tokens.py:91-104`) |
+| `require_token_permission` | `app/core/deps.py:201` | el token tiene el permiso |
+| `contact_scope` | `app/core/contact.py:31` | depende de `get_approved_user`: con un token responde 401 |
+| `_require_contact_access` | `app/routers/guests.py:151` | 403 `contact_admin_only` si se escribe contacto sin `can_see_contact` |
+| `stats_scope` | `app/routers/stats.py:66` | periodo y meetup de las estadisticas; declara `get_org_admin` (`:79`) para que el 401 y 403 ganen a su 404 y 422 |
+
+### 3.2 Rutas con `{org_id}` y su permiso de token
+
+Columna "Usuario": lo que pide hoy (miembro, admin, SITE_ADMIN).
+Columna "Token": el permiso que la habilita para un token, o "solo usuario".
+Columna "Externo": la ruta llama a un servicio de afuera (Mazmo, clima, geocoding) y cuenta en el limite estricto (10.2).
+
+Organizacion y miembros (`app/routers/organizations.py`):
+
+| Ruta | Linea | Usuario | Token | Externo |
+|------|-------|---------|-------|---------|
+| `GET /organizations/{org_id}` | `:157` | miembro | `organization:read` | |
+| `PATCH /organizations/{org_id}` | `:182` | SITE_ADMIN | solo usuario: es de SITE_ADMIN | |
+| `GET .../members` | `:227` | admin | `members:read` | |
+| `POST`, `PATCH`, `DELETE .../members/{user_id}` | `:256`, `:313`, `:361` | admin | solo usuario: gestion de miembros | |
+| `GET .../guests/banned` | `:394` | miembro | `bans:read` | |
+| `GET .../guests/{guest_id}/meetups` | `:426` | miembro | `guests:read` | |
+| `PATCH .../guests/{guest_id}/ban`, `.../unban` | `:478`, `:552` | admin | `bans:edit` | |
+| `GET .../geocode` | `:614` | admin | `meetups:edit` | si |
+
+Invitados (`app/routers/guests.py`, prefijo `/organizations/{org_id}/guests`, `:89`):
+
+| Ruta | Linea | Usuario | Token | Externo |
+|------|-------|---------|-------|---------|
+| `POST .../mazmo` | `:157` | miembro | `guests:edit` (con `instagram_username`, ademas `contact:edit`) | si |
+| `POST .../manual` | `:260` | miembro | `guests:edit` (con `instagram_username`, ademas `contact:edit`) | |
+| `GET .../` | `:329` | miembro | `guests:read` | |
+| `POST .../refresh-mazmo` | `:362` | miembro | `guests:edit` | si |
+| `GET .../{guest_id}` | `:416` | miembro | `guests:read` | |
+| `GET .../by-mazmo-handle/{h}` | `:435` | miembro | `guests:read` | |
+| `PATCH .../{guest_id}/link-mazmo` | `:469` | miembro | `guests:edit` | si |
+| `PATCH .../{guest_id}/unlink-mazmo` | `:594` | miembro | `guests:edit` | |
+| `PATCH .../{guest_id}` | `:732` | miembro | `guests:edit` (con phone, Instagram o Telegram, ademas `contact:edit`) | |
+| `POST .../{keep_id}/merge` | `:908` | admin | `merges:edit` | |
+| `GET .../{guest_id}/displayname-history` | `:991` | miembro | `guests:read` | |
+
+Meetups (`app/routers/meetups.py`):
+
+| Ruta | Linea | Usuario | Token | Externo |
+|------|-------|---------|-------|---------|
+| `POST .../meetups/` | `:237` | miembro | `meetups:edit` | si |
+| `GET .../meetups/` | `:324` | miembro | `meetups:read` | |
+| `GET .../meetups/{m}` | `:349` | miembro | `meetups:read` | |
+| `POST .../meetups/{m}/sync` | `:368` | miembro | `sync:edit` | si |
+| `GET .../meetups/{m}/guests` | `:439` | miembro | `rsvps:read` | |
+| `GET .../meetups/{m}/stats` | `:490` | miembro | `meetups:read` | |
+| `POST .../guests/{g}/add-walkin` | `:580` | miembro | `rsvps:edit` | |
+| `POST .../guests/{g}/checkin` | `:684` | miembro | `rsvps:edit` | |
+| `PATCH .../guests/{g}/undo-checkin` | `:800` | miembro | `rsvps:edit` | |
+| `PATCH .../guests/{g}/type` | `:888` | admin | `payments:edit` | |
+| `PATCH .../guests/{g}/payment`, `.../payment/undo` | `:978`, `:1091` | admin | `payments:edit` | |
+| `PATCH .../enable-payment`, `.../disable-payment` | `:1179`, `:1332` | admin | `meetups:edit` | |
+| `PATCH .../location` | `:1268` | admin | `meetups:edit` | |
+| `PATCH .../finalize`, `.../unfinalize` | `:1392`, `:1454` | admin | `meetups:edit` | |
+| `GET .../weather` | `:1510` | miembro | `weather:read` | |
+| `POST .../weather/refresh` | `:1563` | admin | `weather:edit` | si |
+
+Solicitudes (`app/routers/registration_requests.py`, prefijo `/organizations/{org_id}/meetups/{meetup_id:uuid}/registration-requests`, `:46-50`):
+
+| Ruta | Linea | Usuario | Token | Externo |
+|------|-------|---------|-------|---------|
+| `GET ...` | `:104` | miembro | `registrations:read` | |
+| `POST .../{id}/approve`, `reject`, `contacted` | `:132`, `:178`, `:210` | admin | `registrations:edit` | |
+
+Auditoria (`app/routers/events.py`):
+
+| Ruta | Linea | Usuario | Token | Externo |
+|------|-------|---------|-------|---------|
+| `GET .../events/` | `:201` | admin | `events:read` | |
+| `GET .../events/meetups/{m}` | `:247` | miembro | `events:read` | |
+| `GET .../events/guests/{g}` | `:297` | miembro (sin admin, solo BAN y UNBAN, `:327`) | `events:read` (todos los tipos) | |
+| `GET .../events/staff/{id}` | `:353` | miembro (sin admin, solo los propios, `:393`) | `events:read` (cualquier usuario) | |
+
+Estadisticas (`app/routers/stats.py`): las 8 rutas `GET .../stats/*` (`:103`, `:118`, `:133`, `:148`, `:163`, `:178`, `:193`, `:208`), hoy admin, piden `stats:read`.
+
+Tokens (`app/routers/api_tokens.py`): `POST`, `GET`, `POST .../roll`, `PATCH`, `DELETE` (`:85`, `:124`, `:146`, `:192`, `:229`) son **solo usuario**: ningun token gestiona tokens (8.1). La ruta nueva `GET .../api-tokens/catalog` (13.1) tambien.
+
+### 3.3 Rutas sin `{org_id}`
+
+| Ruta | Donde | Token |
+|------|-------|-------|
+| `POST /integrations/registrations` | `app/routers/integrations.py:31` | `registrations:create`, sin cambios |
+| `GET /api-tokens/verify` | `app/routers/api_tokens.py:258` | cualquier token valido, sin cambios salvo la ventana (9.2) |
+| `/auth/*` | `app/routers/auth.py:49` a `:217` | solo usuario: es la sesion |
+| `GET /users/` | `app/routers/users.py:20` | solo usuario: lista usuarios del sitio, no de una org |
+| `/push/*` | `app/routers/push.py:44`, `:64`, `:96` | solo usuario: una suscripcion es de una persona |
+| `/staff/*`, `POST` y `GET /organizations/` | `app/routers/staff.py:62` a `:248`, `app/routers/organizations.py:100`, `:139` | solo usuario: SITE_ADMIN |
+| `/public/alters`, `/`, `/ping`, `/health` | `app/routers/public.py:51`, `app/routers/meta.py:12-33` | sin auth |
+
+No hay rutas bajo `/meetups/...` sin el prefijo de la org: todo lo de meetups vive bajo `/organizations/{org_id}/meetups/...`.
+
+### 3.4 Columnas que hoy solo aceptan un usuario
+
+Una escritura hecha por un token no tiene `User`. Estas columnas guardan quien hizo algo y hoy son un FK a `users.id`:
+
+| Columna | Donde se escribe | Donde se lee |
+|---------|------------------|--------------|
+| `meetup_rsvps.checked_in_by_id` (`app/models/models.py:528`) | `app/routers/meetups.py:756` | `CheckInResponse.checked_in_by` (`app/schemas/guests.py:185`, no nullable), `app/services/stats/operations.py:217-220` (check-ins por persona) |
+| `meetup_rsvps.paid_by_id` (`:534`) | `app/routers/meetups.py:1045` | `PaymentResponse.paid_by` (`app/schemas/guests.py:193`, no nullable); la fusion lo copia (`app/services/guest_merge.py:197`); el upsert de sync no lo pisa (`app/services/sync.py:317-326`) |
+| `organization_bans.banned_by_id` (`:683`) | `app/routers/organizations.py:520` | `app/routers/organizations.py:414`, `:674-675` |
+| `registration_requests.decided_by_id` (`:923`) | `app/services/registrations.py:317` | `app/routers/registration_requests.py:68-69`, `app/services/registrations.py:496` |
+| `registration_requests.contacted_by_id` (`:926`) | `app/services/registrations.py:474` | `app/routers/registration_requests.py:71` |
+
+`event_log` ya resolvio esto: `actor_id` nullable y `actor_token_id` con FK compuesto a `api_tokens (id, org_id)` (`app/models/models.py:952-990`), expuesto como `actor_token` (`app/schemas/events.py:95-107`, `app/routers/events.py:164-181`).
+Este diseno usa el mismo patron en las cinco columnas (5.3).
+
+## 4. Catalogo de permisos de token
+
+### 4.1 Formato
+
+Las claves siguen `recurso:nivel`, el formato de `ApiTokenPermission` y del spec de roles.
+El nivel es `read` o `edit`, y un nivel extra, `create`, solo para `registrations:create`.
+El enum sigue llamandose `ApiTokenPermission` (`app/models/models.py:115`) y suma valores: asi el schema de `openapi.json` mantiene su nombre y Velvet no renombra tipos.
+Se muda a `app/core/token_permissions.py` junto con su metadata (`TOKEN_PERMISSIONS: dict[ApiTokenPermission, TokenPermissionSpec]`); `app/models/models.py` lo reexporta para no tocar los imports de hoy.
+
+`TokenPermissionSpec` tiene: `resource: TokenResource` (un `StrEnum`), `level: TokenLevel` (`read`, `edit`, `create`), `requires: frozenset[ApiTokenPermission]` y `creator_needs: frozenset[OrgPermission]` (8.2, solo desde que existen los roles).
+Los textos para humanos viven en Velvet, como en el spec de roles.
+
+### 4.2 Recursos
+
+| Recurso | `:read` permite | `:edit` permite | `requires` de `:edit` |
+|---------|-----------------|-----------------|-----------------------|
+| `organization` | `GET /organizations/{org_id}` | (no existe: editar la org es de SITE_ADMIN) | |
+| `meetups` | listar y ver meetups, `GET meetups/{m}/stats` | crear (importa de Mazmo), finalizar y reabrir, habilitar y deshabilitar cobro, ubicacion, `geocode` | |
+| `rsvps` | la lista del meetup (`GET meetups/{m}/guests`) | check-in, deshacer check-in, walk-in | |
+| `payments` | (no existe: el pago se ve en `rsvps:read`) | marcar y deshacer pago, cambiar el tipo de invitado | `rsvps:read` |
+| `guests` | listar, ver, buscar por handle, historial de nombres, meetups de un invitado | crear (Mazmo o manual), editar, vincular y desvincular Mazmo, refrescar desde Mazmo | |
+| `merges` | (no existe) | fusionar invitados | `guests:edit`, `contact:edit` |
+| `contact` | ver phone, Instagram y Telegram en las respuestas, y los `reason` de eventos sin redactar | escribir phone, Instagram y Telegram (en las rutas de `guests:edit`) | `guests:edit` |
+| `bans` | la lista de vetados | vetar y desvetar | |
+| `registrations` | listar las solicitudes de un meetup (contacto redactado sin `contact:read`) | aprobar, rechazar, marcar contactado | `contact:read` |
+| `events` | las cuatro rutas de auditoria, con todos los eventos | (no existe: la auditoria no se edita) | |
+| `stats` | las 8 rutas de estadisticas | (no existe) | |
+| `weather` | `GET meetups/{m}/weather` | `POST meetups/{m}/weather/refresh` | |
+| `sync` | (no existe) | `POST meetups/{m}/sync` | |
+| `members` | `GET members` | (no existe: gestionar miembros es solo de usuarios) | |
+
+Y `registrations:create`: `POST /integrations/registrations`. Es independiente de `registrations:read` y `registrations:edit`: el formulario del sitio no lee ni revisa solicitudes, y quien las revisa no las crea.
+
+Son 22 claves: `organization:read`, `meetups:read`, `meetups:edit`, `rsvps:read`, `rsvps:edit`, `payments:edit`, `guests:read`, `guests:edit`, `merges:edit`, `contact:read`, `contact:edit`, `bans:read`, `bans:edit`, `registrations:read`, `registrations:edit`, `registrations:create`, `events:read`, `stats:read`, `weather:read`, `weather:edit`, `sync:edit`, `members:read`.
+
+### 4.3 Reglas del catalogo
+
+- **Edit incluye Read** del mismo recurso. Se guarda solo lo que se pide, normalizado: si llegan `guests:read` y `guests:edit`, se guarda `guests:edit`. Los permisos efectivos se calculan al leer (`effective_permissions(stored)`, en `app/core/token_permissions.py`): lo guardado, mas el `:read` de cada `:edit` que tenga lectura. `create` no incluye nada.
+- **`requires`**: un token con `payments:edit` sin `rsvps:read` (o sin `rsvps:edit`, que lo incluye), con `merges:edit` sin `guests:edit` y `contact:edit`, con `contact:edit` sin `guests:edit`, o con `registrations:edit` sin `contact:read` (o `contact:edit`), da 422 al crear o editar. Las razones son las del spec de roles (seccion 3.2): cambiar el tipo exime del cobro; una fusion copia telefono, Instagram y Telegram (`app/services/guest_merge.py`); revisar una solicitud es contactar a la persona. Los `requires` se evaluan sobre los permisos efectivos.
+- **Al leer tambien**: igual que `resolve_permissions` del spec de roles, `effective_permissions` descarta claves desconocidas (rollback de codigo con datos nuevos) y las que no cumplen sus `requires`, con un warning en el log. Asi una fila mal escrita no da acceso, y una respuesta tipada `list[ApiTokenPermission]` no falla con una clave vieja.
+- **Ninguna clave gestiona tokens, miembros ni roles**, y no se puede agregar una: un test guardian lo prueba (15.1).
+- **Claves compartidas con el catalogo de roles**: `guests:edit` existe en los dos. Tiene que significar lo mismo: en el spec de roles (3.2) son `guests/mazmo`, `guests/manual`, link y unlink de Mazmo, `PATCH guests/{id}` y `refresh-mazmo`, y en este catalogo tambien. El test guardian compara las dos columnas de la tabla de rutas (6.5) para cada clave que este en los dos enums.
+
+### 4.4 Por que estas lineas
+
+- `refresh-mazmo` va en `guests:edit` y no en `sync:edit` para que `guests:edit` sea igual al del spec de roles (4.3). `sync:edit` queda para traer la lista de un meetup.
+- Crear un meetup va en `meetups:edit` y no en `sync:edit`: crea un recurso, aunque lo traiga de Mazmo.
+- `geocode` va en `meetups:edit`: solo sirve para poner la ubicacion, que es `meetups:edit`.
+- `GET meetups/{m}/stats` va en `meetups:read`: hoy lo ve cualquier miembro, a diferencia de `stats/*`.
+- `merges` es un recurso aparte (y no parte de `guests:edit`) para que el tope del creador sea uno a uno con `guests:merge` del spec de roles (8.2).
+- El contacto es un recurso aparte, con Read y Edit separados. En el spec de roles es un solo permiso (`guests:contact`, ver y editar), porque hoy es una sola regla. Para un token, ver sin poder escribir es lo comun (un tablero), y Read/Edit es el modelo del catalogo.
+
+### 4.5 Plantillas
+
+En codigo (`TOKEN_TEMPLATES` en `app/core/token_permissions.py`), con una clave estable y la lista de permisos. Velvet pone nombre y descripcion. Una plantilla solo llena el formulario: el usuario puede cambiar todo antes del resumen, como en Cloudflare.
+
+| Clave | Para que | Permisos | Restricciones sugeridas |
+|-------|----------|----------|-------------------------|
+| `website_registrations` | el formulario del sitio (el token de hoy, "Crear solicitudes") | `registrations:create` | sin IP (el Worker no sale de IPs fijas que la org controle) |
+| `door_app` | una app de puerta | `meetups:read`, `rsvps:edit`, `guests:read`, `bans:read` | vence en 90 dias |
+| `cashier` | cobro en la puerta | `meetups:read`, `payments:edit`, `rsvps:read` | vence en 90 dias |
+| `read_only` | tablero o exportacion | todos los `:read` menos `contact:read` y `members:read` | |
+| `analytics` | BI | `stats:read`, `meetups:read`, `weather:read` | |
+| `audit_export` | llevar la auditoria a otro lado | `events:read` | IP fija sugerida |
+| `mazmo_sync_cron` | un cron que sincroniza | `meetups:read`, `sync:edit` | IP fija sugerida |
+| `registrations_bot` | un bot que revisa solicitudes | `registrations:edit`, `contact:read` | vence en 30 dias |
+
+Las restricciones sugeridas son texto de Velvet, no datos del backend.
+Un test (15.1) valida que cada plantilla cumpla `requires` y no tenga claves repetidas.
+
+## 5. Modelo de datos
+
+### 5.1 `api_tokens`
+
+Columnas nuevas en `OrgApiToken` (`app/models/models.py:840`):
+
+```python
+not_before: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+ip_in: list[str] = Field(sa_column=Column(ARRAY(String(49)), nullable=False, server_default="{}"))
+ip_not_in: list[str] = Field(sa_column=Column(ARRAY(String(49)), nullable=False, server_default="{}"))
+```
+
+- `expires_at` se queda con ese nombre (no se renombra a `expires_on` de Cloudflare): ya esta en la API, en Velvet y en los tokens que existen.
+- Las IP se guardan como texto CIDR normalizado (`str(ipaddress.ip_network(value, strict=True))`), no como `CIDR[]` de Postgres: el chequeo es en Python (9.1), las listas son cortas, y un `ARRAY(String)` sigue el precedente de `permissions`. 49 caracteres alcanza para un IPv6 con prefijo.
+- `server_default="{}"` va en el modelo y en la migracion: la base de tests sale de `create_all` (trap de `CLAUDE.md`).
+- `permissions` no cambia de tipo. Sus valores pasan a ser los del catalogo nuevo, normalizados (4.3) y en el orden del catalogo.
+
+### 5.2 Limites
+
+- Hasta 20 entradas en `ip_in` y 20 en `ip_not_in`.
+- Hasta 50 tokens no borrados por org (409 en el 51). Cloudflare permite 500 por cuenta; aca la lista de Velvet no pagina.
+
+### 5.3 Quien hizo algo, cuando fue un token
+
+Cada columna de 3.4 suma una hermana `*_token_id`, nullable, con FK compuesto a `api_tokens (id, org_id)` como `fk_event_log_actor_token_org` (`app/models/models.py:958-964`):
+
+| Tabla | Columna nueva | FK |
+|-------|---------------|----|
+| `meetup_rsvps` | `checked_in_by_token_id`, `paid_by_token_id` | `fk_meetup_rsvps_checkin_token_org`, `fk_meetup_rsvps_paid_token_org` |
+| `organization_bans` | `banned_by_token_id` | `fk_organization_bans_token_org` |
+| `registration_requests` | `decided_by_token_id`, `contacted_by_token_id` | `fk_registration_requests_decided_token_org`, `fk_registration_requests_contacted_token_org` |
+
+- Las tres tablas ya tienen `org_id`. Postgres no chequea un FK compuesto si una de sus columnas es nula (MATCH SIMPLE), asi que las filas de hoy no cambian.
+- Sin `ON DELETE`: los tokens se borran de forma logica (`app/routers/api_tokens.py:241-244`).
+- Como mucho una de las dos esta llena (`user` o `token`). Se escribe con un helper (6.4), no se pone un `CHECK`: las filas viejas pueden tener las dos nulas (check-in sin registro), y un `CHECK` de "a lo sumo una" no aporta frente al helper.
+- Las relaciones nuevas son `viewonly`, con `primaryjoin` y `foreign_keys` explicitos, como `EventLog.actor_token` (`app/models/models.py:983-989`): el FK compuesto incluye `org_id`, que ya escriben otras relaciones. Sin eso falla `tests/test_guest_org_integrity.py`, que no admite warnings de mappers.
+- Donde hoy se trata `paid_by_id` o `checked_in_by_id` como campo protegido, la hermana tambien: la lista de exclusion del upsert de sync (`app/services/sync.py:317-326`), la copia de la fusion (`app/services/guest_merge.py:197`, `paid_by_token_id` junto con `paid_by_id`), el deshacer check-in (`app/routers/meetups.py:856`) y el deshacer pago (`app/routers/meetups.py:1147`), que ponen las dos en `None`. La regla 2 de `CLAUDE.md` ("el upsert NUNCA sobrescribe...") suma las columnas nuevas.
+
+### 5.4 Contador de limite
+
+```python
+class ApiTokenRateWindow(SQLModel, table=True):
+    __tablename__ = "api_token_rate_windows"
+    token_id: uuid.UUID = Field(foreign_key="api_tokens.id", primary_key=True)
+    bucket: str = Field(max_length=16, primary_key=True)  # "general" o "external"
+    window_start: datetime = Field(sa_column=Column(DateTime(timezone=True), primary_key=True))
+    count: int
+```
+
+Ver 10.
+
+### 5.5 Migracion
+
+Una sola, `0035_api_token_scopes.py` (o el numero libre: el spec de roles tambien pide el siguiente).
+Agrega las columnas de 5.1 con su default, las de 5.3 con sus FK, y la tabla de 5.4.
+No toca datos: el token de hoy tiene `permissions = {registrations:create}`, que sigue siendo una clave valida, y las columnas nuevas quedan en `NULL` o `{}`, que significa "sin restriccion".
+`downgrade()` borra la tabla, los FK y las columnas en orden inverso. Antes de borrar `permissions` nuevos no hace nada: un downgrade con tokens que tengan claves nuevas deja esas claves en el array, y el codigo viejo valida `list[ApiTokenPermission]` al serializar (`app/schemas/api_tokens.py:42`) y daria 500 en `GET api-tokens`. Por eso `downgrade()` primero falla con un mensaje si algun token no borrado tiene una clave distinta de `registrations:create`, y el runbook dice como deshabilitarlos o borrarlos antes.
+
+## 6. Una dependencia para usuario o token
+
+### 6.1 Que se decide primero
+
+Las dos credenciales llegan en `Authorization: Bearer ...`.
+Un secreto de token empieza con `vnt_` (`app/services/api_tokens.py:23`) y un JWT nunca (empieza con `eyJ`).
+Esa es la unica bifurcacion.
+
+### 6.2 Piezas
+
+En `app/core/deps.py`:
+
+```python
+oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/auth/token", auto_error=False)
+# api_token_scheme ya existe con auto_error=False (app/core/deps.py:44)
+
+
+@dataclass(frozen=True)
+class RequestPrincipal:
+    """Who is calling: a user (JWT) or an API token. Exactly one is set."""
+    user: User | None
+    token: TokenPrincipal | None
+
+
+def get_request_principal(
+    request: Request,
+    jwt: str | None = Depends(oauth2_scheme_optional),
+    bearer: HTTPAuthorizationCredentials | None = Depends(api_token_scheme),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> RequestPrincipal:
+    """A vnt_ secret goes the token way (9, 10); anything else the JWT way (same 401 and 403 as today)."""
+
+
+@dataclass(frozen=True)
+class OrgActor:
+    """Who acts on org_id in this request, already checked against the route's rule."""
+    org_id: uuid.UUID
+    user: User | None
+    token: TokenPrincipal | None
+
+    def actor_ref(self) -> ActorRef: ...      # for services and EventLog (6.4)
+    def log_fields(self) -> dict[str, str]: ...  # for structlog (12)
+
+
+def require_org_access(
+    user: UserRule,
+    token: ApiTokenPermission | None,
+    *,
+    external: bool = False,
+) -> Callable[..., OrgActor]:
+    """Dependency factory: the actor, if a user meets `user` or a token has `token` in org_id. 403 otherwise."""
+```
+
+- `UserRule` es hoy `MEMBER` o `ADMIN` (lo mismo que `get_org_member` y `get_org_admin`, con el bypass de SITE_ADMIN). Cuando llegan los roles, pasa a `OrgPermission | None` (7.3).
+- `token=None` en una ruta que igual usa `require_org_access` no existe: una ruta solo usuario sigue con `get_org_admin` o `get_site_admin`, y un token recibe el 401 de hoy (`get_current_user`). Asi su OpenAPI sigue mostrando solo `OAuth2PasswordBearer`.
+- Las dos ramas devuelven los mismos status que hoy para un usuario: 401 sin header o JWT invalido, 403 sin aprobar o deshabilitado (`app/core/deps.py:73-82`), 403 sin membresia. El texto de los detail se reusa: la logica de `get_current_user` y `get_approved_user` se mueve a dos helpers privados (`_user_from_jwt`, `_check_approved`) que llaman las dos cadenas, asi no se duplica.
+- Token de otra org: 403 `"Cannot use this API token here: it belongs to another organization. Use a token created in organization <org_id>."` No dice cual es la org del token.
+- Token sin el permiso: 403 con el patron de `CLAUDE.md`: `"Cannot <accion>: this API token lacks the '<permiso>' permission. Ask an organization admin to edit the token in the organization's API tokens settings."`. El `<accion>` sale de la tabla de rutas (6.5).
+- FastAPI cachea `get_request_principal` por request, asi que `contact_scope`, `require_org_access` y `stats_scope` comparten una sola autenticacion y un solo registro de uso.
+- `require_org_access(...)` crea una funcion por combinacion. Se construyen una vez al importar (constantes, por ejemplo `GUESTS_READ = require_org_access(UserRule.MEMBER, ApiTokenPermission.GUESTS_READ)`), como pide el spec de roles para `require_org_permission` (5.2), para que el cache y el `openapi.json` sean estables.
+
+### 6.3 `contact_scope` y `stats_scope`
+
+`contact_scope` (`app/core/contact.py:31`) es dependencia de router en `guests`, `meetups`, `events` y `registration_requests`, y de ruta en `organizations`.
+Hoy depende de `get_approved_user`, asi que con un token cortaria todo con 401 antes de llegar a la ruta.
+Pasa a depender de `get_request_principal`:
+
+```python
+async def contact_scope(org_id: uuid.UUID, principal: RequestPrincipal = Depends(get_request_principal),
+                        session: Session = Depends(get_session)) -> None:
+    CONTACT_VISIBLE.set(can_see_contact(principal, org_id, session))
+```
+
+- `can_see_contact(principal, org_id, session)` sigue siendo el unico lugar que decide: usuario, `is_org_admin` como hoy; token, `principal.token.org_id == org_id` y `contact:read` en sus permisos efectivos. Deny by default: un token sin `contact:read` ve `null`, igual que un STAFF.
+- `contact_scope` no chequea membresia ni org: si el token es de otra org, ve sin contacto, y el 403 lo da `require_org_access`.
+- Las rutas solo usuario que hoy tienen `contact_scope` (`PATCH /organizations/{org_id}` y `POST`, `PATCH`, `DELETE members`, `app/routers/organizations.py:184`, `:258`, `:315`, `:363`) pasan a `contact_scope_user`, la version de hoy con `get_approved_user`. Si no, su OpenAPI mostraria tambien el esquema de token.
+- `_require_contact_access` (`app/routers/guests.py:151`) recibe el `OrgActor`: usuario, `can_see_contact`; token, `contact:edit`. El detail `contact_admin_only` no cambia (Velvet lo usa).
+- `stats_scope` (`app/routers/stats.py:66`) cambia su `_admin: User = Depends(get_org_admin)` (`:79`) por la constante `STATS_READ`, la misma de las 8 rutas, para que el 401 y 403 sigan ganando a su 404 y 422 tambien con un token.
+
+### 6.4 Rutas y services
+
+- Cada ruta de la tabla 3.2 cambia `staff: User = Depends(get_org_member)` (o `get_org_admin`) por `actor: OrgActor = Depends(CONSTANTE)`.
+- `app/services/actors.py` (sin FastAPI) define `ActorRef(user_id: int | None, token_id: uuid.UUID | None)` con `event_fields()` (`{"actor_id": ..., "actor_token_id": ...}`) y `row_fields(prefix)` (`{f"{prefix}_id": ..., f"{prefix}_token_id": ...}`, por ejemplo `checked_in_by`).
+- Cada `EventLog(actor_id=staff.id, ...)` de esas rutas (hoy 46 construcciones en `app/`, la mayoria en los routers de 3.2) pasa a `EventLog(**actor.actor_ref().event_fields(), ...)`. Las de sync con `actor_id=None` (`app/services/sync.py:504`, `:513`) no cambian.
+- Los services que reciben `actor_id: int` (`approve_request`, `reject_request`, `mark_contacted`, `app/routers/registration_requests.py:162`, `:195`, `:233`) pasan a recibir `actor: ActorRef` y escriben las dos columnas.
+- Los `assert admin.id is not None` de esas rutas se van: `ActorRef` ya lleva un `int | None`.
+- Respuestas: `CheckInResponse.checked_in_by` y `PaymentResponse.paid_by` (`app/schemas/guests.py:185`, `:193`) pasan a `CheckedInByPublic | None` y suman `checked_in_by_token` y `paid_by_token: EventActorTokenPublic | None` (el schema que ya usan los eventos). Igual en `banned_by` (`app/schemas/guests.py:283-285`) y `decided_by` y `contacted_by` (`app/schemas/registrations.py:91-94`). Sin defaults (leccion de reviews).
+- Estadisticas de operacion: `_staff` (`app/services/stats/operations.py:211-226`) agrupa por `checked_in_by_id`. Suma `checked_in_by_token_id` al `group_by` con un outer join a `api_tokens` por el nombre; `StaffCheckins` suma `token_id` y `token_name`. Una fila de token va antes de la fila "sin registro" y despues de las personas. Sin esto, los check-ins de una app de puerta se juntan con los "sin registro".
+
+### 6.5 Tabla de rutas y guardian
+
+`tests/test_route_permissions.py` (el test de 5.3 del spec de roles) es una tabla escrita a mano: ruta, regla de usuario, permiso de token (o `USER_ONLY`), `external` y la accion del mensaje 403.
+Recorre `app.routes` y falla si una ruta con `{org_id}` no esta en la tabla, si su dependencia no coincide, o si el `security` de su operacion en `app.openapi()` no es el esperado: rutas con token, `[{"OAuth2PasswordBearer": []}, {"ApiToken": []}]` (FastAPI pone una entrada por esquema, y en OpenAPI la lista es un "cualquiera de"); rutas solo usuario, solo `OAuth2PasswordBearer`.
+Si este trabajo va antes que el de roles, crea el test con la columna de token y la regla de usuario de hoy; el spec de roles suma su columna.
+
+## 7. Relacion con el spec de roles
+
+### 7.1 Un catalogo o dos
+
+**Dos catalogos, con un puente.** Se mantiene lo que dice el spec de roles en 7.2 (catalogos separados) y se cambia lo que deja fuera de alcance (el tope del creador).
+
+- Un rol describe a una persona en la puerta: lecturas fijas de miembro y acciones (`door:checkin`, `meetups:manage`). Un token describe a una integracion: lecturas y ediciones por recurso, cada una apagable, como Cloudflare. Usar las claves de roles para tokens obliga a un token a tener todas las lecturas de miembro, que es justo lo que un token chico (`registrations:create`, `events:read`) no tiene que tener.
+- Usar las claves de tokens para roles cambia el modelo del spec de roles (lecturas configurables, que su seccion 12 deja fuera a proposito).
+- El puente es `creator_needs` (4.1): por cada permiso de token, los `OrgPermission` que necesita quien lo da.
+- Las claves que estan en los dos enums significan lo mismo (4.3).
+
+### 7.2 Puente (`creator_needs`)
+
+| Permiso de token | Necesita el creador |
+|------------------|---------------------|
+| `organization:read`, `meetups:read`, `rsvps:read`, `guests:read`, `bans:read`, `registrations:read`, `weather:read` | nada (base de miembro, 3.1 del spec de roles) |
+| `meetups:edit` | `meetups:import` y `meetups:manage` |
+| `rsvps:edit` | `door:checkin` |
+| `payments:edit` | `payments:manage` y `door:guest_type` |
+| `guests:edit` | `guests:edit` |
+| `merges:edit` | `guests:merge` |
+| `contact:read`, `contact:edit` | `guests:contact` |
+| `bans:edit` | `guests:ban` |
+| `registrations:edit` | `registrations:review` |
+| `registrations:create` | nada mas que `api_tokens:manage` (no hay accion de usuario equivalente) |
+| `events:read` | `events:view_all` |
+| `stats:read` | `stats:view` |
+| `weather:edit` | `meetups:manage` |
+| `sync:edit` | `meetups:import` |
+| `members:read` | `members:manage` |
+
+Un test guardian (15.1) comprueba que el puente cubre cada `ApiTokenPermission` y que cada ruta de la tabla 6.5 con token pide, para usuarios, algo contenido en el `creator_needs` de su permiso de token (si un token puede hacer X, su creador tambien).
+
+### 7.3 Orden de entrega
+
+Los dos trabajos tocan la dependencia de cada ruta (el PR 2 de roles y el PR 3 de este).
+Recomendado: **roles PR 1 y PR 2 primero** (sin cambio de comportamiento), despues este trabajo. Asi `require_org_access` nace con `OrgPermission | None` del lado usuario y cada ruta cambia una sola vez.
+
+Si este va primero: `UserRule` es `MEMBER | ADMIN`, y el PR 2 de roles cambia el lado usuario de cada constante de 6.2 (no la firma de las rutas). El tope del creador (8.2) vale "es ADMIN de la org o SITE_ADMIN", que es lo mismo que pide hoy gestionar tokens.
+
+En los dos casos:
+
+- `get_org_access` del spec de roles (5.1) se usa dentro de la rama usuario de `require_org_access`; la rama token no pasa por ahi.
+- `can_see_contact` toma el `RequestPrincipal` (este spec) y, con roles, el usuario se resuelve con `access.can(GUESTS_CONTACT)`.
+- `api_tokens:manage` sigue reservado a ADMIN (spec de roles 3.2), asi que el tope del creador se cumple siempre en v1, pero queda escrito y testeado.
+- El spec de roles tiene que cambiar su 7.2 (el tope del creador entra, con este puente) y la linea "Roles para API tokens o limitar un token a los permisos de su creador" de su 12. Lo hace el PR de docs de este trabajo (17).
+
+## 8. Seguridad y escalada
+
+### 8.1 Reglas
+
+1. Solo un usuario con sesion gestiona tokens: las rutas de `api_tokens.py` siguen con `get_org_admin` (o `api_tokens:manage` con roles). Un token no puede crear, ver, editar, rollear ni borrar tokens, tampoco el suyo. No existe `api_tokens:*` en `ApiTokenPermission`, y el test guardian falla si alguien lo agrega.
+2. Tampoco gestiona miembros, roles, push, la org (SITE_ADMIN) ni `/staff/*`: son solo usuario (3.2, 3.3).
+3. Un token nunca tiene mas que su creador: al crear y al editar permisos, cada permiso pedido necesita su `creator_needs` en los permisos de quien hace el cambio (`effective_permissions_of(user, org_id)`, que hoy es "todo" para ADMIN y SITE_ADMIN). Si falta algo, 403: `"Cannot grant '<permiso>': you lack '<OrgPermission>' in organization <org_id>. Ask an organization admin to create this token."`.
+4. El tope se evalua al crear y al editar, no en cada request: el token es de la org, no de la persona, y sigue funcionando si su creador se va o cambia de rol, como un account token de Cloudflare. Ver decisiones (18.4).
+5. Editar permisos de un token lo hace quien lo edita, con su propio tope, no el del creador original.
+6. Un roll no cambia permisos ni restricciones, asi que no pasa por el tope.
+7. Cada token esta atado a una org (`org_id`). No hay tokens de varias orgs.
+
+### 8.2 Datos de contacto
+
+`contact:read` y `contact:edit` son los unicos que muestran o escriben telefono, Instagram y Telegram. Niegan por defecto: un token sin ellos ve `null` (6.3).
+Ademas:
+
+- Ninguna plantilla de lectura general los trae (4.5).
+- El resumen de Velvet los muestra con un aviso propio (14.3).
+- Un token con `contact:*` tiene que tener vencimiento, a lo sumo 365 dias desde ahora (422 si no). Ver decisiones (18.5).
+- `redact_event_reason` (`app/core/contact.py:57`) sigue igual: depende de `CONTACT_VISIBLE`, que ya decide `can_see_contact`.
+
+## 9. Restricciones
+
+### 9.1 Filtro de IP
+
+- `ip_in` vacio: cualquier IP. Con algo: la IP tiene que estar en algun rango de `ip_in`. En los dos casos, si esta en algun rango de `ip_not_in`, se rechaza.
+- Entrada estricta: `ipaddress.ip_network(value, strict=True)`. Un rango con bits de host (`10.0.0.5/24`) es 422 con el rango correcto en el mensaje. Una IP sola se manda como `/32` o `/128`, como en Cloudflare; Velvet completa el sufijo al escribir.
+- IP de origen: la API esta detras de Cloudflare Tunnel (`docker-compose.yml:100-109`) y uvicorn corre sin `--proxy-headers` (`Dockerfile:47`), asi que `request.client.host` es la IP del contenedor `cloudflared`. La IP real viene en `CF-Connecting-IP`. Un setting nuevo, `client_ip_header: str | None = None` en `app/core/config.py`, vale `CF-Connecting-IP` en el compose (`docker-compose.yml`, servicio `app`). Con el setting en `None` (dev y tests) se usa `request.client.host`.
+- Se confia en ese header porque el unico camino a la app es el tunel: el puerto 8000 solo escucha en `127.0.0.1` del servidor (`docker-compose.yml:75-76`). Quien tiene shell en el servidor ya tiene mas que un token.
+- Header configurado pero ausente, o IP que no se puede parsear: un token con filtro se rechaza (falla cerrado); uno sin filtro pasa.
+- Rechazo: 403 `"Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."`. Es 403 y no 401 porque quien llama mostro el secreto. No se dice cual es la IP ni el filtro.
+- `GET /api-tokens/verify` no aplica el filtro de IP, como Cloudflare (2). Sirve para que una integracion chequee su configuracion desde donde sea.
+
+### 9.2 Ventana de validez
+
+- `not_before`: antes de esa hora el token responde 401, igual que uno vencido. `not_before` puede estar en el pasado (es lo mismo que no tenerlo).
+- `expires_at`: como hoy (`app/schemas/api_tokens.py:19-22`, `app/services/api_tokens.py:81`).
+- Con los dos, `not_before < expires_at` (422 si no).
+- Todo en UTC con zona (`DateTime(timezone=True)`). Una fecha sin zona es 422.
+- `GET /api-tokens/verify` si aplica la ventana: un token fuera de su ventana no esta activo.
+
+### 9.3 Orden en `get_request_principal` (rama token)
+
+1. Formato y checksum, sin base (`is_well_formed`, `app/services/api_tokens.py:57`). Si falla, 401.
+2. Busqueda por hash, actual o anterior en gracia (`find_valid_token`, `:73`), que suma `not_before <= now` (o nulo) a su filtro. Si no hay, 401.
+3. Filtro de IP (salvo en verify). Si falla, 403.
+4. Limite general (10). Si se pasa, 429.
+5. `touch_last_used` (`:91`) y commit, como hoy.
+
+Un rechazo por IP no consume limite: si alguien con el secreto robado llama desde una IP bloqueada, no le agota el cupo a la integracion legitima.
+
+## 10. Limite de requests
+
+### 10.1 Cupos
+
+| Cupo | Cuenta | Por defecto |
+|------|--------|-------------|
+| `general` | todo request autenticado con el token | 1200 cada 5 minutos (el de Cloudflare) |
+| `external` | ademas, las rutas con `external` en la tabla 6.5 (Mazmo, clima, geocoding) | 30 cada 5 minutos |
+
+- El cupo `external` protege a Mazmo, que puede limitar por CDN (`app/core/config.py:79`), y al servicio de clima. Lo consume `require_org_access(..., external=True)`, despues del chequeo de permiso.
+- Los usuarios con JWT no tienen limite nuevo: fuera de alcance (16).
+- Settings `api_token_rate_general` y `api_token_rate_external` en `app/core/config.py`, para poder ajustarlos sin codigo.
+
+### 10.2 Como se cuenta
+
+- Ventana fija de 5 minutos (`window_start` redondeado), contada en Postgres (5.4): la app corre con 2 workers de uvicorn (`Dockerfile:47`) y un contador en memoria contaria la mitad.
+- Una sola sentencia: `INSERT ... ON CONFLICT (token_id, bucket, window_start) DO UPDATE SET count = api_token_rate_windows.count + 1 RETURNING count`. Es atomica, sin lock de fila explicito.
+- Se cuenta tambien el request que se rechaza por limite: simple, y no cambia nada para quien ya se paso.
+- Limpieza: cuando `touch_last_used` escribe (como mucho una vez por minuto por token), borra en el mismo commit las ventanas de ese token de mas de una hora.
+- Headers en cada respuesta con token, como Cloudflare: `Ratelimit: "general";r=<restantes>;t=<segundos>` y `Ratelimit-Policy: "general";q=1200;w=300`. Con 429, ademas `Retry-After: <segundos hasta la proxima ventana>`. Se agregan con un `Response` inyectado en la dependencia.
+- 429: `"Cannot process this request: API token '<nombre>' made more than 1200 requests in 5 minutes. Retry after <n> seconds."` (o el cupo `external`).
+- El token del sitio comparte el cupo general: 1200 solicitudes cada 5 minutos es mucho mas que el formulario real. Si el sitio sufre spam, el limite corta al token y no a la API. Ver decisiones (18.7).
+
+## 11. Audit trail
+
+- Toda accion hecha con un token escribe su `EventLog` con `actor_token_id` y `actor_id = NULL`, en el mismo commit (regla 3 de `CLAUDE.md`), con el helper de 6.4. Los tipos de evento no cambian: un `CHECK_IN` es un `CHECK_IN`, lo haga quien lo haga.
+- Las lecturas no escriben eventos (igual que hoy para usuarios). `last_used_at` sigue siendo el rastro de uso.
+- Gestion de tokens: `API_TOKEN_CREATED` nombra permisos, ventana y si tiene filtro de IP (`created with meetups:read, rsvps:edit; not_before 2027-01-01T00:00Z; expires 2027-03-01T00:00Z; ip filter 2 in, 0 not_in`). `API_TOKEN_UPDATED` nombra lo que cambio (`granted payments:edit; revoked bans:read; ip filter changed`). No se escriben las IP en el `reason`: el filtro se ve en el token, y el `reason` lo lee cualquiera con `events:view_all`.
+- `reason` sigue cortado a 500 caracteres (`app/routers/api_tokens.py:81`). Con 22 claves de hasta 20 caracteres el peor caso entra, pero el corte queda.
+- `GET events/` ya muestra `actor_token` (`app/routers/events.py:179-181`). El filtro `actor_id` (`:219`) no encuentra eventos de tokens; un filtro `actor_token_id` queda fuera de alcance.
+
+## 12. Logs sin secretos
+
+- Nunca se loguea el secreto, el header `Authorization` ni el hash. `RequestContextMiddleware` (`app/middleware/request_context.py:39-61`) no loguea headers, y sigue asi.
+- `get_request_principal` hace `structlog.contextvars.bind_contextvars(actor_kind="token", token_id=..., org_id=...)` (o `actor_kind="user", user=<username>`), asi cada log del request lo lleva sin tocar cada `log.info`.
+- Los `log.info(..., staff=staff.username)` y `admin=admin.username` de las rutas de 3.2 pasan a `**actor.log_fields()`: `{"staff": username}` o `{"token_id": ..., "token_name": ...}`.
+- Rechazos, con `log.warning` y sin secreto: token no encontrado (sin datos: puede ser basura), fuera de ventana (`token_id`), IP rechazada (`token_id` y la IP, que es de un servidor de la integracion), limite (`token_id`, `bucket`, una vez por ventana para no llenar el log), permiso faltante (`token_id`, permiso, ruta).
+- Telefono y Telegram siguen con `mask_phone` y `mask_telegram`.
+
+## 13. API para Velvet
+
+### 13.1 Catalogo
+
+`GET /organizations/{org_id}/api-tokens/catalog` (solo usuario, la misma regla que las rutas de tokens):
+
+```jsonc
+{
+  "permissions": [
+    { "key": "guests:edit", "resource": "guests", "level": "edit",
+      "implies": ["guests:read"], "requires": [], "grantable": true }
+  ],
+  "templates": [
+    { "key": "door_app", "permissions": ["meetups:read", "rsvps:edit", "guests:read", "bans:read"] }
+  ],
+  "limits": { "max_ip_entries": 20, "contact_max_days": 365 }
+}
+```
+
+- `grantable` es el tope del creador (8.1 regla 3) para quien pide el catalogo: Velvet deshabilita lo que no puede dar. Hoy siempre `true`.
+- Orden de `permissions`: el del catalogo, que es el de la grilla.
+- `{token_id:uuid}` en las rutas de tokens (`app/routers/api_tokens.py:147`, `:193`, `:230`) ya evita que `catalog` choque con un id.
+
+### 13.2 Crear y editar
+
+`POST /organizations/{org_id}/api-tokens`:
+
+```jsonc
+{
+  "name": "Puerta Alter",
+  "permissions": ["meetups:read", "rsvps:edit"],
+  "not_before": null,                      // opcional
+  "expires_at": "2027-03-01T00:00:00Z",    // opcional, como hoy
+  "ip_filter": { "in": ["203.0.113.7/32"], "not_in": [] }  // opcional; sin el, sin filtro
+}
+```
+
+`PATCH /organizations/{org_id}/api-tokens/{token_id:uuid}` suma `permissions` (la lista completa que queda, no un diff), `not_before` (`null` lo saca) e `ip_filter` (reemplaza las dos listas), a lo que ya acepta (`app/schemas/api_tokens.py:71-81`). Mismas validaciones que al crear, mas el tope del editor.
+
+Errores nuevos: 422 clave desconocida, `requires` faltante, CIDR invalido o con bits de host, mas de 20 entradas, ventana al reves, `contact:*` sin vencimiento o con mas de 365 dias; 403 tope del creador; 409 mas de 50 tokens.
+
+### 13.3 Respuesta
+
+`ApiToken` (`app/schemas/api_tokens.py:35`) suma, sin defaults:
+
+```jsonc
+{ "not_before": null, "ip_filter": { "in": [], "not_in": [] } }
+```
+
+`permissions` sale de `effective_permissions` filtrado a lo guardado (sin los `:read` implicitos), para que Velvet muestre lo que se eligio; la grilla marca los implicitos.
+
+### 13.4 OpenAPI
+
+- Ejemplos en `app/openapi_examples/api_tokens_examples.py` (catalogo, crear con restricciones, los 422 y 403 nuevos), combinados con `merge_error_responses`.
+- Cada ruta con token documenta el 403 de permiso, el 403 de otra org, el 403 de IP y el 429 (un `TOKEN_ERROR_RESPONSES` comun, combinado con `merge_error_responses`, nunca con `**`).
+- El esquema `ApiToken` (`app/core/deps.py:44`, `scheme_name="ApiToken"`) suma `description`: "API token de la org (`vnt_...`). Cada ruta dice que permiso pide."
+- `openapi.json` se regenera en cada PR de backend (leccion de reviews).
+
+## 14. Velvet
+
+### 14.1 Hoy
+
+`src/features/organizations/components/CreateApiTokenDialog.tsx` es un dialogo con nombre, una lista de checkboxes de `API_TOKEN_PERMISSIONS` (`src/features/organizations/lib/apiTokens.ts:9-12`, una sola entrada) y una fecha de vencimiento (`expiresAtFromDate`, `:33-37`, fin del dia local). Al crear muestra `ApiTokenSecretDialog`.
+
+### 14.2 Crear
+
+El dialogo pasa a un flujo de pasos (una pagina de ajustes de la org si no entra en un dialogo en el telefono):
+
+1. **Punto de partida**: las plantillas del catalogo (13.1) como tarjetas, y "Empezar de cero".
+2. **Permisos**: una grilla recurso x nivel. Cada fila es un recurso (agrupados: Meetups y puerta, Invitados, Solicitudes, Datos, Organizacion) y tiene un selector "Sin acceso / Leer / Editar". Los recursos sin `read` (`payments`, `merges`, `sync`) muestran "Leer" deshabilitado; los sin `edit` (`organization`, `events`, `stats`, `members`) muestran "Editar" deshabilitado. `registrations` tiene ademas un interruptor aparte "Crear desde el sitio". Elegir algo con `requires` prende lo que falta y lo dice en un texto chico (como la seccion de roles, 9.2 de su spec); el backend lo valida igual. Lo que no es `grantable` se ve deshabilitado con "No lo podes dar".
+3. **Restricciones**: listas "Permitir desde" y "Bloquear desde" con validacion de CIDR en el cliente y `/32` o `/128` automatico; "Valido desde" y "Vence" como fecha y hora local, mandadas en UTC, con la zona escrita al lado. `expiresAtFromDate` sigue para el caso de solo fecha; `notBeforeFromDate` es el inicio del dia local.
+4. **Resumen**: el nombre, la lista de permisos efectivos agrupada (los implicitos con "incluido por Editar"), las restricciones, y avisos: contacto ("Este token puede ver telefonos e Instagram de todos los invitados"), sin vencimiento, Editar sin filtro de IP. "Volver" y "Crear token".
+5. El `ApiTokenSecretDialog` de hoy.
+
+### 14.3 Lista y edicion
+
+- `ApiTokenRow` muestra los permisos como chips (los primeros tres y "+N"), el filtro de IP como "IP: 2 rangos", y la ventana.
+- "Editar" abre los pasos 2 a 4 con los datos del token. Guardar manda `PATCH` con todo.
+
+### 14.4 Tipos y textos
+
+- `npm run generate:api` despues de cada PR de backend. `ApiTokenPermission` sale del `openapi.json`.
+- `API_TOKEN_PERMISSIONS` (`src/features/organizations/lib/apiTokens.ts:9`) pasa a un objeto `satisfies Record<ApiTokenPermission, ...>` con el texto de cada uno: un permiso nuevo en el backend rompe el typecheck hasta sumar su texto.
+- Nombres y descripciones de recursos, niveles y plantillas en `src/lib/i18n`, en castellano y en ingles como el resto.
+- Las pantallas que muestran quien hizo un check-in, un pago, un veto o una decision muestran el nombre del token cuando `*_by` es `null` y `*_by_token` no.
+
+## 15. Tests
+
+### 15.1 Backend
+
+- **Guardianes del catalogo** (`tests/test_token_catalog.py`): cada `ApiTokenPermission` tiene spec; ningun valor empieza con `api_tokens`, `members:edit`, `roles` ni `push`; cada `requires` apunta a una clave existente; cada plantilla cumple `requires`; con roles, cada clave tiene `creator_needs` y las claves compartidas con `OrgPermission` tienen las mismas rutas.
+- **Tabla de rutas** (`tests/test_route_permissions.py`, 6.5): cada ruta con `{org_id}` esta en la tabla, con su dependencia y su `security` de OpenAPI.
+- **Un test por permiso de token**: un token con ese permiso (mas su cierre de `requires`) pasa en las rutas de ese permiso y recibe 403 en todas las demas rutas con token. Parametrizado sobre `TOKEN_PERMISSIONS`. Las rutas que solo cambian con contacto (`contact:*`) las cubre el recorrido de contacto.
+- **Solo usuario**: un token valido de la org recibe 401 en cada ruta `USER_ONLY` de la tabla (miembros, tokens, catalogo, `PATCH` org) y en `/auth/userinfo`, `/users/`, `/push/*`.
+- **Equivalencia para usuarios**: el recorrido de usuarios (STAFF, ADMIN, no miembro, SITE_ADMIN no miembro) da el mismo status y cuerpo antes y despues del cambio de dependencias. Si el spec de roles ya hizo su recorrido de equivalencia, se reusa; si no, este trabajo lo crea, en verde contra `main` en su primer commit.
+- **Contacto** (`tests/test_contact_visibility.py`): suma un recorrido con un token sin `contact:read` (todo `null`, `reason` redactado), otro con `contact:read` (todo visible), y la escritura: `PATCH guests/{id}` con `phone` y `guests:edit` sin `contact:edit` da `contact_admin_only`; con `contact:edit`, 200.
+- **Otra org**: un token de la org A en cada ruta de la org B, 403, sin contacto en ningun cuerpo.
+- **Escrituras con token**: check-in deja `checked_in_by_id` nulo y `checked_in_by_token_id` con el token, y el `EventLog` con `actor_token_id`; deshacer limpia las dos; lo mismo para pago, veto, aprobar, rechazar, contactado. La fusion copia `paid_by_token_id`. El upsert de sync no pisa las columnas nuevas.
+- **Estadisticas de operacion**: los check-ins de un token salen en su propia fila, con el nombre del token.
+- **IP**: `in` vacio pasa; `in` con la IP pasa; fuera de `in`, 403; dentro de `in` y de `not_in`, 403; IPv6; header configurado y ausente con filtro, 403, sin filtro, 200; verify ignora el filtro. Con `client_ip_header` en `CF-Connecting-IP` se lee el header y no `request.client.host`.
+- **Ventana**: antes de `not_before`, 401 (tambien verify); despues, 200; `not_before >= expires_at`, 422.
+- **Validacion**: CIDR con bits de host, mas de 20 entradas, clave desconocida, `requires` faltante, `contact:*` sin vencimiento o a mas de 365 dias, 51 tokens: cada uno su status.
+- **Tope del creador**: test del service con un editor ficticio sin un `OrgPermission` (como el de escalada del spec de roles); por ruta, ADMIN y SITE_ADMIN pueden dar todo.
+- **Limite**: el request 1201 de una ventana da 429 con `Retry-After`; la ventana siguiente vuelve a 200; el cupo `external` corta antes en una ruta externa y no en una comun; un rechazo por IP no cuenta; los headers `Ratelimit` y `Ratelimit-Policy` estan. Los cupos se bajan con `get_settings` overrideado para no hacer 1200 requests.
+- **Concurrencia del contador**: dos conexiones de `test_engine` incrementan la misma ventana y el resultado es 2 (el upsert es atomico).
+- **Token del sitio sin cambios**: un token con solo `registrations:create`, sembrado con la forma vieja antes de la migracion (`run_downgrades_after`, `tests/migration_helpers.py`), sigue creando solicitudes despues de `alembic upgrade head`, y verify da 200. El cuerpo de `GET api-tokens` lo muestra con `not_before: null` e `ip_filter` vacio.
+- **Migracion**: upgrade y downgrade; el downgrade falla con un token con claves nuevas; `compare_metadata` sin drift propio (trap de migraciones de `CLAUDE.md`); la cadena real en una base descartable.
+- **Logs**: con `structlog.testing.capture_logs`, ningun evento de un request con token contiene el secreto ni el header.
+- **Una autenticacion por request**: un listener `before_cursor_execute` sobre `session.connection()` cuenta las consultas a `api_tokens` en una ruta con `contact_scope` y permiso: una de busqueda, como mucho una de `last_used_at`.
+- Los tests que comparan cuerpos exactos se actualizan por los campos nuevos (`ApiToken`, `CheckInResponse`, `PaymentResponse`, vetos, solicitudes). Suite completa antes de cada commit.
+
+### 15.2 Velvet
+
+- Unit de la grilla: `requires` prende lo que falta, apagar algo requerido apaga lo que depende, los implicitos se marcan, `grantable: false` deshabilita.
+- Unit de CIDR: `/32` automatico, IPv6, bits de host.
+- Cypress de componente: cada plantilla llena la grilla; el resumen muestra los avisos de contacto, sin vencimiento y Editar sin IP; crear manda el cuerpo exacto; editar manda el `PATCH` completo.
+- Cypress de `ApiTokenRow` con permisos, IP y ventana.
+- Los componentes que muestran `checked_in_by`, `paid_by`, `banned_by` y `decided_by` con un actor token.
+
+## 16. Fuera de alcance
+
+- Recursos dentro de la org (un token solo para un meetup), como las zonas de Cloudflare.
+- Tokens de usuario (que actuan como una persona) o de varias orgs.
+- Que un token gestione tokens, miembros o roles.
+- Limite de requests para usuarios con JWT.
+- Filtro `actor_token_id` en `GET events/`.
+- Reevaluar el tope del creador en cada request o deshabilitar tokens cuando su creador pierde permisos (ver 18.4).
+- Pestanas JSON y Terraform en el resumen; URLs de plantilla.
+- Avisar por push o mail cuando un token esta por vencer.
+
+## 17. Entrega en PRs chicos
+
+Cada PR de backend se deploya antes del PR de Velvet que lo usa, y deja todo funcionando solo. El token del sitio sigue andando en todos.
+
+| PR | Repo | Que | Cambia comportamiento |
+|----|------|-----|-----------------------|
+| A | backend | Catalogo nuevo en `app/core/token_permissions.py` (enum, specs, `effective_permissions`, plantillas, guardianes); migracion de 5.1, 5.3 y 5.4 juntas (una sola revision); `not_before`, `ip_filter` y validaciones en crear y `PATCH`; `GET .../api-tokens/catalog`; tope del creador; IP y ventana en la rama token; `client_ip_header` en settings y en el compose; eventos de 11 para gestion; logs de 12. Ninguna ruta nueva acepta tokens todavia | si: tokens con permisos nuevos se pueden crear (sin rutas que los usen) y restringir |
+| B | backend | Contador y cupos de 10, headers | si: limite para tokens |
+| C | backend | `get_request_principal`, `require_org_access`, `contact_scope` por principal, `contact_scope_user`, `stats_scope`, `ActorRef`; todas las **lecturas** de 3.2 aceptan tokens (`*:read`, `contact:read`); tabla de rutas de 6.5. Primer commit: recorrido de equivalencia de usuarios en verde contra el codigo viejo | si: tokens de lectura |
+| D | backend | Todas las **escrituras** de 3.2 aceptan tokens; columnas `*_token_id` en uso; respuestas con `*_by_token`; estadisticas de operacion; regla 2 de `CLAUDE.md` actualizada | si: tokens de escritura |
+| E | velvet | Tipos, grilla, plantillas, restricciones, resumen, edicion, actores token en las pantallas | si |
+| F | backend | Docs: esta seccion de integraciones en el README, y el cambio de 7.2 y 12 del spec de roles (7.3) | no |
+
+- El PR A tiene toda la migracion para que haya una sola revision y un solo downgrade. Las columnas `*_token_id` no se escriben hasta el PR D.
+- Velvet necesita `generate:api` despues de A (campos nuevos en `ApiToken`) y despues de D (`checked_in_by` nullable): un `openapi.json` viejo rompe el PR de Velvet (leccion de reviews).
+- Rollback de C o D: no toca la base; los tokens con permisos nuevos dejan de servir en esas rutas (401) y nada mas. Rollback de A: hace falta el downgrade con la imagen nueva, que falla si hay tokens con claves nuevas (5.5): el runbook dice deshabilitarlos o borrarlos antes.
+- Orden con los PR de roles: ver 7.3. Numero de migracion: la que se mergea segunda toma el siguiente numero libre y ajusta `down_revision`.
+
+## 18. Decisiones que el owner tiene que confirmar
+
+Cada una con el default recomendado. Si no se dice nada, se implementa el default.
+
+1. **Catalogos separados con puente (7.1)**. Default: si, dos enums (`OrgPermission` para roles, `ApiTokenPermission` para tokens), con `creator_needs` como puente y las claves compartidas con el mismo significado. Alternativa: un solo catalogo con niveles, que cambia el spec de roles.
+2. **Tamano del catalogo (4.2)**: 22 claves en 15 recursos, con `merges`, `contact`, `sync` y `payments` como recursos propios. Default: asi. Alternativa: juntar `merges` en `guests:edit` y `sync` en `meetups:edit` (18 claves).
+3. **Contacto separado en Read y Edit para tokens (4.4)**, aunque en roles es un solo permiso. Default: si.
+4. **El tope del creador se evalua al crear y editar, no en cada request (8.1)**: el token sigue si su creador se va o pierde permisos, como Cloudflare. Default: si. Alternativa: deshabilitar los tokens de un creador cuando pierde lo que dio.
+5. **Vencimiento obligatorio para tokens con `contact:*`, a lo sumo 365 dias (8.2)**. Default: si. Alternativa: solo un aviso en el resumen.
+6. **IP real desde `CF-Connecting-IP` (9.1)**, confiando en que la app solo se alcanza por el tunel. Default: si, con `client_ip_header` en el compose.
+7. **Cupos de requests (10.1)**: 1200 cada 5 minutos general y 30 cada 5 minutos para rutas que llaman a Mazmo, clima o geocoding, el token del sitio incluido. Default: asi, ajustables por setting.
+8. **Escrituras con token guardan el token en columnas propias (5.3)** y las respuestas pasan `checked_in_by`, `paid_by` y similares a nullable. Default: si. Alternativa: dejar las escrituras de puerta y cobro solo para usuarios.
+9. **`GET /api-tokens/verify` ignora el filtro de IP y respeta la ventana (9.1, 9.2)**, como Cloudflare. Default: si.
+10. **Limite de 50 tokens por org y 20 entradas por lista de IP (5.2)**. Default: si.
+11. **Orden: PR 1 y 2 de roles antes que el PR C de este trabajo (7.3)**. Los PR A y B pueden ir antes que roles. Default: si.
+12. **Editar permisos de un token existente con `PATCH` (13.2)**, como Cloudflare, en vez de obligar a crear otro. Default: si, con evento que nombra lo que se dio y se saco.
+13. **Ninguna plantilla de lectura trae contacto ni miembros (4.5)**. Default: si.
+
+## 19. Dudas abiertas
+
+- Si el Worker del sitio llama a la API con una IP estable, la plantilla del sitio podria sugerir filtro de IP. No esta verificado; por ahora la plantilla va sin IP.
+- Si algun dia `api_tokens:manage` se abre a otros roles, Cloudflare deja que esos miembros vean solo los tokens que crearon (`/changelog/post/2026-10-01-account-api-token-provisioning/`). Aca no hace falta mientras sea solo de ADMIN.
