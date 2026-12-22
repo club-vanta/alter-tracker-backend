@@ -137,7 +137,7 @@ guest = get_guest_in_org_or_404(session, org_id, guest_id)
 ### Telefonos, lock por org e integraciones
 
 - Un telefono se normaliza solo con `normalize_phone` (`app/services/phone.py`: E.164, moviles argentinos siempre `+549...`) y se loguea o se escribe en un `reason` solo con `mask_phone`.
-- Toda escritura que puede chocar con una fusion o una sincronizacion de la misma org (`_sync_rsvps`, la fusion de guests, la aprobacion de una solicitud, un cambio de telefono) empieza con `lock_org(session, org_id)` (`app/services/org_lock.py`, advisory lock de transaccion) y hace un solo commit, que lo suelta.
+- Toda escritura que puede chocar con una fusion o una sincronizacion de la misma org (`_sync_rsvps`, la fusion de guests, la aprobacion de una solicitud, un cambio de telefono, el alta o el cambio de rol de un miembro) empieza con `lock_org(session, org_id)` (`app/services/org_lock.py`, advisory lock de transaccion) y hace un solo commit, que lo suelta.
 - Las rutas de integraciones (`/integrations/...`, `/api-tokens/verify`) se autentican con `require_token_permission(...)` o `get_token_principal`, nunca con `get_current_user`. Un API token no pasa por ninguna ruta con JWT.
 
 ### Datos de contacto
@@ -150,7 +150,8 @@ guest = get_guest_in_org_or_404(session, org_id, guest_id)
 - El despachador de avisos de solicitudes nuevas vive en el `lifespan` (`app/jobs/push_dispatcher.py`, logica en `app/services/push_dispatch.py`) y solo arranca con claves VAPID validas: los tests y un entorno sin claves no lo corren.
 - Excepcion a "Mensajes de error": en las rutas `/push` el `detail` es un codigo corto para Velvet (`push_disabled`, `push_not_eligible`, `push_endpoint_taken`, `unsupported_push_service`), no una frase "Cannot X:". Velvet se construye contra esos codigos exactos: no cambiarlos.
 - El despachador toma el meetup `FOR SHARE` antes de cualquiera de sus solicitudes y hace un commit por meetup (con el advisory lock tomado de nuevo): finalizar toma el meetup `FOR UPDATE` y despues sus solicitudes, y una fusion de guests actualiza solicitudes de varios meetups en un solo UPDATE. Una transaccion que sostenga filas de dos meetups, o las filas antes que el meetup, puede dar deadlock.
-- Quien recibe y quien puede suscribirse lo decide `app/services/org_admins.py`, en un solo lugar.
+- Quien recibe y quien puede suscribirse lo decide `app/services/org_roles.py` (miembro real con el rol de sistema ADMIN), en un solo lugar.
+- El rol de un miembro es `user_organizations.role_id` -> `org_roles` (`system_key` ADMIN o STAFF, o un rol propio). La columna vieja `user_organizations.role` sigue en la base, nullable y sin uso, hasta el PR 6 de roles: no esta en el modelo y nada la lee ni la escribe. Una org nueva necesita `ensure_system_roles` en el mismo commit.
 - El texto del push es ASCII y nunca lleva telefono, Instagram, Telegram ni alias. Nunca loguear el endpoint de una suscripcion (es una URL de capacidad): `endpoint_host`.
 
 ### HTTP status codes

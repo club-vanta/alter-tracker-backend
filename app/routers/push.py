@@ -27,7 +27,7 @@ from app.openapi_examples.push_examples import (
     PUT_SUBSCRIPTION_RESPONSES,
 )
 from app.schemas import PushConfigPublic, PushSubscriptionDelete, PushSubscriptionUpsert
-from app.services.org_admins import user_admin_org_ids
+from app.services.org_roles import user_admin_org_ids
 from app.services.push import (
     VapidConfig,
     delete_subscription,

@@ -26,7 +26,7 @@ class OrgMembershipPublic(BaseModel):
     @classmethod
     def _flatten_org(cls, data: Any) -> Any:
         if hasattr(data, "org"):
-            return {"org_id": data.org_id, "org_name": data.org.name, "role": data.role}
+            return {"org_id": data.org_id, "org_name": data.org.name, "role": data.role_row.legacy_role}
         return data
 
 

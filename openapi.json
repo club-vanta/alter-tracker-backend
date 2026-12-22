@@ -17681,7 +17681,7 @@
           "SITE_ADMIN"
         ],
         "title": "PossibleRoles",
-        "description": "Global roles stored in user_roles / users.role_id.\n\nUSER:       Regular approved account. Actual capabilities come from\n            user_organizations.role (per-org STAFF or ADMIN).\nSITE_ADMIN: Superadmin. Bypasses all org membership checks, can create\n            and manage organizations."
+        "description": "Global roles stored in user_roles / users.role_id.\n\nUSER:       Regular approved account. Actual capabilities come from\n            the member's org role (user_organizations.role_id).\nSITE_ADMIN: Superadmin. Bypasses all org membership checks, can create\n            and manage organizations."
       },
       "PublicAlter": {
         "properties": {

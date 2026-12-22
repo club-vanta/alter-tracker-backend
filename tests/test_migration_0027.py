@@ -22,8 +22,14 @@ from sqlmodel import Session, SQLModel
 
 from app.core.alembic_filters import include_object
 from app.models.models import OrgRole, User
-from tests.conftest import make_meetup, make_org, make_org_member, make_user
-from tests.migration_helpers import load_migration, run_downgrades_after, run_upgrades_after
+from tests.conftest import make_meetup, make_user
+from tests.migration_helpers import (
+    load_migration,
+    make_member_pre_roles,
+    make_org_pre_roles,
+    run_downgrades_after,
+    run_upgrades_after,
+)
 
 T0 = datetime(2026, 1, 10, 22, 0, tzinfo=UTC)
 COPY_REASON = "Split from a shared guest when guests became per organization"
@@ -156,12 +162,12 @@ def _profile(session: Session, guest_id: uuid.UUID, age: int) -> None:
 
 def _seed_old_shape(session: Session) -> dict[str, Any]:
     """Seed the pre-0027 shape described in the task: two orgs, one shared guest, one orphan."""
-    org_a = make_org(session, name="Org A", slug="org-a")
-    org_b = make_org(session, name="Org B", slug="org-b")
+    org_a = make_org_pre_roles(session, name="Org A", slug="org-a")
+    org_b = make_org_pre_roles(session, name="Org B", slug="org-b")
     staff_a = make_user(session, username="staff_a")
     staff_b = make_user(session, username="staff_b")
-    make_org_member(session, org=org_a, user=staff_a, role=OrgRole.STAFF)
-    make_org_member(session, org=org_b, user=staff_b, role=OrgRole.STAFF)
+    make_member_pre_roles(session, org=org_a, user=staff_a, role=OrgRole.STAFF)
+    make_member_pre_roles(session, org=org_b, user=staff_b, role=OrgRole.STAFF)
     m_a = make_meetup(session, org=org_a, mazmo_meetup_url="https://mazmo.net/a/1", date=T0, is_finalized=True)
     m_b = make_meetup(session, org=org_b, mazmo_meetup_url="https://mazmo.net/b/1", date=T0 + timedelta(days=30))
 
@@ -253,10 +259,10 @@ def _seed_old_shape(session: Session) -> dict[str, Any]:
     # `triple`: guest of A (oldest), B and C. staff_bc is a member of B and C
     # only, so a null-org event of theirs is ambiguous and stays in A, where
     # they are foreign. Their CHECK_IN in A already had an org.
-    org_c = make_org(session, name="Org C", slug="org-c")
+    org_c = make_org_pre_roles(session, name="Org C", slug="org-c")
     staff_bc = make_user(session, username="staff_bc")
-    make_org_member(session, org=org_b, user=staff_bc, role=OrgRole.STAFF)
-    make_org_member(session, org=org_c, user=staff_bc, role=OrgRole.STAFF)
+    make_member_pre_roles(session, org=org_b, user=staff_bc, role=OrgRole.STAFF)
+    make_member_pre_roles(session, org=org_c, user=staff_bc, role=OrgRole.STAFF)
     m_c = make_meetup(session, org=org_c, mazmo_meetup_url="https://mazmo.net/c/1", date=T0 + timedelta(days=40))
     triple = _guest(session, "Triple", 902)
     _rsvp(

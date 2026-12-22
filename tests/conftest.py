@@ -49,6 +49,7 @@ from app.models.models import (
     OrganizationBan,
     OrgApiToken,
     OrgRole,
+    OrgRoleRow,
     PossibleRoles,
     PushSubscription,
     RegistrationRequest,
@@ -61,6 +62,7 @@ from app.schemas import MazmoAvatarEntry
 from app.services.api_tokens import generate_secret, hash_secret
 from app.services.mazmo import MazmoUserWithId
 from app.services.mazmo_event import MazmoEventDetails
+from app.services.org_roles import ensure_system_roles, get_system_role
 
 settings = get_settings()
 
@@ -305,6 +307,7 @@ def make_org(
     session.add(org)
     session.flush()
     session.refresh(org)
+    ensure_system_roles(session, org.id)
     return org
 
 
@@ -313,13 +316,14 @@ def make_org_member(
     *,
     org: Organization,
     user: User,
-    role: OrgRole = OrgRole.STAFF,
+    role: OrgRole | OrgRoleRow = OrgRole.STAFF,
 ) -> UserOrganization:
-    """Helper to add a user as a member of an organization."""
+    """Helper to add a user as a member of an organization, with a system role or a role row of that org."""
+    role_row = role if isinstance(role, OrgRoleRow) else get_system_role(session, org.id, role)
     membership = UserOrganization(
         user_id=user.id,
         org_id=org.id,
-        role=role,
+        role_id=role_row.id,
     )
     session.add(membership)
     session.flush()
