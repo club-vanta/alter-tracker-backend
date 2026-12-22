@@ -5,10 +5,10 @@ Every org gets its two system roles, Admin and Staff, and every member points
 at one of them through role_id, filled from the old role column. Staff gets the
 three permissions every member had before roles, so nobody gains or loses access.
 
-The old role column stays, nullable and unused: the old image may still read it
-until compose replaces the app container, and roles PR 6 drops it (expand and
-contract). The downgrade rebuilds it from system_key for every row, because the
-value left in the column may be stale (an ADMIN moved to STAFF by role_id only).
+The old role column stays, nullable and unused, and roles PR 6 drops it
+(expand and contract): a rollback only needs this downgrade, never a restore.
+The downgrade rebuilds it from system_key for every row, because the value left
+in the column may be stale (an ADMIN moved to STAFF by role_id only).
 
 Revision ID: 0035
 Revises: 0034

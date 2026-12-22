@@ -589,6 +589,60 @@ def test_update_member_role_waits_for_org_lock(
     assert _membership(session, org, staff_user).role_id == get_system_role(session, org.id, OrgRole.STAFF).id
 
 
+def test_org_admin_who_demotes_themselves_loses_admin_access(
+    client: TestClient, org_admin_headers: dict, session: Session, staff_user: User, org: Organization
+):
+    """
+    Verify that an org admin moving their own membership to STAFF is STAFF on the next request.
+
+    WHY: Their membership was loaded with its role by get_org_admin in the same request;
+    the new role_id must win over that loaded role.
+    """
+    resp = client.patch(
+        f"/organizations/{org.id}/members/{staff_user.id}", json={"role": "STAFF"}, headers=org_admin_headers
+    )
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert _membership(session, org, staff_user).role_id == get_system_role(session, org.id, OrgRole.STAFF).id
+    again = client.get(f"/organizations/{org.id}/members", headers=org_admin_headers)
+    assert again.status_code == status.HTTP_403_FORBIDDEN
+
+
+def _custom_role_member(session: Session, org: Organization, user: User) -> None:
+    """user is a member of org with a custom role (no system_key) that stores some permissions."""
+    role = OrgRoleRow(org_id=org.id, name="Caja", permissions=["payments:manage", "guests:contact"])
+    session.add(role)
+    session.flush()
+    make_org_member(session, org=org, user=user, role=role)
+
+
+def test_custom_role_is_not_org_admin(client: TestClient, session: Session, staff_user: User, org: Organization):
+    """
+    Verify that a member whose role is not the ADMIN system role gets 403 on an admin route.
+
+    WHY: Until PR 2 checks permissions, only system_key ADMIN is admin; a custom role must not pass as one.
+    """
+    _custom_role_member(session, org, staff_user)
+    headers = get_auth_headers(client, "staff", "a-very-secure-passphrase")
+
+    resp = client.get(f"/organizations/{org.id}/members", headers=headers)
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_custom_role_shows_as_staff_in_members_and_userinfo(
+    client: TestClient, admin_headers: dict, session: Session, staff_user: User, org: Organization
+):
+    """WHY: The legacy role field only knows ADMIN and STAFF, and a role other than ADMIN is STAFF (spec 4.2)."""
+    _custom_role_member(session, org, staff_user)
+
+    members = client.get(f"/organizations/{org.id}/members", headers=admin_headers).json()["members"]
+    userinfo = client.get("/auth/userinfo", headers=get_auth_headers(client, "staff", "a-very-secure-passphrase"))
+
+    assert [(m["username"], m["role"]) for m in members] == [("staff", "STAFF")]
+    assert [(m["org_id"], m["role"]) for m in userinfo.json()["org_memberships"]] == [(str(org.id), "STAFF")]
+
+
 class TestRemoveOrgMember:
     """Tests for DELETE /organizations/{org_id}/members/{user_id}."""
 

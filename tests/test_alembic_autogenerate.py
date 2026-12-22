@@ -47,8 +47,8 @@ def _removes_role_column(diff: list[Any]) -> bool:
 
 def test_autogenerate_does_not_drop_the_unused_role_column(session: Session):
     """
-    WHY: The old image reads user_organizations.role until compose replaces it; dropping it is roles PR 6,
-    not an incidental autogenerate. The model has no such column on purpose.
+    WHY: Dropping user_organizations.role is roles PR 6 (expand and contract), not an incidental autogenerate.
+    The model has no such column on purpose.
     """
     migration = load_migration("0035")
     with Operations.context(MigrationContext.configure(session.connection())):
