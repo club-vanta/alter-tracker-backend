@@ -13,6 +13,7 @@ import pytest
 from fastapi import HTTPException, Request, status
 from fastapi.testclient import TestClient
 from sqlmodel import Session
+from structlog.testing import capture_logs
 
 from app.core.deps import require_token_permission
 from app.models.models import ApiTokenPermission, Organization, OrgApiToken, User
@@ -192,3 +193,20 @@ def test_jwt_routes_reject_api_token(client: TestClient, session: Session, org: 
 
     assert guests.status_code == status.HTTP_401_UNAUTHORIZED
     assert meetups.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+def test_verify_warns_about_stored_permissions_without_effect(
+    client: TestClient, session: Session, org: Organization, admin_user: User
+):
+    """
+    Verify that a token with payments:edit but no rsvps:read logs a warning naming the dropped key.
+
+    WHY: A key without its requires grants nothing; the log is how an admin learns the token is wrong.
+    """
+    _, secret = make_api_token(session, org=org, created_by=admin_user, permissions=("payments:edit",))
+
+    with capture_logs() as logs:
+        assert _verify(client, secret).status_code == status.HTTP_200_OK
+
+    dropped = [entry for entry in logs if entry["event"] == "API token permissions without effect, ignored"]
+    assert [entry["permissions"] for entry in dropped] == [["payments:edit"]]

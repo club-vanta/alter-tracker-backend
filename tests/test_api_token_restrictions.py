@@ -384,3 +384,11 @@ def test_route_logs_carry_the_token_and_never_the_secret(
 def test_settings_default_reads_no_client_ip_header():
     """WHY: Dev and tests use the TCP peer; production sets CF-Connecting-IP in docker-compose.yml."""
     assert Settings.model_fields["client_ip_header"].default is None
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("", None), ("  ", None), ("CF-Connecting-IP", "CF-Connecting-IP")])
+def test_settings_read_a_blank_client_ip_header_as_unset(raw: str, expected: str | None):
+    """WHY: docker compose passes "" for an empty variable, which must mean the TCP peer, not a header named ""."""
+    settings = Settings.model_validate({**get_settings().model_dump(), "client_ip_header": raw})
+
+    assert settings.client_ip_header == expected

@@ -3,16 +3,21 @@ Managing tokens with the new catalog (token scopes spec 8, 11 and 13): restricti
 and PATCH, the rules on the resulting token, the creator cap, the limit, events and the catalog.
 """
 
+import uuid
+from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
-from fastapi import status
+from fastapi import Depends, status
 from fastapi.testclient import TestClient
 from sqlmodel import Session, col, select
 
+from app.core.deps import OrgAccess, get_approved_user, get_org_access, resolve_org_access
 from app.core.permissions import OrgPermission
 from app.core.token_permissions import MAX_TOKENS_PER_ORG, TOKEN_PERMISSIONS, ApiTokenPermission
+from app.main import app
 from app.models.models import EventLog, EventType, Organization, OrgApiToken, User
 from app.services.api_token_admin import (
     CreatorCapError,
@@ -517,3 +522,52 @@ def test_create_rejects_an_ipv6_zone_index(client: TestClient, org_admin_headers
 
     assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
     assert "zone index" in resp.text
+
+
+@pytest.fixture
+def without_meetup_permissions(session: Session) -> Iterator[None]:
+    """The caller's org access without meetups:import and meetups:manage, as a role that lacks them would give."""
+
+    def access(org_id: uuid.UUID, current_user: Annotated[User, Depends(get_approved_user)]) -> OrgAccess:
+        full = resolve_org_access(session, current_user, org_id)
+        return replace(
+            full, permissions=full.permissions - {OrgPermission.MEETUPS_IMPORT, OrgPermission.MEETUPS_MANAGE}
+        )
+
+    app.dependency_overrides[get_org_access] = access
+    yield
+    del app.dependency_overrides[get_org_access]
+
+
+def test_create_returns_403_when_the_creator_lacks_what_the_token_grants(
+    client: TestClient, org_admin_headers: dict, org: Organization, without_meetup_permissions: None
+):
+    """
+    Verify that a token manager without meetups:manage gets 403 creating a meetups:edit token.
+
+    WHY: Managing tokens must not be a way to get permissions the member does not have (spec 8.1).
+    """
+    resp = client.post(_url(org), json={"name": "T", "permissions": ["meetups:edit"]}, headers=org_admin_headers)
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN
+    assert "Cannot grant 'meetups:edit'" in resp.text
+
+
+def test_roll_returns_403_when_the_editor_lacks_what_the_token_grants(
+    client: TestClient,
+    session: Session,
+    org_admin_headers: dict,
+    org: Organization,
+    admin_user: User,
+    without_meetup_permissions: None,
+):
+    """
+    Verify that rolling a meetups:edit token as a member without meetups:manage returns 403.
+
+    WHY: A new secret puts the whole token in the hands of the caller (spec 8.1 rule 6).
+    """
+    token, _ = make_api_token(session, org=org, created_by=admin_user, permissions=("meetups:edit",))
+    resp = client.post(_url(org, str(token.id), "/roll"), json={"grace_seconds": 0}, headers=org_admin_headers)
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN
+    assert "Cannot grant 'meetups:edit'" in resp.text
