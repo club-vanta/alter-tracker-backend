@@ -766,6 +766,7 @@ Cada una con el default recomendado. Si no se dice nada, se implementa el defaul
 14. **`registrations:edit` pide `contact:edit`, y este `guests:edit` (4.3)**: un bot que revisa solicitudes puede tambien crear y editar invitados y su contacto. Es lo que hace falta para que aprobar (que crea invitados y escribe Telegram) no sea una excepcion a "solo `contact:edit` escribe contacto". Con roles, quien tiene `registrations:review` sin `guests:edit` no puede crear ese token. Default: si. Alternativa: `registrations:edit` pide solo `contact:read` y se acepta la excepcion.
 15. **Redactar el telefono del motivo de veto en el 409 de desvincular tambien para STAFF (8.2)**: hoy un STAFF lo ve. Default: si, es cerrar una fuga. Alternativa: redactar solo para tokens.
 16. **Patron de telefonos mas amplio en texto libre (8.2)**, para todos los que no ven contacto, STAFF incluido: oculta tambien telefonos con espacios y guiones, y puede ocultar de mas algun numero largo que no sea un telefono. Default: si. Alternativa: para un token sin `contact:read`, los `reason` escritos a mano salen en `null`.
+17. **`registrations:create` es exclusivo (4.2)**: un token con esa clave no puede tener ninguna otra, para que no sirva de oraculo de telefonos (crear una solicitud y leer sus `signals`). Default: si. Alternativa: permitir combinarla y aceptar el oraculo, que un STAFF ya tiene por el formulario publico.
 
 ## 19. Dudas abiertas
 
