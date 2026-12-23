@@ -8,9 +8,13 @@ forbids the caller. It was written green against the code before per-org roles,
 so it proves that moving the checks to permissions changed nobody's access.
 """
 
+import json
+import os
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -395,7 +399,8 @@ class World:
             org=org,
             name="Con entrada",
             mazmo_meetup_url="https://mazmo.net/test-community/con-entrada-321",
-            date=soon,
+            # An hour later: lists ordered by date must not depend on ties in the snapshot.
+            date=soon + timedelta(hours=1),
             requires_payment=True,
         )
         make_rsvp(session, meetup=self.paid, guest=self.guest)
@@ -439,6 +444,19 @@ class World:
             **{name: str(request.id) for name, request in self.requests.items()},
         }
 
+    def names(self, actor: Actor) -> dict[str, str]:
+        """Each id the walk knows, mapped to a stable name for the snapshot."""
+        users = {f"user:{a.value}": str(user.id) for a, user in self.users.items()}
+        return {value: f"<{name}>" for name, value in {**self.ids(actor), **users}.items() if name != "me"}
+
+    def snapshot_entry(self, call: Call, response: Response, actor: Actor) -> dict[str, Any]:
+        body = response.json() if response.content else None
+        return {
+            "call": f"{call.method} {call.path}",
+            "status": response.status_code,
+            "body": _normalize(body, self.names(actor)),
+        }
+
     def headers(self, actor: Actor) -> dict[str, str]:
         return get_auth_headers(self.client, self.users[actor].username, PASSWORD)
 
@@ -456,6 +474,94 @@ def _fill(value: Any, ids: dict[str, str]) -> Any:
 
 def _describe(response: Response) -> str:
     return f"{response.request.method} {response.request.url.path} -> {response.status_code} {response.text[:200]}"
+
+
+# -- Body snapshot --
+#
+# Recorded on the code before API tokens reached org routes (token scopes PR B), with
+# UPDATE_ROUTE_WALK_SNAPSHOT=1. Never re-record it to make a refactor pass: a difference
+# is a change of what a user reads.
+
+SNAPSHOT_PATH = Path(__file__).parent / "snapshots" / "route_walk.json"
+# Keys that only describe an API token actor (token scopes spec 15.1): when the snapshot
+# lacks one, it is new and not compared. A key the snapshot has is always compared.
+NEW_TOKEN_KEYS = frozenset(
+    {
+        "checked_in_by_token",
+        "paid_by_token",
+        "banned_by_token",
+        "decided_by_token",
+        "contacted_by_token",
+        "actor_token",
+        "token_id",
+        "token_name",
+        "actor_token_id",
+        "actor_token_name",
+    }
+)
+# Kept as they are: stable across runs.
+_EXACT_INT_KEYS = frozenset({"mazmo_user_id"})
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_DATETIME = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?")
+_SECRET = re.compile(r"vnt_[0-9A-Za-z]{46}")
+# A user named in a reason or a detail: "User 'changed' (id=13)". Only user ids appear so.
+_USER_ID_IN_TEXT = re.compile(r"\bid=(\d+)\b")
+
+
+def _normalize(value: Any, names: dict[str, str]) -> Any:
+    """The body with what changes between runs (ids, times, secrets) replaced by stable names."""
+    if isinstance(value, dict):
+        user_like = "username" in value
+        return {
+            key: _normalize_int(key, item, names, user_like) if isinstance(item, int) else _normalize(item, names)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_normalize(item, names) for item in value]
+    if isinstance(value, str):
+        text = _SECRET.sub("<secret>", value)
+        text = _UUID.sub(lambda m: names.get(m.group(0), "<uuid>"), text)
+        text = _USER_ID_IN_TEXT.sub(lambda m: "id=" + names.get(m.group(1), "<int>"), text)
+        return _DATETIME.sub("<datetime>", text)
+    return value
+
+
+def _normalize_int(key: str, value: int, names: dict[str, str], user_like: bool) -> Any:
+    """An autoincrement id: a user's (an *_id, or the id of an object with a username) by name, others as <int>."""
+    if isinstance(value, bool) or key in _EXACT_INT_KEYS or not (key == "id" or key.endswith("_id")):
+        return value
+    if key == "id" and not user_like:
+        return "<int>"
+    return names.get(str(value), "<int>")
+
+
+def _compare_with_snapshot(actor: Actor, seen: list[dict[str, Any]]) -> None:
+    recorded: dict[str, Any] = json.loads(SNAPSHOT_PATH.read_text()) if SNAPSHOT_PATH.exists() else {}
+    if os.environ.get("UPDATE_ROUTE_WALK_SNAPSHOT") == "1":
+        recorded[actor.value] = seen
+        SNAPSHOT_PATH.parent.mkdir(exist_ok=True)
+        SNAPSHOT_PATH.write_text(json.dumps(recorded, indent=1, sort_keys=True, ensure_ascii=True) + "\n")
+        return
+    expected = recorded[actor.value]
+    differences = [
+        f"{now['call']}: recorded {json.dumps(then)[:300]}, now {json.dumps(now)[:300]}"
+        for then, now in zip(expected, seen, strict=True)
+        if then != _without_new_token_keys(then, now)
+    ]
+    assert differences == []
+
+
+def _without_new_token_keys(then: Any, now: Any) -> Any:
+    """now without the NEW_TOKEN_KEYS that then (the snapshot) does not have, at any depth."""
+    if isinstance(then, dict) and isinstance(now, dict):
+        return {
+            key: _without_new_token_keys(then.get(key), item)
+            for key, item in now.items()
+            if key in then or key not in NEW_TOKEN_KEYS
+        }
+    if isinstance(then, list) and isinstance(now, list):
+        return [_without_new_token_keys(a, b) for a, b in zip(then, now, strict=False)] + now[len(then) :]
+    return now
 
 
 @pytest.fixture
@@ -492,14 +598,19 @@ def test_every_org_route_is_walked():
 def test_walk_matches_todays_rules(world: World, actor: Actor):
     """
     Verify that every org route answers 403 exactly where today's rule forbids the caller,
-    and every status is the one recorded before per-org roles.
+    every status is the one recorded before per-org roles, and every body is the one
+    recorded before API tokens reached org routes.
 
-    WHY: moving the checks to per-org permissions must not change anybody's access (roles spec 10.1).
+    WHY: moving the checks to per-org permissions, and then to a dependency that also takes
+    API tokens, must not change anybody's access nor what they read (roles spec 10.1,
+    token scopes spec 15.1).
     """
     headers = world.headers(actor)
     mismatches: list[str] = []
+    seen: list[dict[str, Any]] = []
     for call, expected in zip(CALLS, EXPECTED_STATUSES, strict=True):
         response = world.call(call, actor, headers)
+        seen.append(world.snapshot_entry(call, response, actor))
         forbidden = call.rule in FORBIDDEN[actor]
         if forbidden and response.status_code != status.HTTP_403_FORBIDDEN:
             mismatches.append(f"expected 403: {_describe(response)}")
@@ -509,31 +620,37 @@ def test_walk_matches_todays_rules(world: World, actor: Actor):
             mismatches.append(f"expected {expected[list(Actor).index(actor)]}: {_describe(response)}")
 
     assert mismatches == []
+    _compare_with_snapshot(actor, seen)
 
 
-@pytest.mark.parametrize(
-    ("caller", "expected"),
-    [
-        ("no header", status.HTTP_401_UNAUTHORIZED),
-        ("invalid JWT", status.HTTP_401_UNAUTHORIZED),
-        ("API token", status.HTTP_401_UNAUTHORIZED),
-        ("pending", status.HTTP_403_FORBIDDEN),
-        ("disabled", status.HTTP_403_FORBIDDEN),
-    ],
-)
-def test_walk_rejects_callers_without_an_approved_session(world: World, caller: str, expected: int):
+# Who is rejected before any org check, and the exact answer (status, detail, WWW-Authenticate).
+REJECTED_CALLERS: dict[str, tuple[int, str, str | None]] = {
+    "no header": (status.HTTP_401_UNAUTHORIZED, "Not authenticated", "Bearer"),
+    "invalid JWT": (status.HTTP_401_UNAUTHORIZED, "Could not validate credentials", "Bearer"),
+    "empty bearer": (status.HTTP_401_UNAUTHORIZED, "Could not validate credentials", "Bearer"),
+    "basic scheme": (status.HTTP_401_UNAUTHORIZED, "Not authenticated", "Bearer"),
+    "pending": (status.HTTP_403_FORBIDDEN, "Your account is pending admin approval.", None),
+    "disabled": (status.HTTP_403_FORBIDDEN, "Your account has been disabled.", None),
+}
+
+
+@pytest.mark.parametrize("caller", list(REJECTED_CALLERS))
+def test_walk_rejects_callers_without_an_approved_session(world: World, caller: str):
     """
-    Verify that every org route answers 401 without a valid JWT and 403 to a pending or disabled user.
+    Verify that every org route answers 401 without a valid JWT and 403 to a pending or disabled user,
+    with the same detail and WWW-Authenticate header on every route.
 
-    WHY: these answers come before any org check, and API token routes will rely on them staying the same.
+    WHY: these answers come before any org check, and API token routes rely on them staying the same.
     """
     session = world.session
     if caller == "no header":
         headers: dict[str, str] = {}
     elif caller == "invalid JWT":
         headers = {"Authorization": "Bearer not-a-jwt"}
-    elif caller == "API token":
-        headers = {"Authorization": f"Bearer {make_api_token(session, org=world.org, created_by=world.admin_user)[1]}"}
+    elif caller == "empty bearer":
+        headers = {"Authorization": "Bearer"}
+    elif caller == "basic scheme":
+        headers = {"Authorization": "Basic dXNlcjpwYXNz"}
     else:
         # A pending user cannot log in: the token is made as the login would make it.
         user = make_user(session, username=caller, is_approved=caller != "pending")
@@ -541,11 +658,17 @@ def test_walk_rejects_callers_without_an_approved_session(world: World, caller: 
         make_org_member(session, org=world.org, user=user, role=OrgRole.ADMIN)
         jwt = create_access_token({"sub": user.username, "role": PossibleRoles.USER.value})
         headers = {"Authorization": f"Bearer {jwt}"}
+    expected = REJECTED_CALLERS[caller]
 
     wrong = [
         _describe(response)
         for call in CALLS
-        if (response := world.call(call, Actor.ADMIN, headers)).status_code != expected
+        if (
+            (response := world.call(call, Actor.ADMIN, headers)).status_code,
+            response.json().get("detail"),
+            response.headers.get("WWW-Authenticate"),
+        )
+        != expected
     ]
 
     assert wrong == []
