@@ -6,10 +6,10 @@ Endpoints:
   GET    /organizations/                              - List orgs (SITE_ADMIN)
   GET    /organizations/{org_id}                      - Get org (member or SITE_ADMIN)
   PATCH  /organizations/{org_id}                      - Update org name/slug (SITE_ADMIN)
-  GET    /organizations/{org_id}/members              - List members (ORG_ADMIN or SITE_ADMIN)
-  POST   /organizations/{org_id}/members/{user_id}    - Add member (ORG_ADMIN or SITE_ADMIN)
-  PATCH  /organizations/{org_id}/members/{user_id}    - Change member role (ORG_ADMIN or SITE_ADMIN)
-  DELETE /organizations/{org_id}/members/{user_id}    - Remove member (ORG_ADMIN or SITE_ADMIN)
+  GET    /organizations/{org_id}/members              - List members (members:manage)
+  POST   /organizations/{org_id}/members/{user_id}    - Add member with a role (members:manage)
+  PATCH  /organizations/{org_id}/members/{user_id}    - Change member role (members:manage)
+  DELETE /organizations/{org_id}/members/{user_id}    - Remove member (members:manage)
   GET    /organizations/{org_id}/guests/banned        - List banned guests (org member)
   GET    /organizations/{org_id}/guests/{id}/meetups  - A guest's meetups and attendance (org member)
   PATCH  /organizations/{org_id}/guests/{id}/ban      - Ban a guest (org admin)
@@ -26,9 +26,12 @@ from app.openapi_examples._constants import (
     ORG_EXAMPLE,
     ORG_EXAMPLE_2,
     ORG_MEMBER_ADMIN,
+    ORG_MEMBER_CUSTOM,
     ORG_MEMBER_STAFF,
+    ROLE_CUSTOM_UUID,
 )
 from app.openapi_examples._error_responses import (
+    ResponsesDict,
     error_401_invalid_credentials,
     error_403_missing_permission,
     error_403_not_approved,
@@ -194,6 +197,72 @@ UPDATE_ORG_RESPONSES: dict[int | str, dict[str, Any]] = {
     **error_404_org(),
 }
 
+_ROLE_NOT_FOUND = {
+    "summary": "The role is not a role of this organization",
+    "value": {
+        "detail": (
+            f"Cannot assign role {ROLE_CUSTOM_UUID}: it is not a role of organization "
+            "c3d4e5f6-a7b8-9012-cdef-123456789012. List the organization's roles with "
+            "GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/roles to find the correct id."
+        )
+    },
+}
+
+_MEMBER_NOT_FOUND = {
+    "summary": "User not in this org",
+    "value": {"detail": "User 99 is not a member of organization c3d4e5f6-a7b8-9012-cdef-123456789012."},
+}
+
+_ROLE_BODY_422 = {
+    "summary": "Both role_id and role, or neither",
+    "value": {
+        "detail": [
+            {
+                "type": "value_error",
+                "loc": ["body"],
+                "msg": (
+                    "Value error, send exactly one of role_id or role. "
+                    "List the roles with GET /organizations/{org_id}/roles to find a role_id"
+                ),
+                "input": {},
+            }
+        ]
+    },
+}
+
+
+def _last_admin(action: str) -> ResponsesDict:
+    return {
+        409: {
+            "description": "The member is the last admin of the organization",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "last_admin": {
+                            "summary": "The org would be left without admins",
+                            "value": {
+                                "detail": (
+                                    f"Cannot {action} 'ana_admin': they are the last admin of organization "
+                                    "c3d4e5f6-a7b8-9012-cdef-123456789012. Give the ADMIN role to another member first."
+                                )
+                            },
+                        }
+                    }
+                }
+            },
+        }
+    }
+
+
+def _member_body_422() -> ResponsesDict:
+    return {
+        422: {
+            "description": "Validation error",
+            "content": {"application/json": {"examples": {"role_body": _ROLE_BODY_422}}},
+        }
+    }
+
+
 # -- GET /organizations/{org_id}/members --------------------------------------
 
 LIST_ORG_MEMBERS_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -203,10 +272,10 @@ LIST_ORG_MEMBERS_RESPONSES: dict[int | str, dict[str, Any]] = {
             "application/json": {
                 "examples": {
                     "members": {
-                        "summary": "Mix of staff and admin members",
+                        "summary": "An admin, a staff member and a custom role",
                         "value": {
-                            "total": 2,
-                            "members": [ORG_MEMBER_ADMIN, ORG_MEMBER_STAFF],
+                            "total": 3,
+                            "members": [ORG_MEMBER_ADMIN, ORG_MEMBER_STAFF, ORG_MEMBER_CUSTOM],
                         },
                     },
                     "empty": {
@@ -225,12 +294,16 @@ LIST_ORG_MEMBERS_RESPONSES: dict[int | str, dict[str, Any]] = {
 # -- POST /organizations/{org_id}/members/{user_id} ---------------------------
 
 ADD_MEMBER_REQUEST_EXAMPLES: dict[str, Any] = {
+    "add_with_role_id": {
+        "summary": "Add with any role of the org",
+        "value": {"role_id": ROLE_CUSTOM_UUID},
+    },
     "add_staff": {
-        "summary": "Add as staff",
+        "summary": "Add as staff (legacy body)",
         "value": {"role": "STAFF"},
     },
     "add_admin": {
-        "summary": "Add as org admin",
+        "summary": "Add as org admin (legacy body)",
         "value": {"role": "ADMIN"},
     },
 }
@@ -266,6 +339,7 @@ ADD_MEMBER_RESPONSES: dict[int | str, dict[str, Any]] = {
                         "summary": "User not found",
                         "value": {"detail": "User 99 not found."},
                     },
+                    "role_not_found": _ROLE_NOT_FOUND,
                 }
             }
         },
@@ -280,7 +354,7 @@ ADD_MEMBER_RESPONSES: dict[int | str, dict[str, Any]] = {
                         "value": {
                             "detail": (
                                 "User 'carlos_staff' is already a member of this organization "
-                                "with role STAFF. Use PATCH to change their role."
+                                "with role 'Staff'. Use PATCH to change their role."
                             )
                         },
                     },
@@ -288,6 +362,7 @@ ADD_MEMBER_RESPONSES: dict[int | str, dict[str, Any]] = {
             }
         },
     },
+    **_member_body_422(),
     **error_401_invalid_credentials(),
     **error_403_missing_permission(),
 }
@@ -295,12 +370,16 @@ ADD_MEMBER_RESPONSES: dict[int | str, dict[str, Any]] = {
 # -- PATCH /organizations/{org_id}/members/{user_id} --------------------------
 
 UPDATE_MEMBER_ROLE_REQUEST_EXAMPLES: dict[str, Any] = {
+    "to_custom_role": {
+        "summary": "Give a custom role",
+        "value": {"role_id": ROLE_CUSTOM_UUID},
+    },
     "promote_to_admin": {
-        "summary": "Promote to org admin",
+        "summary": "Promote to org admin (legacy body)",
         "value": {"role": "ADMIN"},
     },
     "demote_to_staff": {
-        "summary": "Demote back to staff",
+        "summary": "Demote back to staff (legacy body)",
         "value": {"role": "STAFF"},
     },
 }
@@ -315,25 +394,22 @@ UPDATE_MEMBER_ROLE_RESPONSES: dict[int | str, dict[str, Any]] = {
                         "summary": "Promoted to org admin",
                         "value": ORG_MEMBER_ADMIN,
                     },
-                }
-            }
-        },
-    },
-    404: {
-        "description": "User is not a member of this organization",
-        "content": {
-            "application/json": {
-                "examples": {
-                    "not_member": {
-                        "summary": "User not in this org",
-                        "value": {
-                            "detail": "User 99 is not a member of organization c3d4e5f6-a7b8-9012-cdef-123456789012."
-                        },
+                    "custom_role": {
+                        "summary": "Given a custom role",
+                        "value": ORG_MEMBER_CUSTOM,
                     },
                 }
             }
         },
     },
+    404: {
+        "description": "User is not a member of this organization, or the role is not of it",
+        "content": {
+            "application/json": {"examples": {"not_member": _MEMBER_NOT_FOUND, "role_not_found": _ROLE_NOT_FOUND}}
+        },
+    },
+    **_last_admin("change the role of"),
+    **_member_body_422(),
     **error_401_invalid_credentials(),
     **error_403_missing_permission(),
 }
@@ -344,19 +420,9 @@ REMOVE_MEMBER_RESPONSES: dict[int | str, dict[str, Any]] = {
     204: {"description": "Member removed"},
     404: {
         "description": "User is not a member of this organization",
-        "content": {
-            "application/json": {
-                "examples": {
-                    "not_member": {
-                        "summary": "User not in this org",
-                        "value": {
-                            "detail": "User 99 is not a member of organization c3d4e5f6-a7b8-9012-cdef-123456789012."
-                        },
-                    },
-                }
-            }
-        },
+        "content": {"application/json": {"examples": {"not_member": _MEMBER_NOT_FOUND}}},
     },
+    **_last_admin("remove"),
     **error_401_invalid_credentials(),
     **error_403_missing_permission(),
 }

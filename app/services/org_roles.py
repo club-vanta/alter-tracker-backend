@@ -21,7 +21,7 @@ import structlog
 from sqlalchemy.sql.elements import ColumnElement
 from sqlmodel import Session, and_, col, select
 
-from app.core.permissions import PERMISSIONS, STAFF_DEFAULT_PERMISSIONS, OrgPermission
+from app.core.permissions import PERMISSIONS, STAFF_DEFAULT_PERMISSIONS, OrgPermission, in_catalog_order
 from app.models.models import OrgRole, OrgRoleRow, User, UserOrganization
 
 log = structlog.get_logger(__name__)
@@ -29,9 +29,8 @@ log = structlog.get_logger(__name__)
 SYSTEM_ROLE_NAMES: dict[OrgRole, str] = {OrgRole.ADMIN: "Admin", OrgRole.STAFF: "Staff"}
 
 
-def _staff_default_permissions() -> list[str]:
-    """The STAFF defaults as stored: catalog order, as every saved role (roles spec 6.2)."""
-    return [permission.value for permission in PERMISSIONS if permission in STAFF_DEFAULT_PERMISSIONS]
+# The STAFF defaults as stored: catalog order, as every saved role (roles spec 6.2).
+STAFF_DEFAULT_STORED: list[str] = [permission.value for permission in in_catalog_order(STAFF_DEFAULT_PERMISSIONS)]
 
 
 def ensure_system_roles(session: Session, org_id: uuid.UUID) -> dict[OrgRole, OrgRoleRow]:
@@ -48,7 +47,7 @@ def ensure_system_roles(session: Session, org_id: uuid.UUID) -> dict[OrgRole, Or
     for key, name in SYSTEM_ROLE_NAMES.items():
         if key in roles:
             continue
-        permissions = _staff_default_permissions() if key == OrgRole.STAFF else []
+        permissions = list(STAFF_DEFAULT_STORED) if key == OrgRole.STAFF else []
         role = OrgRoleRow(org_id=org_id, system_key=key, name=name, permissions=permissions)
         session.add(role)
         roles[key] = role
@@ -136,8 +135,13 @@ def user_admin_org_ids(session: Session, user_id: int) -> list[uuid.UUID]:
     )
 
 
-def org_admin_recipient_ids(session: Session, org_id: uuid.UUID) -> list[int]:
-    """The user ids that get the push of org_id: ADMIN members, approved and not disabled, by id."""
+def active_admin_ids(session: Session, org_id: uuid.UUID) -> list[int]:
+    """
+    The ADMIN members of org_id who are approved and not disabled, by user id.
+
+    Who can still run the org: the last-admin rule (roles spec 6.5) never takes it to zero.
+    A SITE_ADMIN counts only through a real ADMIN membership (7.1, rule 6).
+    """
     ids = session.exec(
         select(User.id)
         .join(UserOrganization, col(UserOrganization.user_id) == col(User.id))
@@ -146,3 +150,13 @@ def org_admin_recipient_ids(session: Session, org_id: uuid.UUID) -> list[int]:
         .order_by(col(User.id))
     ).all()
     return [user_id for user_id in ids if user_id is not None]
+
+
+def org_admin_recipient_ids(session: Session, org_id: uuid.UUID) -> list[int]:
+    """
+    The user ids that get the push of org_id: its active admins (active_admin_ids).
+
+    Its own function because the push rule may open to other roles (roles spec 13)
+    while the last-admin rule stays on ADMIN.
+    """
+    return active_admin_ids(session, org_id)

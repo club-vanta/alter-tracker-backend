@@ -557,7 +557,10 @@ def test_update_member_role_moves_role_id_and_push_recipients(
     """
     org = make_org(session)
     make_org_member(session, org=org, user=staff_user, role=OrgRole.ADMIN)
-    assert org_admin_recipient_ids(session, org.id) == [staff_user.id]
+    # A second admin, so the demotion is not blocked by the last-admin rule.
+    other = make_user(session, username="other_admin")
+    make_org_member(session, org=org, user=other, role=OrgRole.ADMIN)
+    assert org_admin_recipient_ids(session, org.id) == sorted([staff_user.id, other.id])
 
     resp = client.patch(
         f"/organizations/{org.id}/members/{staff_user.id}", json={"role": "STAFF"}, headers=admin_headers
@@ -566,9 +569,9 @@ def test_update_member_role_moves_role_id_and_push_recipients(
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["role"] == "STAFF"
     assert _membership(session, org, staff_user).role_id == get_system_role(session, org.id, OrgRole.STAFF).id
-    assert org_admin_recipient_ids(session, org.id) == []
+    assert org_admin_recipient_ids(session, org.id) == [other.id]
     members = client.get(f"/organizations/{org.id}/members", headers=admin_headers).json()["members"]
-    assert [(m["username"], m["role"]) for m in members] == [("staff", "STAFF")]
+    assert sorted((m["username"], m["role"]) for m in members) == [("other_admin", "ADMIN"), ("staff", "STAFF")]
 
 
 def test_update_member_role_waits_for_org_lock(
@@ -598,6 +601,8 @@ def test_org_admin_who_demotes_themselves_loses_admin_access(
     WHY: Their membership was loaded with its role by get_org_access in the same request;
     the new role_id must win over that loaded role.
     """
+    make_org_member(session, org=org, user=make_user(session, username="other_admin"), role=OrgRole.ADMIN)
+
     resp = client.patch(
         f"/organizations/{org.id}/members/{staff_user.id}", json={"role": "STAFF"}, headers=org_admin_headers
     )

@@ -5,10 +5,10 @@ POST   /organizations/                                   -> create org (SITE_ADM
 GET    /organizations/                                   -> list orgs (SITE_ADMIN)
 GET    /organizations/{org_id}                           -> get org (site_admin or member)
 PATCH  /organizations/{org_id}                           -> update org name/slug (SITE_ADMIN)
-POST   /organizations/{org_id}/members/{user_id}         -> add member (ORG_ADMIN or SITE_ADMIN)
-PATCH  /organizations/{org_id}/members/{user_id}         -> change member role (ORG_ADMIN or SITE_ADMIN)
-DELETE /organizations/{org_id}/members/{user_id}         -> remove member (ORG_ADMIN or SITE_ADMIN)
-GET    /organizations/{org_id}/members                   -> list members (ORG_ADMIN or SITE_ADMIN)
+POST   /organizations/{org_id}/members/{user_id}         -> add member with a role (members:manage)
+PATCH  /organizations/{org_id}/members/{user_id}         -> change member role (members:manage)
+DELETE /organizations/{org_id}/members/{user_id}         -> remove member (members:manage)
+GET    /organizations/{org_id}/members                   -> list members (members:manage)
 GET    /organizations/{org_id}/guests/banned             -> list banned guests in org (org member)
 GET    /organizations/{org_id}/guests/{id}/meetups       -> a guest's meetups in org with attendance (org member)
 PATCH  /organizations/{org_id}/guests/{id}/ban           -> ban a guest in org (org admin)
@@ -29,7 +29,7 @@ from sqlmodel import Session, select
 from app.core.config import Settings, get_settings
 from app.core.contact import contact_scope
 from app.core.database import get_session
-from app.core.deps import get_org_member, get_site_admin, require_org_permission
+from app.core.deps import OrgAccess, get_org_access, get_org_member, get_site_admin, require_org_permission
 from app.core.permissions import OrgPermission
 from app.models.models import (
     EventLog,
@@ -39,6 +39,7 @@ from app.models.models import (
     Organization,
     OrganizationBan,
     OrgRole,
+    OrgRoleRow,
     User,
     UserOrganization,
 )
@@ -91,7 +92,16 @@ from app.services.geocoding import (
     PhotonClient,
 )
 from app.services.org_lock import lock_org
-from app.services.org_roles import ensure_system_roles, get_system_role
+from app.services.org_role_admin import (
+    LastAdminError,
+    PermissionEscalationError,
+    RoleNotFoundError,
+    add_member,
+    change_member_role,
+    find_member_role,
+    remove_member,
+)
+from app.services.org_roles import ensure_system_roles
 
 log = structlog.get_logger(__name__)
 router = APIRouter(tags=["organizations"])
@@ -229,6 +239,41 @@ async def update_organization(
 # ── List members ──────────────────────────────────────────────────────────────
 
 
+def _member_out(membership: UserOrganization, role: OrgRoleRow, username: str) -> OrgMemberPublic:
+    return OrgMemberPublic(
+        user_id=membership.user_id,
+        org_id=membership.org_id,
+        role=role.legacy_role,
+        username=username,
+        role_id=role.id,
+        role_name=role.name,
+        role_system_key=OrgRole(role.system_key) if role.system_key is not None else None,
+    )
+
+
+def _get_membership_or_404(session: Session, org_id: uuid.UUID, user_id: int) -> UserOrganization:
+    membership = session.exec(
+        select(UserOrganization).where(UserOrganization.user_id == user_id).where(UserOrganization.org_id == org_id)
+    ).first()
+    if not membership:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"User {user_id} is not a member of organization {org_id}.",
+        )
+    return membership
+
+
+def _find_role(session: Session, org_id: uuid.UUID, payload: AddOrgMemberRequest, access: OrgAccess) -> OrgRoleRow:
+    try:
+        return find_member_role(
+            session, org_id, role_id=payload.role_id, legacy=payload.role, editor=access.permissions
+        )
+    except RoleNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from None
+    except PermissionEscalationError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from None
+
+
 @router.get(
     "/organizations/{org_id}/members",
     dependencies=[Depends(contact_scope)],
@@ -250,10 +295,7 @@ async def list_org_members(
     ).all()
     return OrgMemberListResponse(
         total=len(memberships),
-        members=[
-            OrgMemberPublic(user_id=m.user_id, org_id=m.org_id, role=m.role_row.legacy_role, username=m.user.username)
-            for m in memberships
-        ],
+        members=[_member_out(m, m.role_row, m.user.username) for m in memberships],
     )
 
 
@@ -274,8 +316,13 @@ async def add_org_member(
     payload: Annotated[AddOrgMemberRequest, Body(openapi_examples=ADD_MEMBER_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
     admin: User = Depends(require_org_permission(OrgPermission.MEMBERS_MANAGE)),
+    access: OrgAccess = Depends(get_org_access),
 ) -> OrgMemberPublic:
-    """Add a user to an organization with a specified role (STAFF or ADMIN)."""
+    """
+    Add a user to an organization with a role: role_id (any role of the org) or the legacy role.
+
+    Writes EventLog(ORG_MEMBER_ADDED) in the same commit. 404 for a role that is not of the org.
+    """
     lock_org(session, org_id)
     get_org_or_404(session, org_id)
 
@@ -294,23 +341,16 @@ async def add_org_member(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 f"User '{target.username}' is already a member of this organization "
-                f"with role {existing.role_row.legacy_role}. Use PATCH to change their role."
+                f"with role '{existing.role_row.name}'. Use PATCH to change their role."
             ),
         )
 
-    role = get_system_role(session, org_id, OrgRole(payload.role))
-    membership = UserOrganization(user_id=user_id, org_id=org_id, role_id=role.id)
-    session.add(membership)
+    role = _find_role(session, org_id, payload, access)
+    membership = add_member(session, org_id, user=target, role=role, actor_id=admin.id)
     session.commit()
 
-    log.info(
-        "Org member added",
-        org_id=str(org_id),
-        user=target.username,
-        role=payload.role,
-        admin=admin.username,
-    )
-    return OrgMemberPublic(user_id=user_id, org_id=org_id, role=role.legacy_role, username=target.username)
+    log.info("Org member added", org_id=str(org_id), user=target.username, role_id=str(role.id), admin=admin.username)
+    return _member_out(membership, role, target.username)
 
 
 # ── Change member role ────────────────────────────────────────────────────────
@@ -329,35 +369,27 @@ async def update_org_member_role(
     payload: Annotated[AddOrgMemberRequest, Body(openapi_examples=UPDATE_MEMBER_ROLE_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
     admin: User = Depends(require_org_permission(OrgPermission.MEMBERS_MANAGE)),
+    access: OrgAccess = Depends(get_org_access),
 ) -> OrgMemberPublic:
-    """Change a member's role within an organization (STAFF <-> ADMIN)."""
+    """
+    Give a member another role of the organization.
+
+    Writes EventLog(ORG_MEMBER_ROLE_CHANGED) in the same commit, and nothing if the role
+    does not change. 409 if the member is the last active admin and the new role is not ADMIN.
+    """
     lock_org(session, org_id)
-    membership = session.exec(
-        select(UserOrganization).where(UserOrganization.user_id == user_id).where(UserOrganization.org_id == org_id)
-    ).first()
-
-    if not membership:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"User {user_id} is not a member of organization {org_id}.",
+    membership = _get_membership_or_404(session, org_id, user_id)
+    role = _find_role(session, org_id, payload, access)
+    try:
+        changed = change_member_role(session, membership, role=role, actor_id=admin.id)
+    except LastAdminError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+    if changed:
+        session.commit()
+        log.info(
+            "Org member role updated", org_id=str(org_id), user_id=user_id, role_id=str(role.id), admin=admin.username
         )
-
-    role = get_system_role(session, org_id, OrgRole(payload.role))
-    membership.role_id = role.id
-    session.add(membership)
-    session.commit()
-
-    target = session.get(User, user_id)
-    username = target.username if target else str(user_id)
-
-    log.info(
-        "Org member role updated",
-        org_id=str(org_id),
-        user_id=user_id,
-        new_role=payload.role,
-        admin=admin.username,
-    )
-    return OrgMemberPublic(user_id=user_id, org_id=org_id, role=role.legacy_role, username=username)
+    return _member_out(membership, role, membership.user.username)
 
 
 # ── Remove member ─────────────────────────────────────────────────────────────
@@ -376,18 +408,17 @@ async def remove_org_member(
     session: Session = Depends(get_session),
     admin: User = Depends(require_org_permission(OrgPermission.MEMBERS_MANAGE)),
 ) -> None:
-    """Remove a user from an organization."""
-    membership = session.exec(
-        select(UserOrganization).where(UserOrganization.user_id == user_id).where(UserOrganization.org_id == org_id)
-    ).first()
+    """
+    Remove a user from an organization. Writes EventLog(ORG_MEMBER_REMOVED) in the same commit.
 
-    if not membership:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"User {user_id} is not a member of organization {org_id}.",
-        )
-
-    session.delete(membership)
+    409 if the member is the last active admin of the organization.
+    """
+    lock_org(session, org_id)
+    membership = _get_membership_or_404(session, org_id, user_id)
+    try:
+        remove_member(session, membership, actor_id=admin.id)
+    except LastAdminError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
     session.commit()
 
     log.info("Org member removed", org_id=str(org_id), user_id=user_id, admin=admin.username)

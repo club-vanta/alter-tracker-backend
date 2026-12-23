@@ -2,8 +2,11 @@
 
 import uuid
 from datetime import datetime
+from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.models.models import OrgRole
 
 
 class OrgCreate(BaseModel):
@@ -30,14 +33,22 @@ class OrgListResponse(BaseModel):
 
 
 class OrgMemberPublic(BaseModel):
-    """A user's membership in an organization."""
+    """
+    A user's membership in an organization, with their role.
+
+    role is the legacy field: ADMIN for the ADMIN system role, STAFF for any other.
+    It stays for clients that predate custom roles.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
     user_id: int
     org_id: uuid.UUID
-    role: str
+    role: OrgRole
     username: str
+    role_id: uuid.UUID
+    role_name: str
+    role_system_key: OrgRole | None
 
 
 class OrgUpdate(BaseModel):
@@ -48,9 +59,23 @@ class OrgUpdate(BaseModel):
 
 
 class AddOrgMemberRequest(BaseModel):
-    """Request body to add a user to an organization."""
+    """
+    Body of POST and PATCH /organizations/{org_id}/members/{user_id}: the member's role.
 
-    role: str = Field(pattern=r"^(STAFF|ADMIN)$")
+    Exactly one of role_id (any role of the org) or role (legacy: a system role).
+    """
+
+    role_id: uuid.UUID | None = None
+    role: OrgRole | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> Self:
+        if (self.role_id is None) == (self.role is None):
+            raise ValueError(
+                "send exactly one of role_id or role. "
+                "List the roles with GET /organizations/{org_id}/roles to find a role_id"
+            )
+        return self
 
 
 class OrgMemberListResponse(BaseModel):

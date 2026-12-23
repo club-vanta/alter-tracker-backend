@@ -223,12 +223,52 @@
                         {
                           "org_id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
                           "org_name": "Alter Buenos Aires",
-                          "role": "ADMIN"
+                          "role": "ADMIN",
+                          "role_id": "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9",
+                          "role_name": "Admin",
+                          "role_system_key": "ADMIN",
+                          "permissions": [
+                            "door:checkin",
+                            "guests:edit",
+                            "meetups:import",
+                            "door:guest_type",
+                            "payments:manage",
+                            "meetups:manage",
+                            "guests:ban",
+                            "guests:merge",
+                            "guests:contact",
+                            "registrations:review",
+                            "events:view_all",
+                            "stats:view",
+                            "api_tokens:manage",
+                            "members:manage",
+                            "roles:manage"
+                          ]
                         },
                         {
                           "org_id": "d4e5f6a7-b8c9-0123-defa-234567890123",
                           "org_name": "Club Vanta",
-                          "role": "ADMIN"
+                          "role": "ADMIN",
+                          "role_id": "4c5d6e7f-8a9b-4c0d-9e1f-3a4b5c6d7e8f",
+                          "role_name": "Admin",
+                          "role_system_key": "ADMIN",
+                          "permissions": [
+                            "door:checkin",
+                            "guests:edit",
+                            "meetups:import",
+                            "door:guest_type",
+                            "payments:manage",
+                            "meetups:manage",
+                            "guests:ban",
+                            "guests:merge",
+                            "guests:contact",
+                            "registrations:review",
+                            "events:view_all",
+                            "stats:view",
+                            "api_tokens:manage",
+                            "members:manage",
+                            "roles:manage"
+                          ]
                         }
                       ]
                     }
@@ -906,21 +946,35 @@
                 },
                 "examples": {
                   "members": {
-                    "summary": "Mix of staff and admin members",
+                    "summary": "An admin, a staff member and a custom role",
                     "value": {
-                      "total": 2,
+                      "total": 3,
                       "members": [
                         {
                           "user_id": 1,
                           "org_id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
                           "role": "ADMIN",
-                          "username": "ana_admin"
+                          "username": "ana_admin",
+                          "role_id": "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9",
+                          "role_name": "Admin",
+                          "role_system_key": "ADMIN"
                         },
                         {
                           "user_id": 2,
                           "org_id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
                           "role": "STAFF",
-                          "username": "carlos_staff"
+                          "username": "carlos_staff",
+                          "role_id": "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d",
+                          "role_name": "Staff",
+                          "role_system_key": "STAFF"
+                        },
+                        {
+                          "user_id": 3,
+                          "org_id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
+                          "role": "STAFF",
+                          "username": "carla_caja",
+                          "role_id": "3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e",
+                          "role_name": "Caja"
                         }
                       ]
                     }
@@ -1012,7 +1066,7 @@
           "organizations"
         ],
         "summary": "Add a user to an organization",
-        "description": "Add a user to an organization with a specified role (STAFF or ADMIN).",
+        "description": "Add a user to an organization with a role: role_id (any role of the org) or the legacy role.\n\nWrites EventLog(ORG_MEMBER_ADDED) in the same commit. 404 for a role that is not of the org.",
         "operationId": "add_org_member_organizations__org_id__members__user_id__post",
         "security": [
           {
@@ -1048,14 +1102,20 @@
                 "$ref": "#/components/schemas/AddOrgMemberRequest"
               },
               "examples": {
+                "add_with_role_id": {
+                  "summary": "Add with any role of the org",
+                  "value": {
+                    "role_id": "3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e"
+                  }
+                },
                 "add_staff": {
-                  "summary": "Add as staff",
+                  "summary": "Add as staff (legacy body)",
                   "value": {
                     "role": "STAFF"
                   }
                 },
                 "add_admin": {
-                  "summary": "Add as org admin",
+                  "summary": "Add as org admin (legacy body)",
                   "value": {
                     "role": "ADMIN"
                   }
@@ -1079,7 +1139,10 @@
                       "user_id": 2,
                       "org_id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
                       "role": "STAFF",
-                      "username": "carlos_staff"
+                      "username": "carlos_staff",
+                      "role_id": "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d",
+                      "role_name": "Staff",
+                      "role_system_key": "STAFF"
                     }
                   },
                   "added_admin": {
@@ -1088,7 +1151,10 @@
                       "user_id": 1,
                       "org_id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
                       "role": "ADMIN",
-                      "username": "ana_admin"
+                      "username": "ana_admin",
+                      "role_id": "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9",
+                      "role_name": "Admin",
+                      "role_system_key": "ADMIN"
                     }
                   }
                 }
@@ -1111,6 +1177,12 @@
                     "value": {
                       "detail": "User 99 not found."
                     }
+                  },
+                  "role_not_found": {
+                    "summary": "The role is not a role of this organization",
+                    "value": {
+                      "detail": "Cannot assign role 3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e: it is not a role of organization c3d4e5f6-a7b8-9012-cdef-123456789012. List the organization's roles with GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/roles to find the correct id."
+                    }
                   }
                 }
               }
@@ -1124,7 +1196,31 @@
                   "already_member": {
                     "summary": "User already belongs to this org",
                     "value": {
-                      "detail": "User 'carlos_staff' is already a member of this organization with role STAFF. Use PATCH to change their role."
+                      "detail": "User 'carlos_staff' is already a member of this organization with role 'Staff'. Use PATCH to change their role."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "role_body": {
+                    "summary": "Both role_id and role, or neither",
+                    "value": {
+                      "detail": [
+                        {
+                          "type": "value_error",
+                          "loc": [
+                            "body"
+                          ],
+                          "msg": "Value error, send exactly one of role_id or role. List the roles with GET /organizations/{org_id}/roles to find a role_id",
+                          "input": {}
+                        }
+                      ]
                     }
                   }
                 }
@@ -1172,16 +1268,6 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
           }
         }
       },
@@ -1190,7 +1276,7 @@
           "organizations"
         ],
         "summary": "Change a member's org role",
-        "description": "Change a member's role within an organization (STAFF <-> ADMIN).",
+        "description": "Give a member another role of the organization.\n\nWrites EventLog(ORG_MEMBER_ROLE_CHANGED) in the same commit, and nothing if the role\ndoes not change. 409 if the member is the last active admin and the new role is not ADMIN.",
         "operationId": "update_org_member_role_organizations__org_id__members__user_id__patch",
         "security": [
           {
@@ -1226,14 +1312,20 @@
                 "$ref": "#/components/schemas/AddOrgMemberRequest"
               },
               "examples": {
+                "to_custom_role": {
+                  "summary": "Give a custom role",
+                  "value": {
+                    "role_id": "3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e"
+                  }
+                },
                 "promote_to_admin": {
-                  "summary": "Promote to org admin",
+                  "summary": "Promote to org admin (legacy body)",
                   "value": {
                     "role": "ADMIN"
                   }
                 },
                 "demote_to_staff": {
-                  "summary": "Demote back to staff",
+                  "summary": "Demote back to staff (legacy body)",
                   "value": {
                     "role": "STAFF"
                   }
@@ -1257,7 +1349,21 @@
                       "user_id": 1,
                       "org_id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
                       "role": "ADMIN",
-                      "username": "ana_admin"
+                      "username": "ana_admin",
+                      "role_id": "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9",
+                      "role_name": "Admin",
+                      "role_system_key": "ADMIN"
+                    }
+                  },
+                  "custom_role": {
+                    "summary": "Given a custom role",
+                    "value": {
+                      "user_id": 3,
+                      "org_id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
+                      "role": "STAFF",
+                      "username": "carla_caja",
+                      "role_id": "3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e",
+                      "role_name": "Caja"
                     }
                   }
                 }
@@ -1265,7 +1371,7 @@
             }
           },
           "404": {
-            "description": "User is not a member of this organization",
+            "description": "User is not a member of this organization, or the role is not of it",
             "content": {
               "application/json": {
                 "examples": {
@@ -1273,6 +1379,51 @@
                     "summary": "User not in this org",
                     "value": {
                       "detail": "User 99 is not a member of organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "role_not_found": {
+                    "summary": "The role is not a role of this organization",
+                    "value": {
+                      "detail": "Cannot assign role 3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e: it is not a role of organization c3d4e5f6-a7b8-9012-cdef-123456789012. List the organization's roles with GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/roles to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The member is the last admin of the organization",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "last_admin": {
+                    "summary": "The org would be left without admins",
+                    "value": {
+                      "detail": "Cannot change the role of 'ana_admin': they are the last admin of organization c3d4e5f6-a7b8-9012-cdef-123456789012. Give the ADMIN role to another member first."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "role_body": {
+                    "summary": "Both role_id and role, or neither",
+                    "value": {
+                      "detail": [
+                        {
+                          "type": "value_error",
+                          "loc": [
+                            "body"
+                          ],
+                          "msg": "Value error, send exactly one of role_id or role. List the roles with GET /organizations/{org_id}/roles to find a role_id",
+                          "input": {}
+                        }
+                      ]
                     }
                   }
                 }
@@ -1320,16 +1471,6 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
           }
         }
       },
@@ -1338,7 +1479,7 @@
           "organizations"
         ],
         "summary": "Remove a user from an organization",
-        "description": "Remove a user from an organization.",
+        "description": "Remove a user from an organization. Writes EventLog(ORG_MEMBER_REMOVED) in the same commit.\n\n409 if the member is the last active admin of the organization.",
         "operationId": "remove_org_member_organizations__org_id__members__user_id__delete",
         "security": [
           {
@@ -1379,6 +1520,21 @@
                     "summary": "User not in this org",
                     "value": {
                       "detail": "User 99 is not a member of organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The member is the last admin of the organization",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "last_admin": {
+                    "summary": "The org would be left without admins",
+                    "value": {
+                      "detail": "Cannot remove 'ana_admin': they are the last admin of organization c3d4e5f6-a7b8-9012-cdef-123456789012. Give the ADMIN role to another member first."
                     }
                   }
                 }
@@ -2322,12 +2478,52 @@
                           {
                             "org_id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
                             "org_name": "Alter Buenos Aires",
-                            "role": "ADMIN"
+                            "role": "ADMIN",
+                            "role_id": "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9",
+                            "role_name": "Admin",
+                            "role_system_key": "ADMIN",
+                            "permissions": [
+                              "door:checkin",
+                              "guests:edit",
+                              "meetups:import",
+                              "door:guest_type",
+                              "payments:manage",
+                              "meetups:manage",
+                              "guests:ban",
+                              "guests:merge",
+                              "guests:contact",
+                              "registrations:review",
+                              "events:view_all",
+                              "stats:view",
+                              "api_tokens:manage",
+                              "members:manage",
+                              "roles:manage"
+                            ]
                           },
                           {
                             "org_id": "d4e5f6a7-b8c9-0123-defa-234567890123",
                             "org_name": "Club Vanta",
-                            "role": "ADMIN"
+                            "role": "ADMIN",
+                            "role_id": "4c5d6e7f-8a9b-4c0d-9e1f-3a4b5c6d7e8f",
+                            "role_name": "Admin",
+                            "role_system_key": "ADMIN",
+                            "permissions": [
+                              "door:checkin",
+                              "guests:edit",
+                              "meetups:import",
+                              "door:guest_type",
+                              "payments:manage",
+                              "meetups:manage",
+                              "guests:ban",
+                              "guests:merge",
+                              "guests:contact",
+                              "registrations:review",
+                              "events:view_all",
+                              "stats:view",
+                              "api_tokens:manage",
+                              "members:manage",
+                              "roles:manage"
+                            ]
                           }
                         ]
                       },
@@ -8255,10 +8451,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED, ORG_ROLE_CREATED, ORG_ROLE_UPDATED, ORG_ROLE_DELETED, ORG_MEMBER_ADDED, ORG_MEMBER_ROLE_CHANGED, ORG_MEMBER_REMOVED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED, ORG_ROLE_CREATED, ORG_ROLE_UPDATED, ORG_ROLE_DELETED, ORG_MEMBER_ADDED, ORG_MEMBER_ROLE_CHANGED, ORG_MEMBER_REMOVED"
           },
           {
             "name": "since",
@@ -8616,10 +8812,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED, ORG_ROLE_CREATED, ORG_ROLE_UPDATED, ORG_ROLE_DELETED, ORG_MEMBER_ADDED, ORG_MEMBER_ROLE_CHANGED, ORG_MEMBER_REMOVED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED, ORG_ROLE_CREATED, ORG_ROLE_UPDATED, ORG_ROLE_DELETED, ORG_MEMBER_ADDED, ORG_MEMBER_ROLE_CHANGED, ORG_MEMBER_REMOVED"
           },
           {
             "name": "since",
@@ -8867,10 +9063,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED, ORG_ROLE_CREATED, ORG_ROLE_UPDATED, ORG_ROLE_DELETED, ORG_MEMBER_ADDED, ORG_MEMBER_ROLE_CHANGED, ORG_MEMBER_REMOVED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED, ORG_ROLE_CREATED, ORG_ROLE_UPDATED, ORG_ROLE_DELETED, ORG_MEMBER_ADDED, ORG_MEMBER_ROLE_CHANGED, ORG_MEMBER_REMOVED"
           },
           {
             "name": "since",
@@ -9179,10 +9375,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED",
+              "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED, ORG_ROLE_CREATED, ORG_ROLE_UPDATED, ORG_ROLE_DELETED, ORG_MEMBER_ADDED, ORG_MEMBER_ROLE_CHANGED, ORG_MEMBER_REMOVED",
               "title": "Type"
             },
-            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED"
+            "description": "Filter by event type(s), comma-separated: CHECK_IN, UNDO_CHECK_IN, BAN, UNBAN, MEETUP_FINALIZED, MEETUP_UNFINALIZED, WALKIN, GUEST_CREATED, GUEST_MAZMO_LINKED, GUEST_MAZMO_UNLINKED, GUEST_DISPLAYNAME_CHANGED, PAYMENT_RECORDED, PAYMENT_REVOKED, PAYMENT_REQUIREMENT_ENABLED, PAYMENT_REQUIREMENT_DISABLED, GUEST_TYPE_CHANGED, GUEST_PHONE_CHANGED, GUEST_TELEGRAM_CHANGED, GUESTS_MERGED, API_TOKEN_CREATED, API_TOKEN_ROLLED, API_TOKEN_UPDATED, API_TOKEN_DELETED, REGISTRATION_REQUESTED, REGISTRATION_APPROVED, REGISTRATION_REJECTED, REGISTRATION_CONTACTED, ORG_ROLE_CREATED, ORG_ROLE_UPDATED, ORG_ROLE_DELETED, ORG_MEMBER_ADDED, ORG_MEMBER_ROLE_CHANGED, ORG_MEMBER_REMOVED"
           },
           {
             "name": "since",
@@ -13096,6 +13292,786 @@
         ]
       }
     },
+    "/organizations/{org_id}/roles": {
+      "get": {
+        "tags": [
+          "org-roles"
+        ],
+        "summary": "List the permission catalog and the organization's roles",
+        "description": "The catalog (for the roles settings) and the roles: ADMIN, STAFF, then custom roles by name.\n\nPermissions are the resolved ones: ADMIN lists the whole catalog, and a key the\ncatalog no longer has is left out.",
+        "operationId": "list_org_roles_organizations__org_id__roles_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The permission catalog and the roles of the organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgRoleListResponse"
+                },
+                "examples": {
+                  "roles": {
+                    "summary": "Admin, Staff and a custom role",
+                    "value": {
+                      "permissions": [
+                        {
+                          "key": "door:checkin",
+                          "group": "door",
+                          "reserved_for_admin": false,
+                          "requires": []
+                        },
+                        {
+                          "key": "guests:edit",
+                          "group": "guests",
+                          "reserved_for_admin": false,
+                          "requires": []
+                        },
+                        {
+                          "key": "meetups:import",
+                          "group": "meetups",
+                          "reserved_for_admin": false,
+                          "requires": []
+                        },
+                        {
+                          "key": "door:guest_type",
+                          "group": "door",
+                          "reserved_for_admin": false,
+                          "requires": [
+                            "payments:manage"
+                          ]
+                        },
+                        {
+                          "key": "payments:manage",
+                          "group": "door",
+                          "reserved_for_admin": false,
+                          "requires": []
+                        },
+                        {
+                          "key": "meetups:manage",
+                          "group": "meetups",
+                          "reserved_for_admin": false,
+                          "requires": []
+                        },
+                        {
+                          "key": "guests:ban",
+                          "group": "guests",
+                          "reserved_for_admin": false,
+                          "requires": []
+                        },
+                        {
+                          "key": "guests:merge",
+                          "group": "guests",
+                          "reserved_for_admin": false,
+                          "requires": [
+                            "guests:contact"
+                          ]
+                        },
+                        {
+                          "key": "guests:contact",
+                          "group": "guests",
+                          "reserved_for_admin": false,
+                          "requires": []
+                        },
+                        {
+                          "key": "registrations:review",
+                          "group": "registrations",
+                          "reserved_for_admin": false,
+                          "requires": [
+                            "guests:contact"
+                          ]
+                        },
+                        {
+                          "key": "events:view_all",
+                          "group": "audit",
+                          "reserved_for_admin": false,
+                          "requires": []
+                        },
+                        {
+                          "key": "stats:view",
+                          "group": "stats",
+                          "reserved_for_admin": false,
+                          "requires": []
+                        },
+                        {
+                          "key": "api_tokens:manage",
+                          "group": "admin",
+                          "reserved_for_admin": true,
+                          "requires": []
+                        },
+                        {
+                          "key": "members:manage",
+                          "group": "admin",
+                          "reserved_for_admin": true,
+                          "requires": []
+                        },
+                        {
+                          "key": "roles:manage",
+                          "group": "admin",
+                          "reserved_for_admin": true,
+                          "requires": []
+                        }
+                      ],
+                      "roles": [
+                        {
+                          "id": "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9",
+                          "name": "Admin",
+                          "system_key": "ADMIN",
+                          "permissions": [
+                            "door:checkin",
+                            "guests:edit",
+                            "meetups:import",
+                            "door:guest_type",
+                            "payments:manage",
+                            "meetups:manage",
+                            "guests:ban",
+                            "guests:merge",
+                            "guests:contact",
+                            "registrations:review",
+                            "events:view_all",
+                            "stats:view",
+                            "api_tokens:manage",
+                            "members:manage",
+                            "roles:manage"
+                          ],
+                          "member_count": 1,
+                          "editable": false,
+                          "deletable": false
+                        },
+                        {
+                          "id": "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d",
+                          "name": "Staff",
+                          "system_key": "STAFF",
+                          "permissions": [
+                            "door:checkin",
+                            "guests:edit",
+                            "meetups:import"
+                          ],
+                          "member_count": 4,
+                          "editable": true,
+                          "deletable": false
+                        },
+                        {
+                          "id": "3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e",
+                          "name": "Caja",
+                          "permissions": [
+                            "door:checkin",
+                            "payments:manage"
+                          ],
+                          "member_count": 2,
+                          "editable": true,
+                          "deletable": true
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member, or the role lacks the permission",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "org_not_found": {
+                    "summary": "Organization UUID does not exist",
+                    "value": {
+                      "detail": "Organization c3d4e5f6-a7b8-9012-cdef-123456789012 not found."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "org-roles"
+        ],
+        "summary": "Create a custom role of the organization",
+        "description": "Create a custom role. Writes EventLog(ORG_ROLE_CREATED) in the same commit.\n\n409 for a name already used in the org (case ignored) or past 20 custom roles;\n422 for a permission reserved for ADMIN or without the permissions it requires.",
+        "operationId": "create_org_role_organizations__org_id__roles_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgRoleCreateRequest"
+              },
+              "examples": {
+                "cashier": {
+                  "summary": "A role that checks in and charges",
+                  "value": {
+                    "name": "Caja",
+                    "permissions": [
+                      "door:checkin",
+                      "payments:manage"
+                    ]
+                  }
+                },
+                "empty": {
+                  "summary": "A role with no permissions yet",
+                  "value": {
+                    "name": "Puerta"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Role created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgRolePublic"
+                },
+                "examples": {
+                  "created": {
+                    "summary": "New custom role",
+                    "value": {
+                      "id": "3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e",
+                      "name": "Caja",
+                      "permissions": [
+                        "door:checkin",
+                        "payments:manage"
+                      ],
+                      "member_count": 2,
+                      "editable": true,
+                      "deletable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member, or the role lacks the permission",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
+                    }
+                  },
+                  "escalation": {
+                    "summary": "The editor's role lacks a permission the write grants",
+                    "value": {
+                      "detail": "Cannot create role 'Caja': your own role lacks stats:view, so you cannot grant it. Ask an organization admin to make this change."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "org_not_found": {
+                    "summary": "Organization UUID does not exist",
+                    "value": {
+                      "detail": "Organization c3d4e5f6-a7b8-9012-cdef-123456789012 not found."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name is taken, or the org has the most custom roles",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "name_taken": {
+                    "summary": "Another role of the org has that name (case ignored)",
+                    "value": {
+                      "detail": "Cannot create role 'caja': role 'Caja' of organization c3d4e5f6-a7b8-9012-cdef-123456789012 already has that name (names ignore case). Choose another name."
+                    }
+                  },
+                  "too_many_roles": {
+                    "summary": "The org already has 20 custom roles",
+                    "value": {
+                      "detail": "Cannot create role 'Caja': organization c3d4e5f6-a7b8-9012-cdef-123456789012 already has 20 custom roles, the most it can have. Delete a role it no longer uses first."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Permissions break a rule of the catalog",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "reserved": {
+                    "summary": "A permission reserved for the Admin role",
+                    "value": {
+                      "detail": "Cannot create role 'Caja': only the Admin role can have members:manage. Remove it from permissions."
+                    }
+                  },
+                  "missing_requires": {
+                    "summary": "A permission without the permissions it needs",
+                    "value": {
+                      "detail": "Cannot create role 'Caja': guests:merge cannot be on without guests:contact. Add guests:contact or remove guests:merge."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/organizations/{org_id}/roles/{role_id}": {
+      "patch": {
+        "tags": [
+          "org-roles"
+        ],
+        "summary": "Rename a role or replace its permissions",
+        "description": "Rename a custom role and/or replace the permissions of a custom role or STAFF.\n\npermissions is the whole list the role keeps. Writes EventLog(ORG_ROLE_UPDATED)\nin the same commit, and nothing when nothing changes. 409 for the ADMIN role,\na new name for STAFF, or a name already used; 422 as POST.",
+        "operationId": "update_org_role_organizations__org_id__roles__role_id__patch",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "role_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Role Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgRoleUpdateRequest"
+              },
+              "examples": {
+                "permissions": {
+                  "summary": "Replace the permissions (the whole list the role keeps)",
+                  "value": {
+                    "permissions": [
+                      "door:checkin",
+                      "payments:manage",
+                      "door:guest_type"
+                    ]
+                  }
+                },
+                "rename": {
+                  "summary": "Rename a custom role",
+                  "value": {
+                    "name": "Caja y puerta"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Role updated, or unchanged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgRolePublic"
+                },
+                "examples": {
+                  "updated": {
+                    "summary": "Updated role",
+                    "value": {
+                      "id": "3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e",
+                      "name": "Caja",
+                      "permissions": [
+                        "door:checkin",
+                        "payments:manage"
+                      ],
+                      "member_count": 2,
+                      "editable": true,
+                      "deletable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member, or the role lacks the permission",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
+                    }
+                  },
+                  "escalation": {
+                    "summary": "The editor's role lacks a permission the write grants",
+                    "value": {
+                      "detail": "Cannot create role 'Caja': your own role lacks stats:view, so you cannot grant it. Ask an organization admin to make this change."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Role not found in this organization",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "role_not_found": {
+                    "summary": "No such role in this organization (a role of another org answers the same)",
+                    "value": {
+                      "detail": "Cannot find role 3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e in organization c3d4e5f6-a7b8-9012-cdef-123456789012. List the organization's roles with GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/roles to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Admin is not editable, Staff keeps its name, or the name is taken",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "admin_not_editable": {
+                    "summary": "The Admin role always has every permission",
+                    "value": {
+                      "detail": "Cannot update role 'Admin': the Admin role always has every permission and cannot be edited. Create a custom role, or edit Staff, to give other members more permissions."
+                    }
+                  },
+                  "system_name": {
+                    "summary": "Staff cannot be renamed",
+                    "value": {
+                      "detail": "Cannot update role 'Staff': system roles keep their name. Create a custom role to use the name 'Puerta'."
+                    }
+                  },
+                  "name_taken": {
+                    "summary": "Another role of the org has that name (case ignored)",
+                    "value": {
+                      "detail": "Cannot create role 'caja': role 'Caja' of organization c3d4e5f6-a7b8-9012-cdef-123456789012 already has that name (names ignore case). Choose another name."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Permissions break a rule of the catalog",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "reserved": {
+                    "summary": "A permission reserved for the Admin role",
+                    "value": {
+                      "detail": "Cannot create role 'Caja': only the Admin role can have members:manage. Remove it from permissions."
+                    }
+                  },
+                  "missing_requires": {
+                    "summary": "A permission without the permissions it needs",
+                    "value": {
+                      "detail": "Cannot create role 'Caja': guests:merge cannot be on without guests:contact. Add guests:contact or remove guests:merge."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "org-roles"
+        ],
+        "summary": "Delete a custom role nobody has",
+        "description": "Delete a custom role. Writes EventLog(ORG_ROLE_DELETED) in the same commit.\n\n409 for a system role, or a role members still have (give them another role first).",
+        "operationId": "delete_org_role_organizations__org_id__roles__role_id__delete",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "role_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Role Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Role deleted"
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member, or the role lacks the permission",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Role not found in this organization",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "role_not_found": {
+                    "summary": "No such role in this organization (a role of another org answers the same)",
+                    "value": {
+                      "detail": "Cannot find role 3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e in organization c3d4e5f6-a7b8-9012-cdef-123456789012. List the organization's roles with GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/roles to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A system role, or a role members still have",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "system_role": {
+                    "summary": "Admin and Staff are never deleted",
+                    "value": {
+                      "detail": "Cannot delete role 'Staff': Admin and Staff are system roles and every organization keeps them."
+                    }
+                  },
+                  "has_members": {
+                    "summary": "Members still have the role",
+                    "value": {
+                      "detail": "Cannot delete role 'Caja': 2 members of organization c3d4e5f6-a7b8-9012-cdef-123456789012 still have it. Give them another role first with PATCH /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/members/{user_id}."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/integrations/registrations": {
       "post": {
         "tags": [
@@ -14192,18 +15168,32 @@
     "schemas": {
       "AddOrgMemberRequest": {
         "properties": {
+          "role_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Id"
+          },
           "role": {
-            "type": "string",
-            "pattern": "^(STAFF|ADMIN)$",
-            "title": "Role"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrgRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
-        "required": [
-          "role"
-        ],
         "title": "AddOrgMemberRequest",
-        "description": "Request body to add a user to an organization."
+        "description": "Body of POST and PATCH /organizations/{org_id}/members/{user_id}: the member's role.\n\nExactly one of role_id (any role of the org) or role (legacy: a system role)."
       },
       "AfterwardsMeetupPublic": {
         "properties": {
@@ -17681,12 +18671,30 @@
             "title": "Org Id"
           },
           "role": {
-            "type": "string",
-            "title": "Role"
+            "$ref": "#/components/schemas/OrgRole"
           },
           "username": {
             "type": "string",
             "title": "Username"
+          },
+          "role_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Role Id"
+          },
+          "role_name": {
+            "type": "string",
+            "title": "Role Name"
+          },
+          "role_system_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrgRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -17694,10 +18702,13 @@
           "user_id",
           "org_id",
           "role",
-          "username"
+          "username",
+          "role_id",
+          "role_name",
+          "role_system_key"
         ],
         "title": "OrgMemberPublic",
-        "description": "A user's membership in an organization."
+        "description": "A user's membership in an organization, with their role.\n\nrole is the legacy field: ADMIN for the ADMIN system role, STAFF for any other.\nIt stays for clients that predate custom roles."
       },
       "OrgMembershipPublic": {
         "properties": {
@@ -17711,18 +18722,113 @@
             "title": "Org Name"
           },
           "role": {
+            "$ref": "#/components/schemas/OrgRole"
+          },
+          "role_id": {
             "type": "string",
-            "title": "Role"
+            "format": "uuid",
+            "title": "Role Id"
+          },
+          "role_name": {
+            "type": "string",
+            "title": "Role Name"
+          },
+          "role_system_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrgRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/OrgPermission"
+            },
+            "type": "array",
+            "title": "Permissions"
           }
         },
         "type": "object",
         "required": [
           "org_id",
           "org_name",
-          "role"
+          "role",
+          "role_id",
+          "role_name",
+          "role_system_key",
+          "permissions"
         ],
         "title": "OrgMembershipPublic",
-        "description": "A user's membership in an org, flattened for the userinfo response."
+        "description": "A user's membership in an org, flattened for the userinfo response.\n\npermissions is what the role may do, resolved as every access check resolves it\n(resolve_permissions), in catalog order. role is the legacy field: ADMIN for the\nADMIN system role, STAFF for any other."
+      },
+      "OrgPermission": {
+        "type": "string",
+        "enum": [
+          "door:checkin",
+          "guests:edit",
+          "meetups:import",
+          "door:guest_type",
+          "payments:manage",
+          "meetups:manage",
+          "guests:ban",
+          "guests:merge",
+          "guests:contact",
+          "registrations:review",
+          "events:view_all",
+          "stats:view",
+          "api_tokens:manage",
+          "members:manage",
+          "roles:manage"
+        ],
+        "title": "OrgPermission",
+        "description": "A permission of an org role, as resource:action (the format of ApiTokenPermission)."
+      },
+      "OrgPermissionGroup": {
+        "type": "string",
+        "enum": [
+          "door",
+          "guests",
+          "meetups",
+          "registrations",
+          "audit",
+          "stats",
+          "admin"
+        ],
+        "title": "OrgPermissionGroup",
+        "description": "The section of the roles settings a permission is shown in."
+      },
+      "OrgPermissionInfo": {
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/OrgPermission"
+          },
+          "group": {
+            "$ref": "#/components/schemas/OrgPermissionGroup"
+          },
+          "reserved_for_admin": {
+            "type": "boolean",
+            "title": "Reserved For Admin"
+          },
+          "requires": {
+            "items": {
+              "$ref": "#/components/schemas/OrgPermission"
+            },
+            "type": "array",
+            "title": "Requires"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "group",
+          "reserved_for_admin",
+          "requires"
+        ],
+        "title": "OrgPermissionInfo",
+        "description": "One permission of the catalog, for the roles settings. Velvet holds its name and description."
       },
       "OrgPublic": {
         "properties": {
@@ -17754,6 +18860,151 @@
         ],
         "title": "OrgPublic",
         "description": "Public representation of an organization."
+      },
+      "OrgRole": {
+        "type": "string",
+        "enum": [
+          "STAFF",
+          "ADMIN"
+        ],
+        "title": "OrgRole",
+        "description": "The two system roles every organization has, stored as org_roles.system_key.\nThese are independent of the global PossibleRoles."
+      },
+      "OrgRoleCreateRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/OrgPermission"
+            },
+            "type": "array",
+            "title": "Permissions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "OrgRoleCreateRequest",
+        "description": "Body of POST /organizations/{org_id}/roles. A new role may start with no permissions."
+      },
+      "OrgRoleListResponse": {
+        "properties": {
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/OrgPermissionInfo"
+            },
+            "type": "array",
+            "title": "Permissions"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/OrgRolePublic"
+            },
+            "type": "array",
+            "title": "Roles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "permissions",
+          "roles"
+        ],
+        "title": "OrgRoleListResponse",
+        "description": "The catalog and the roles of the org: ADMIN, STAFF, then custom roles by name."
+      },
+      "OrgRolePublic": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "system_key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrgRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/OrgPermission"
+            },
+            "type": "array",
+            "title": "Permissions"
+          },
+          "member_count": {
+            "type": "integer",
+            "title": "Member Count"
+          },
+          "editable": {
+            "type": "boolean",
+            "title": "Editable"
+          },
+          "deletable": {
+            "type": "boolean",
+            "title": "Deletable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "system_key",
+          "permissions",
+          "member_count",
+          "editable",
+          "deletable"
+        ],
+        "title": "OrgRolePublic",
+        "description": "A role of the organization. ADMIN lists the whole catalog, computed."
+      },
+      "OrgRoleUpdateRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "permissions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OrgPermission"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permissions"
+          }
+        },
+        "type": "object",
+        "title": "OrgRoleUpdateRequest",
+        "description": "Body of PATCH /organizations/{org_id}/roles/{role_id}. Fields left out do not change.\n\npermissions is the whole list the role keeps, not a diff."
       },
       "OrgUpdate": {
         "properties": {
