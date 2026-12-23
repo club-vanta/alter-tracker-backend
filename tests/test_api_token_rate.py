@@ -29,6 +29,7 @@ from app.services.api_tokens import (
     RateState,
     _count_use,  # pyright: ignore[reportPrivateUsage]
     _increment_rate,  # pyright: ignore[reportPrivateUsage]
+    consume_rate,
     generate_secret,
     hash_secret,
     ip_allowed,
@@ -271,3 +272,14 @@ def test_a_failing_route_still_counts(real_session_client: TestClient, committed
 
     assert resp.status_code == status.HTTP_409_CONFLICT
     assert _committed_count(token.id, "general") == 1
+
+
+def test_consume_rate_commits_the_increment(committed_token: tuple[OrgApiToken, str]):
+    """WHY: The external quota of PR B must count even when the route fails after it (spec 10.2)."""
+    token, _ = committed_token
+
+    with Session(test_engine) as session:
+        state = consume_rate(session, token.id, RateBucket.EXTERNAL, datetime.now(UTC), limit=30, weight=5)
+
+    assert state.used == 5
+    assert _committed_count(token.id, "external") == 5

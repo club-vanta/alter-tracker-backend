@@ -46,7 +46,7 @@ Out of scope (PR B and later): `get_request_principal`, `require_org_access`, th
 3. **Settings, engine, compose**: `client_ip_header`, `api_token_rate_general` (1200), `api_token_rate_external` (30), `api_token_rate_verify` (30) in `app/core/config.py`; `hide_parameters=not settings.debug` in `app/core/database.py`; `CLIENT_IP_HEADER: CF-Connecting-IP` on `app` in `docker-compose.yml`; README env table.
 
 4. **Authentication service** in `app/services/api_tokens.py` (test first).
-   - `find_valid_token` adds `not_before IS NULL OR not_before <= now`.
+   - The lookup adds `not_before IS NULL OR not_before <= now` (`find_valid_token` goes: `authenticate_token` checks the format itself, to log a malformed secret at debug).
    - `ip_allowed(ip_in, ip_not_in, client_ip)`: no filter passes; with a filter, a missing or unparsable IP fails closed; `::ffff:a.b.c.d` compared as IPv4.
    - `RateLimits`, `RateState`, `_increment_rate` (no commit), `consume_rate` (commit), window helpers, `rate_headers(states)`.
    - `authenticate_token(session, secret, now, client_ip, *, purpose, limits) -> TokenAuthResult` (9.3 order: lookup, IP for `api`, quota, `touch_last_used` for `api`; snapshot after the lookup; `TokenPrincipal.permissions` is `effective_permissions`). Results: `TokenAuthenticated`, `TokenNotFound`, `TokenIpDenied`, `TokenRateLimited`.
@@ -80,3 +80,12 @@ Out of scope (PR B and later): `get_request_principal`, `require_org_access`, th
 - Example keys `token_lacks_permission`, `token_ip_denied`, `token_rate_limited`, so `merge_error_responses` keeps them all.
 - Tests also cover: a valid token on `GET .../api-tokens/catalog` gets 401, `PATCH` with `permissions: []` is 422, the host-bits 422 names the corrected range, two lookups for a secret in grace.
 - `CLAUDE.md`: token creation joins the writes that start with `lock_org`. The rollback and verify notes go in the PR body (and in the 0036 docstring): the runbooks of this repo do not cover tokens, and the `club-vanta-com` note is the owner's.
+
+## From the diff review
+
+Fixed: the cap on a `PATCH` checks what the change puts in use (`effective(new) - effective(old)`), so a stored key without its requires that comes alive is capped too; IPv6 zone indexes are 422 and an entry is at most 49 characters (the column); a read covered by a granted edit is not reported as revoked; `find_valid_token` is gone (no callers); `consume_rate` has its own test.
+
+Kept, with the reason:
+- The site token shares the `general` quota of 1200 every 5 minutes with every visitor of the form (decision 18.7, accepted with the defaults). The real form is far below it, and the setting moves it without code. Whether the Worker limits per visitor is for the owner to confirm.
+- An IPv6 range that contains `::ffff:0:0/96` (such as `::/0`) never matches an IPv4 caller, because a mapped caller is compared as IPv4 (spec 9.1, families do not mix). Velvet's help text says so.
+- Verify does not bind the token to the log context: its route logs nothing. PR B binds it for every token route through `require_org_access`.

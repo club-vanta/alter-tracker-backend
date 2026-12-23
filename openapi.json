@@ -15960,7 +15960,7 @@
           "in": {
             "items": {
               "type": "string",
-              "maxLength": 64,
+              "maxLength": 49,
               "minLength": 1
             },
             "type": "array",
@@ -15970,7 +15970,7 @@
           "not_in": {
             "items": {
               "type": "string",
-              "maxLength": 64,
+              "maxLength": 49,
               "minLength": 1
             },
             "type": "array",

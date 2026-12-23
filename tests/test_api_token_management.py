@@ -472,3 +472,48 @@ def test_catalog_returns_401_for_an_api_token(
 def test_catalog_returns_403_for_staff(client: TestClient, org_staff_headers: dict, org: Organization):
     """WHY: Only api_tokens:manage opens token management."""
     assert client.get(_url(org, "catalog"), headers=org_staff_headers).status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_granting_a_requirement_caps_the_key_it_brings_back_to_life(
+    session: Session, org: Organization, admin_user: User
+):
+    """
+    Verify that granting guests:edit and contact:edit to a row with a dead merges:edit checks merges:edit too.
+
+    WHY: A key without its requires grants nothing until they are granted; then its editor must be able to give it.
+    """
+    token, _ = make_api_token(
+        session,
+        org=org,
+        created_by=admin_user,
+        permissions=("merges:edit",),
+        expires_at=datetime.now(UTC) + timedelta(days=30),
+    )
+    lacks_merge = _editor_without(OrgPermission.GUESTS_MERGE)
+
+    with pytest.raises(CreatorCapError, match="merges:edit"):
+        _patch(token, session, lacks_merge, permissions=[P.GUESTS_EDIT, P.MERGES_EDIT, P.CONTACT_EDIT])
+
+
+def test_patch_event_does_not_call_a_read_covered_by_an_edit_revoked(
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization, admin_user: User
+):
+    """WHY: rsvps:read to rsvps:edit keeps reading RSVPs; the audit trail must not say it was taken away."""
+    token, _ = make_api_token(session, org=org, created_by=admin_user, permissions=("rsvps:read",))
+
+    client.patch(_url(org, str(token.id)), json={"permissions": ["rsvps:edit"]}, headers=org_admin_headers)
+
+    (event,) = _events(session, org)
+    assert event.reason == f"API token 'Test token' (id={token.id}) updated: granted rsvps:edit"
+
+
+def test_create_rejects_an_ipv6_zone_index(client: TestClient, org_admin_headers: dict, org: Organization):
+    """WHY: A zone index makes the same range look different and can overflow the column (a 500)."""
+    resp = client.post(
+        _url(org),
+        json={"name": "T", "permissions": ["meetups:read"], "ip_filter": {"in": ["fe80::1%eth0/128"], "not_in": []}},
+        headers=org_admin_headers,
+    )
+
+    assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert "zone index" in resp.text

@@ -67,6 +67,8 @@ def _normalize_cidr(value: str) -> str:
         except ValueError:
             raise ValueError(f"'{value}' is not an IP range in CIDR notation, like 203.0.113.7/32") from None
         raise ValueError(f"'{value}' has host bits set: use {corrected}") from None
+    if isinstance(network, ipaddress.IPv6Network) and network.network_address.scope_id is not None:
+        raise ValueError(f"'{value}' has a zone index (%...): write the range without it")
     if isinstance(network, ipaddress.IPv6Network) and network.subnet_of(_IPV4_MAPPED):
         ipv4 = ipaddress.IPv4Network((int(network.network_address) & 0xFFFFFFFF, network.prefixlen - 96))
         raise ValueError(f"'{value}' is an IPv4-mapped range: use {ipv4}")
@@ -84,7 +86,7 @@ TokenName = Annotated[str, StringConstraints(min_length=1, max_length=100, patte
 # AwareDatetime: a date without a zone is 422, not a TypeError against datetime.now(UTC).
 FutureExpiry = Annotated[AwareDatetime | None, AfterValidator(_future_or_none)]
 IpRanges = Annotated[
-    list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]],
+    list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=49)]],
     Field(max_length=MAX_IP_ENTRIES),
     AfterValidator(_normalize_ranges),
 ]

@@ -38,6 +38,7 @@ from app.core.token_permissions import (
     ApiTokenPermission,
     dropped_permissions,
     effective_permissions,
+    implied_read,
     in_catalog_order,
     normalize_permissions,
 )
@@ -288,7 +289,9 @@ def update_token(
     )
 
     granted = [key for key in new_keys if key not in old_keys]
-    revoked = [key for key in old_keys if key not in new_keys]
+    # A read now covered by a granted edit is not lost: the event does not call it revoked.
+    covered = {read.value for key in new_permissions if (read := implied_read(key)) is not None}
+    revoked = [key for key in old_keys if key not in new_keys and key not in covered]
     restrictions_changed = (
         result.not_before != token.not_before
         or result.expires_at != token.expires_at
@@ -302,7 +305,9 @@ def update_token(
     if _loosens(token, result, reactivates):
         check_creator_cap(new_permissions, editor, token.org_id)
     else:
-        check_creator_cap([ApiTokenPermission(key) for key in granted], editor, token.org_id)
+        # What the change puts in use: a stored key whose requires were missing comes alive too.
+        gained = effective_permissions(new_keys) - effective_permissions(old_keys)
+        check_creator_cap(gained, editor, token.org_id)
 
     parts: list[str] = []
     if name != token.name:

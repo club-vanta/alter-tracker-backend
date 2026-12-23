@@ -104,13 +104,6 @@ def _find_by_secret(session: Session, secret: str, now: datetime) -> OrgApiToken
     return token
 
 
-def find_valid_token(session: Session, secret: str, now: datetime) -> OrgApiToken | None:
-    """The active token, inside its validity window, this secret (current, or previous within grace) belongs to."""
-    if not is_well_formed(secret):
-        return None
-    return _find_by_secret(session, secret, now)
-
-
 def touch_last_used(session: Session, token_id: uuid.UUID, now: datetime) -> None:
     """Record a use of the token, at most once per minute, and commit."""
     session.execute(
