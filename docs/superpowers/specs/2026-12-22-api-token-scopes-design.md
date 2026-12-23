@@ -349,7 +349,7 @@ def require_org_access(
     user: UserRule,
     token: ApiTokenPermission,
     *,
-    external: bool = False,
+    external: int = 0,  # weight in the external bucket; 0 = not external
 ) -> OrgAccessDependency:
     """Dependency factory: the actor, if a user meets `user` or a token has `token` in org_id. 403 otherwise."""
 ```
@@ -398,7 +398,7 @@ async def contact_scope(org_id: uuid.UUID, principal: RequestPrincipal = Depends
 
 ### 6.5 Tabla de rutas y guardian
 
-`tests/test_route_permissions.py` (el test de 5.3 del spec de roles) es una tabla escrita a mano: ruta, regla de usuario, permiso de token (o `USER_ONLY`) y `external`.
+`tests/test_route_permissions.py` (el test de 5.3 del spec de roles) es una tabla escrita a mano: ruta, regla de usuario, permiso de token (o `USER_ONLY`) y el peso `external` (0 si no llama afuera, 1, o 5 para `refresh-mazmo`, `sync` y `POST meetups/`, 10.1).
 Recorre `app.routes` y falla si una ruta con `{org_id}` no esta en la tabla, si su dependencia no coincide, o si el `security` de su operacion en `app.openapi()` no es el esperado: rutas con token, `[{"OAuth2PasswordBearer": []}, {"ApiToken": []}]` (FastAPI pone una entrada por esquema, y en OpenAPI la lista es un "cualquiera de"); rutas solo usuario, solo `OAuth2PasswordBearer`.
 Si este trabajo va antes que el de roles, crea el test con la columna de token y la regla de usuario de hoy; el spec de roles suma su columna.
 
@@ -542,7 +542,7 @@ Un rechazo por IP no consume limite: si alguien con el secreto robado llama desd
 | `verify` | solo `GET /api-tokens/verify`, en vez de `general` (9.3) | 30 cada 5 minutos |
 
 - El cupo cuenta requests, no llamadas a Mazmo: `refresh-mazmo`, `sync` y `POST meetups/` hacen muchas cada una (`app/services/mazmo.py:333-358`). Por eso esas tres pesan 5 en el cupo `external` (6 refrescos completos cada 5 minutos); el peso va en la tabla de 6.5.
-- El cupo `external` protege a Mazmo, que puede limitar por CDN (`app/core/config.py:79`), y al servicio de clima. Lo consume `require_org_access(..., external=True)`, despues del chequeo de permiso.
+- El cupo `external` protege a Mazmo, que puede limitar por CDN (`app/core/config.py:79`), y al servicio de clima. Lo consume `require_org_access(..., external=<peso>)`, despues del chequeo de permiso.
 - Los usuarios con JWT no tienen limite nuevo: fuera de alcance (16).
 - Settings `api_token_rate_general` y `api_token_rate_external` en `app/core/config.py`, para poder ajustarlos sin codigo.
 
