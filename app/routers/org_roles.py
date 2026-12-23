@@ -17,7 +17,7 @@ import structlog
 from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlmodel import Session, col, select
 
-from app.core.contact import contact_scope
+from app.core.contact import contact_scope_user
 from app.core.database import get_session
 from app.core.deps import OrgAccess, get_org_access, require_org_permission
 from app.core.permissions import PERMISSIONS, OrgPermission, in_catalog_order
@@ -52,8 +52,10 @@ from app.services.org_role_admin import (
 from app.services.org_roles import resolve_permissions
 
 log = structlog.get_logger(__name__)
-# contact_scope as on every members route: the access is cached, so it costs no query.
-router = APIRouter(prefix="/organizations/{org_id}/roles", tags=["org-roles"], dependencies=[Depends(contact_scope)])
+# contact_scope_user as on every members route: the access is cached, so it costs no query.
+router = APIRouter(
+    prefix="/organizations/{org_id}/roles", tags=["org-roles"], dependencies=[Depends(contact_scope_user)]
+)
 
 
 def _role_out(role: OrgRoleRow, members: int) -> OrgRolePublic:

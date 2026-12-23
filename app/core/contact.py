@@ -4,15 +4,23 @@ Who sees a guest's contact data (phone, Instagram, Telegram) in a response.
 Redaction happens when a response schema is serialized, so it covers ORM
 objects, model_validate and hand-built responses alike, and never touches
 the database. It denies by default: a route that does not run contact_scope
-sends null.
+(or contact_scope_user) sends null.
 """
 
 import re
+import uuid
 from contextvars import ContextVar
 
 from fastapi import Depends
 
-from app.core.deps import OrgAccess, can_see_contact, get_org_access
+from app.core.deps import (
+    OrgAccess,
+    RequestPrincipal,
+    can_see_contact,
+    get_org_access,
+    get_org_access_for,
+    get_request_principal,
+)
 from app.models.models import EventType
 
 CONTACT_VISIBLE: ContextVar[bool] = ContextVar("contact_visible", default=False)
@@ -25,16 +33,31 @@ _TELEGRAM_IN_REASON = re.compile(r"@\w+")
 _TELEGRAM_IN_MERGE_REASON = re.compile(r"(?i)(telegram(?: dropped:)? )@\w+")
 
 
-async def contact_scope(access: OrgAccess = Depends(get_org_access)) -> None:
+async def contact_scope(
+    org_id: uuid.UUID,
+    principal: RequestPrincipal = Depends(get_request_principal),
+    access: OrgAccess | None = Depends(get_org_access_for),
+) -> None:
     """
-    Dependency of every route under an org: decide whether this request sees contact data.
+    Dependency of every org route a user or an API token may call: decide whether this request sees contact data.
 
     async on purpose: FastAPI runs sync dependencies in a threadpool with a copy
     of the context, so the value would not reach the serialization.
+    It reads the request's cached principal and access, so it adds no query.
+    A non-member user gets the 403 of get_org_access_for here, before the route's own check.
+    A token of another org sees no contact; require_org_access gives it the 403.
+    """
+    CONTACT_VISIBLE.set(can_see_contact(org_id, principal, access))
+
+
+async def contact_scope_user(access: OrgAccess = Depends(get_org_access)) -> None:
+    """
+    contact_scope for the org routes only users may call (only the JWT scheme in OpenAPI).
+
     It reads the request's cached get_org_access, so it adds no query.
     A non-member gets the 403 of get_org_access here, before the route's own check.
     """
-    CONTACT_VISIBLE.set(can_see_contact(access))
+    CONTACT_VISIBLE.set(can_see_contact(access.org_id, RequestPrincipal(user=access.user, token=None), access))
 
 
 def contact_value[T](value: T | None) -> T | None:

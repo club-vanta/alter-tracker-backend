@@ -37,7 +37,7 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import Session, col, delete, select
 
 from app.core.config import Settings, get_settings
-from app.core.contact import contact_scope
+from app.core.contact import contact_scope_user
 from app.core.database import SessionFactory, get_session, get_session_factory
 from app.core.db_errors import violated_constraint
 from app.core.deps import get_org_member, require_org_permission
@@ -130,7 +130,7 @@ from app.services.weather import (
 RSVP_PKEY_CONSTRAINT = "meetup_rsvps_pkey"
 
 log = structlog.get_logger(__name__)
-router = APIRouter(tags=["meetups"], dependencies=[Depends(contact_scope)])
+router = APIRouter(tags=["meetups"], dependencies=[Depends(contact_scope_user)])
 
 
 # -- Helpers ------------------------------------------------------------------

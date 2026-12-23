@@ -34,9 +34,11 @@ Usage in a route:
 
 import inspect
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
+from typing import Literal
 
 import structlog
 from fastapi import Depends, HTTPException, Request, status
@@ -51,21 +53,28 @@ from app.core.security import decode_access_token
 from app.core.token_permissions import ApiTokenPermission
 from app.models.models import OrgRole, OrgRoleRow, PossibleRoles, User, UserOrganization
 from app.services import org_roles
+from app.services.actors import ActorRef
 from app.services.api_tokens import (
+    TOKEN_PREFIX,
     AuthPurpose,
+    RateBucket,
     RateLimits,
+    RateState,
     TokenAuthenticated,
     TokenIpDenied,
     TokenNotFound,
     TokenPrincipal,
     TokenRateLimited,
     authenticate_token,
+    consume_rate,
     rate_limit_headers,
 )
 
 log = structlog.get_logger(__name__)
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
+# For routes that take a user or an API token: no header is answered by get_request_principal.
+oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/auth/token", auto_error=False)
 api_token_scheme = HTTPBearer(
     auto_error=False,
     scheme_name="ApiToken",
@@ -73,11 +82,8 @@ api_token_scheme = HTTPBearer(
 )
 
 
-def get_current_user(
-    token: str = Depends(oauth2_scheme),
-    session: Session = Depends(get_session),
-) -> User:
-    """Decode the JWT and return the matching User. Raises 401 on any failure."""
+def _user_from_jwt(session: Session, token: str) -> User:
+    """The User a JWT names. 401 on any failure. Shared by get_current_user and get_request_principal."""
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -95,21 +101,34 @@ def get_current_user(
     return user
 
 
-def get_approved_user(
-    current_user: User = Depends(get_current_user),
-) -> User:
-    """Ensures the authenticated user has been approved and is not disabled."""
-    if not current_user.is_approved:
+def _check_approved(user: User) -> User:
+    """The user, if approved and not disabled. 403 otherwise."""
+    if not user.is_approved:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Your account is pending admin approval.",
         )
-    if current_user.is_disabled:
+    if user.is_disabled:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Your account has been disabled.",
         )
-    return current_user
+    return user
+
+
+def get_current_user(
+    token: str = Depends(oauth2_scheme),
+    session: Session = Depends(get_session),
+) -> User:
+    """Decode the JWT and return the matching User. Raises 401 on any failure."""
+    return _user_from_jwt(session, token)
+
+
+def get_approved_user(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """Ensures the authenticated user has been approved and is not disabled."""
+    return _check_approved(current_user)
 
 
 def _is_site_admin(user: User) -> bool:
@@ -224,16 +243,24 @@ class OrgPermissionCheck:
     def __call__(self, request: Request, access: OrgAccess = Depends(get_org_access)) -> User:
         if access.can(self.permission):
             return access.user
-        route = request.scope.get("route")
-        summary = route.summary if isinstance(route, APIRoute) else request.url.path
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                f"Cannot call '{summary}': your role '{access.role_name}' in organization {access.org_id} "
-                f"lacks the '{self.permission}' permission. "
-                "Ask an organization admin to grant it in the organization's roles settings."
-            ),
-        )
+        raise _role_lacks_permission(request, access, self.permission)
+
+
+def _route_summary(request: Request) -> str:
+    """The summary of the route being called (every route has one), for 403 messages."""
+    route = request.scope.get("route")
+    return route.summary or request.url.path if isinstance(route, APIRoute) else request.url.path
+
+
+def _role_lacks_permission(request: Request, access: OrgAccess, permission: OrgPermission) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=(
+            f"Cannot call '{_route_summary(request)}': your role '{access.role_name}' in organization "
+            f"{access.org_id} lacks the '{permission}' permission. "
+            "Ask an organization admin to grant it in the organization's roles settings."
+        ),
+    )
 
 
 @cache
@@ -245,15 +272,6 @@ def require_org_permission(permission: OrgPermission) -> OrgPermissionCheck:
     which keeps the request cache and openapi.json stable (roles spec 5.2).
     """
     return OrgPermissionCheck(permission)
-
-
-def can_see_contact(access: OrgAccess) -> bool:
-    """
-    True if this access may see and write the phone, Instagram and Telegram of guests.
-
-    The one place that decides it: guests:contact, which ADMIN and SITE_ADMIN always have.
-    """
-    return access.can(OrgPermission.GUESTS_CONTACT)
 
 
 # -- API tokens --------------------------------------------------------------------
@@ -307,40 +325,53 @@ IP_DENIED_DETAIL = (
 )
 
 
+def _record_rate(request: Request, rate: RateState) -> dict[RateBucket, RateState]:
+    """
+    Keep the state of a quota this request used, and return every one it used so far.
+
+    RequestContextMiddleware writes the Ratelimit headers from here: a Response
+    injected in a dependency loses its headers when the route returns its own.
+    """
+    used: dict[RateBucket, RateState] = {**getattr(request.state, "rate_limits", {}), rate.bucket: rate}
+    request.state.rate_limits = used
+    return used
+
+
+def _rate_limited(principal: TokenPrincipal, rate: RateState, used: Iterable[RateState]) -> HTTPException:
+    """The 429 of a quota rate went over, with the headers of every quota the request used."""
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=(
+            f"Cannot process this request: API token '{principal.name}' used more than {rate.limit} "
+            f"units of its '{rate.bucket.value}' quota in 5 minutes. "
+            f"Retry after {rate.reset_seconds} seconds."
+        ),
+        headers=rate_limit_headers(used),
+    )
+
+
 def _authenticate(
     request: Request,
-    credentials: HTTPAuthorizationCredentials | None,
+    secret: str | None,
     session: Session,
     settings: Settings,
     now: datetime,
     purpose: AuthPurpose,
 ) -> TokenPrincipal:
     """Run authenticate_token and turn its answer into the principal, or the 401, 403 or 429."""
-    if credentials is None:
+    if secret is None:
         raise _invalid_token()
     limits = rate_limits(settings)
-    result = authenticate_token(
-        session, credentials.credentials, now, client_ip(request, settings), purpose=purpose, limits=limits
-    )
+    result = authenticate_token(session, secret, now, client_ip(request, settings), purpose=purpose, limits=limits)
     match result:
         case TokenNotFound():
             raise _invalid_token()
         case TokenIpDenied():
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=IP_DENIED_DETAIL)
         case TokenRateLimited(principal=principal, rate=rate):
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=(
-                    f"Cannot process this request: API token '{principal.name}' used more than {rate.limit} "
-                    f"units of its '{rate.bucket.value}' quota in 5 minutes. "
-                    f"Retry after {rate.reset_seconds} seconds."
-                ),
-                headers=rate_limit_headers([rate]),
-            )
+            raise _rate_limited(principal, rate, [rate])
         case TokenAuthenticated(principal=principal, rate=rate):
-            # RequestContextMiddleware writes the Ratelimit headers from here: a Response
-            # injected in a dependency loses its headers when the route returns its own.
-            request.state.rate_limits = {**getattr(request.state, "rate_limits", {}), rate.bucket: rate}
+            _record_rate(request, rate)
             return principal
 
 
@@ -358,7 +389,7 @@ def get_token_principal(
     deleted, expired or before its not_before. 403 from an IP its filter denies.
     429 over its general quota. Records the use (last_used_at, at most once per minute).
     """
-    return _authenticate(request, credentials, session, settings, now, "api")
+    return _authenticate(request, credentials.credentials if credentials else None, session, settings, now, "api")
 
 
 def get_token_principal_any_ip(
@@ -373,7 +404,7 @@ def get_token_principal_any_ip(
     verify quota, and last_used_at untouched. A leaked secret used from a denied IP can then
     neither use up the integration's general quota nor hide its abuse behind a fresh last use.
     """
-    return _authenticate(request, credentials, session, settings, now, "verify")
+    return _authenticate(request, credentials.credentials if credentials else None, session, settings, now, "verify")
 
 
 class TokenPermissionCheck:
@@ -392,21 +423,7 @@ class TokenPermissionCheck:
         def check(request: Request, principal: TokenPrincipal = Depends(get_token_principal)) -> TokenPrincipal:
             if permission in principal.permissions:
                 return principal
-            route = request.scope.get("route")
-            summary = route.summary if isinstance(route, APIRoute) else request.url.path
-            log.warning(
-                "API token without the permission of the route",
-                token_id=str(principal.token_id),
-                permission=permission.value,
-                route=request.url.path,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=(
-                    f"Cannot call '{summary}': this API token lacks the '{permission}' permission. "
-                    "Ask an organization admin to edit the token in the organization's API tokens settings."
-                ),
-            )
+            raise _token_lacks_permission(request, principal, permission)
 
         self.check = check
         self.__signature__ = inspect.Signature(
@@ -421,9 +438,7 @@ class TokenPermissionCheck:
         )
 
     async def __call__(self, principal: TokenPrincipal) -> TokenPrincipal:
-        structlog.contextvars.bind_contextvars(
-            actor_kind="token", token_id=str(principal.token_id), org_id=str(principal.org_id)
-        )
+        _bind_token(principal)
         return principal
 
 
@@ -431,3 +446,217 @@ class TokenPermissionCheck:
 def require_token_permission(permission: ApiTokenPermission) -> TokenPermissionCheck:
     """The dependency that requires permission of the calling API token. One object per permission."""
     return TokenPermissionCheck(permission)
+
+
+def _token_lacks_permission(
+    request: Request, principal: TokenPrincipal, permission: ApiTokenPermission
+) -> HTTPException:
+    log.warning(
+        "API token without the permission of the route",
+        token_id=str(principal.token_id),
+        permission=permission.value,
+        route=request.url.path,
+    )
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=(
+            f"Cannot call '{_route_summary(request)}': this API token lacks the '{permission}' permission. "
+            "Ask an organization admin to edit the token in the organization's API tokens settings."
+        ),
+    )
+
+
+def _bind_token(principal: TokenPrincipal) -> None:
+    """Every log of the request names the token. Only from an async dependency (see TokenPermissionCheck)."""
+    structlog.contextvars.bind_contextvars(
+        actor_kind="token", token_id=str(principal.token_id), org_id=str(principal.org_id)
+    )
+
+
+# -- User or API token -------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RequestPrincipal:
+    """Who is calling: a user (JWT) or an API token. Exactly one is set."""
+
+    user: User | None
+    token: TokenPrincipal | None
+
+    def __post_init__(self) -> None:
+        if (self.user is None) == (self.token is None):
+            raise ValueError("Cannot build a RequestPrincipal: exactly one of user and token must be set.")
+
+
+def _not_authenticated() -> HTTPException:
+    """What OAuth2PasswordBearer answers without a bearer header: the 401 of every JWT route."""
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Not authenticated",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def get_request_principal(
+    request: Request,
+    bearer: str | None = Depends(oauth2_scheme_optional),
+    # Never read: declared so the route's OpenAPI security lists the API token scheme too.
+    _token_credentials: HTTPAuthorizationCredentials | None = Depends(api_token_scheme),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+    now: datetime = Depends(get_now),
+) -> RequestPrincipal:
+    """
+    Authenticate a user or an API token from the same Authorization: Bearer header (token scopes spec 6.1).
+
+    A vnt_ secret goes the token way (authenticate_token: window, IP filter, general quota).
+    Anything else is a JWT, with the same 401 and 403 as get_approved_user.
+    Sync: it queries the database, so FastAPI runs it in a thread. Cached per request.
+    """
+    if bearer is None:
+        raise _not_authenticated()
+    if bearer.startswith(TOKEN_PREFIX):
+        return RequestPrincipal(user=None, token=_authenticate(request, bearer, session, settings, now, "api"))
+    return RequestPrincipal(user=_check_approved(_user_from_jwt(session, bearer)), token=None)
+
+
+def get_org_access_for(
+    org_id: uuid.UUID,
+    principal: RequestPrincipal = Depends(get_request_principal),
+    session: Session = Depends(get_session),
+) -> OrgAccess | None:
+    """
+    The user's access to org_id (resolve_org_access, 403 for a non-member), or None for an API token.
+
+    Cached per request, so contact_scope and require_org_access share one membership query.
+    """
+    if principal.user is None:
+        return None
+    return resolve_org_access(session, principal.user, org_id)
+
+
+def can_see_contact(org_id: uuid.UUID, principal: RequestPrincipal, access: OrgAccess | None) -> bool:
+    """
+    True if this caller may see the phone, Instagram and Telegram of guests of org_id.
+
+    The one place that decides it, denying by default. A user: guests:contact in their access
+    (ADMIN and SITE_ADMIN always have it). An API token: a token of org_id with contact:read.
+    """
+    if principal.token is not None:
+        return principal.token.org_id == org_id and ApiTokenPermission.CONTACT_READ in principal.token.permissions
+    return access is not None and access.org_id == org_id and access.can(OrgPermission.GUESTS_CONTACT)
+
+
+@dataclass(frozen=True)
+class OrgActor:
+    """Who acts on org_id in this request, already checked against the route's rule. Exactly one of user and token."""
+
+    org_id: uuid.UUID
+    user: User | None
+    token: TokenPrincipal | None
+    # The user's access (None for a token): for rules that depend on more than the route's permission.
+    access: OrgAccess | None
+
+    def actor_ref(self) -> ActorRef:
+        """For the actor columns of the rows and the EventLog the route writes."""
+        return ActorRef(
+            user_id=self.user.id if self.user is not None else None,
+            token_id=self.token.token_id if self.token is not None else None,
+        )
+
+    def log_fields(self, user_key: Literal["staff", "admin"]) -> dict[str, str]:
+        """For structlog: the username under the route's usual key, or the token's id and name."""
+        if self.token is not None:
+            return {"token_id": str(self.token.token_id), "token_name": self.token.name}
+        assert self.user is not None
+        return {user_key: self.user.username}
+
+
+TOKEN_OTHER_ORG_DETAIL = (
+    "Cannot use this API token here: it belongs to another organization. Use a token created in organization {org_id}."
+)
+
+
+class OrgAccessDependency:
+    """
+    Dependency: the OrgActor of the request, if a user meets user_permission (None: any member)
+    or an API token of the org has token_permission. 401, 403 or 429 otherwise.
+
+    check is the sync part, with all the I/O: membership, the external quota. The async
+    __call__ only binds the actor to the log context, which a sync dependency cannot do.
+    __signature__ makes FastAPI resolve check as __call__'s dependency, so a test can
+    override check per instance. Build it with require_org_access, never directly.
+    """
+
+    def __init__(self, user_permission: OrgPermission | None, token_permission: ApiTokenPermission, external: int):
+        self.user_permission = user_permission
+        self.token_permission = token_permission
+        self.external = external
+
+        def check(
+            request: Request,
+            org_id: uuid.UUID,
+            principal: RequestPrincipal = Depends(get_request_principal),
+            access: OrgAccess | None = Depends(get_org_access_for),
+            session: Session = Depends(get_session),
+            settings: Settings = Depends(get_settings),
+            now: datetime = Depends(get_now),
+        ) -> OrgActor:
+            token = principal.token
+            if token is None:
+                assert access is not None  # get_org_access_for resolves every user
+                if user_permission is not None and not access.can(user_permission):
+                    raise _role_lacks_permission(request, access, user_permission)
+                return OrgActor(org_id=org_id, user=principal.user, token=None, access=access)
+
+            if token.org_id != org_id:
+                log.warning("API token used on another organization", token_id=str(token.token_id), org_id=str(org_id))
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN, detail=TOKEN_OTHER_ORG_DETAIL.format(org_id=org_id)
+                )
+            if token_permission not in token.permissions:
+                raise _token_lacks_permission(request, token, token_permission)
+            if external:
+                rate = consume_rate(
+                    session, token.token_id, RateBucket.EXTERNAL, now, settings.api_token_rate_external, external
+                )
+                used = _record_rate(request, rate)
+                if rate.exceeded:
+                    raise _rate_limited(token, rate, used.values())
+            return OrgActor(org_id=org_id, user=None, token=token, access=None)
+
+        self.check = check
+        self.__signature__ = inspect.Signature(
+            [
+                inspect.Parameter(
+                    "actor",
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    default=Depends(check),
+                    annotation=OrgActor,
+                )
+            ]
+        )
+
+    async def __call__(self, actor: OrgActor) -> OrgActor:
+        if actor.token is not None:
+            _bind_token(actor.token)
+        else:
+            assert actor.user is not None
+            structlog.contextvars.bind_contextvars(actor_kind="user", user=actor.user.username)
+        return actor
+
+
+@cache
+def require_org_access(
+    user: OrgPermission | None, token: ApiTokenPermission, *, external: int = 0
+) -> OrgAccessDependency:
+    """
+    The dependency of a route that users and API tokens may call (token scopes spec 6.2).
+
+    user: the permission a user needs in org_id, None for any member (SITE_ADMIN always passes).
+    token: the permission an API token of org_id needs. A route only for users never uses this.
+    external: the route's weight in the token's external quota (it calls Mazmo, weather or
+    geocoding); 0 for none. Cached: one object per combination, so the request cache and
+    openapi.json stay stable.
+    """
+    return OrgAccessDependency(user, token, external)

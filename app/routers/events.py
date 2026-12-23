@@ -25,7 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import selectinload
 from sqlmodel import Session, col, select
 
-from app.core.contact import contact_scope
+from app.core.contact import contact_scope_user
 from app.core.database import get_session
 from app.core.deps import OrgAccess, get_org_access, get_org_member, require_org_permission
 from app.core.permissions import OrgPermission
@@ -51,7 +51,7 @@ from app.schemas.events import (
 )
 
 log = structlog.get_logger(__name__)
-router = APIRouter(tags=["events"], dependencies=[Depends(contact_scope)])
+router = APIRouter(tags=["events"], dependencies=[Depends(contact_scope_user)])
 
 # Built from the EventType enum so this never goes stale as new event types are added.
 _EVENT_TYPE_FILTER_DESCRIPTION = f"Filter by event type(s), comma-separated: {', '.join(e.value for e in EventType)}"

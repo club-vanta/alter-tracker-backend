@@ -12,7 +12,14 @@ from httpx import Response
 from sqlalchemy import event
 from sqlmodel import Session
 
-from app.core.deps import OrgPermissionCheck, can_see_contact, get_org_access, get_site_admin, resolve_org_access
+from app.core.deps import (
+    OrgPermissionCheck,
+    RequestPrincipal,
+    can_see_contact,
+    get_org_access,
+    get_site_admin,
+    resolve_org_access,
+)
 from app.core.permissions import PERMISSIONS, STAFF_DEFAULT_PERMISSIONS, OrgPermission
 from app.main import app
 from app.models.models import Organization, OrgRole, OrgRoleRow, PossibleRoles, User
@@ -157,6 +164,10 @@ def test_resolve_org_access_rejects_a_non_member_with_403(session: Session, org:
 # -- can_see_contact --
 
 
+def _user_sees_contact(session: Session, user: User, org: Organization) -> bool:
+    return can_see_contact(org.id, RequestPrincipal(user=user, token=None), resolve_org_access(session, user, org.id))
+
+
 @pytest.mark.parametrize(
     ("role", "expected"),
     [(OrgRole.ADMIN, True), (OrgRole.STAFF, False)],
@@ -170,7 +181,7 @@ def test_can_see_contact_follows_the_system_role(session: Session, org: Organiza
     user = make_user(session, username="member")
     make_org_member(session, org=org, user=user, role=role)
 
-    assert can_see_contact(resolve_org_access(session, user, org.id)) is expected
+    assert _user_sees_contact(session, user, org) is expected
 
 
 def test_can_see_contact_lets_a_site_admin_see_every_org(session: Session, org: Organization):
@@ -181,7 +192,7 @@ def test_can_see_contact_lets_a_site_admin_see_every_org(session: Session, org: 
     """
     boss = make_user(session, username="boss", role=PossibleRoles.SITE_ADMIN)
 
-    assert can_see_contact(resolve_org_access(session, boss, org.id)) is True
+    assert _user_sees_contact(session, boss, org) is True
 
 
 def test_can_see_contact_follows_the_guests_contact_permission(session: Session, org: Organization):
@@ -193,7 +204,7 @@ def test_can_see_contact_follows_the_guests_contact_permission(session: Session,
     user = make_user(session, username="member")
     make_org_member(session, org=org, user=user, role=_role(session, org, ["guests:contact"]))
 
-    assert can_see_contact(resolve_org_access(session, user, org.id)) is True
+    assert _user_sees_contact(session, user, org) is True
 
 
 # -- The route table (roles spec 5.3) --

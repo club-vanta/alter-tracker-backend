@@ -27,7 +27,7 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import Session, select
 
 from app.core.config import Settings, get_settings
-from app.core.contact import contact_scope
+from app.core.contact import contact_scope_user
 from app.core.database import get_session
 from app.core.deps import OrgAccess, get_org_access, get_org_member, get_site_admin, require_org_permission
 from app.core.permissions import OrgPermission
@@ -171,7 +171,7 @@ async def list_organizations(
 
 @router.get(
     "/organizations/{org_id}",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     response_model=OrgPublic,
     summary="Get a single organization",
     responses=GET_ORG_RESPONSES,
@@ -196,7 +196,7 @@ async def get_organization(
 
 @router.patch(
     "/organizations/{org_id}",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     response_model=OrgPublic,
     summary="Update an organization's name and/or slug",
     responses=UPDATE_ORG_RESPONSES,
@@ -279,7 +279,7 @@ def _find_role(session: Session, org_id: uuid.UUID, payload: AddOrgMemberRequest
 
 @router.get(
     "/organizations/{org_id}/members",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     response_model=OrgMemberListResponse,
     summary="List members of an organization",
     responses=LIST_ORG_MEMBERS_RESPONSES,
@@ -307,7 +307,7 @@ async def list_org_members(
 
 @router.post(
     "/organizations/{org_id}/members/{user_id}",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     response_model=OrgMemberPublic,
     status_code=status.HTTP_201_CREATED,
     summary="Add a user to an organization",
@@ -361,7 +361,7 @@ async def add_org_member(
 
 @router.patch(
     "/organizations/{org_id}/members/{user_id}",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     response_model=OrgMemberPublic,
     summary="Change a member's org role",
     responses=UPDATE_MEMBER_ROLE_RESPONSES,
@@ -400,7 +400,7 @@ async def update_org_member_role(
 
 @router.delete(
     "/organizations/{org_id}/members/{user_id}",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Remove a user from an organization",
     responses=REMOVE_MEMBER_RESPONSES,
@@ -432,7 +432,7 @@ async def remove_org_member(
 
 @router.get(
     "/organizations/{org_id}/guests/banned",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     response_model=BannedGuestListResponse,
     summary="List all banned guests in this organization",
     responses=LIST_BANNED_IN_ORG_RESPONSES,
@@ -464,7 +464,7 @@ async def list_banned_guests(
 
 @router.get(
     "/organizations/{org_id}/guests/{guest_id:uuid}/meetups",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     response_model=GuestMeetupAttendanceListResponse,
     summary="List the meetups of this organization a guest signed up for, with attendance",
     responses=GET_GUEST_MEETUPS_IN_ORG_RESPONSES,
@@ -516,7 +516,7 @@ async def list_guest_meetups(
 
 @router.patch(
     "/organizations/{org_id}/guests/{guest_id:uuid}/ban",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     response_model=BannedGuestPublic,
     summary="Ban a guest in this organization (org admin only)",
     responses=BAN_GUEST_RESPONSES,
@@ -590,7 +590,7 @@ async def ban_guest(
 
 @router.patch(
     "/organizations/{org_id}/guests/{guest_id:uuid}/unban",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     response_model=GuestPublic,
     summary="Unban a guest in this organization (org admin only)",
     responses=UNBAN_GUEST_RESPONSES,
@@ -652,7 +652,7 @@ async def unban_guest(
 
 @router.get(
     "/organizations/{org_id}/geocode",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     response_model=list[GeocodeResult],
     summary="Search addresses in Argentina to set a meetup's location",
     responses=GEOCODE_RESPONSES,

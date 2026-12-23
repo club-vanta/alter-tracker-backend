@@ -192,7 +192,7 @@ UPDATE_ORG_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     **error_401_invalid_credentials(),
-    # contact_scope runs first: a non-member gets the membership 403 before the site admin check.
+    # contact_scope_user runs first: a non-member gets the membership 403 before the site admin check.
     **merge_error_responses(error_403_not_member(), error_403_site_admin_required()),
     **error_404_org(),
 }
