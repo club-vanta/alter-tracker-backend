@@ -14,14 +14,16 @@ import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
 from httpx import Response
-from sqlmodel import Session
+from sqlmodel import Session, select
 
+from app.core.contact import redact_phone_in_reason
 from app.core.permissions import OrgPermission
 from app.models.models import (
     EventLog,
     EventType,
     Guest,
     Organization,
+    OrganizationBan,
     OrgRole,
     OrgRoleRow,
     RegistrationRequest,
@@ -421,3 +423,122 @@ def test_custom_role_without_guests_contact_sees_no_contact_on_its_admin_routes(
     for response in responses:
         assert response.is_success, _describe(response)
         assert [v for v in _values(response.json(), CONTACT_KEYS) if v is not None] == [], _describe(response)
+
+
+# -- Phones typed in free text (token scopes spec 8.2) --
+
+
+@pytest.mark.parametrize(
+    ("typed", "hidden"),
+    [
+        ("+54 9 11 5555-1234", "[hidden]"),
+        ("+54 911 5555 1234", "[hidden]"),
+        ("11 5555-1234", "[hidden]"),
+        ("(011) 4555.1234", "[hidden]"),
+        # Not a key the code writes: only the number goes.
+        ("tel=1155551234", "tel=[hidden]"),
+    ],
+)
+def test_typed_phone_is_hidden_from_who_may_not_see_contact(typed: str, hidden: str):
+    """
+    Verify that a phone typed with spaces, dashes, dots or parentheses is hidden from a reason.
+
+    WHY: the code's pattern only finds "+digits"; a person types phones with separators, and STAFF and
+    tokens without contact:read read ban, event and stats reasons.
+    """
+    assert redact_phone_in_reason(f"acosa desde {typed} de noche") == f"acosa desde {hidden} de noche"
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Registration request 6f218dce-5cda-4659-91af-5acf080142ed approved",
+        "Merged guest (id=12345678) into mazmo_user_id=12345678",
+        "Payment undone on 2026-12-23T20:12:49.156836+00:00 by mistake",
+        "turno 2 - 3 - 4 - 5",
+        "llego 20:15 con 3 amigos",
+    ],
+    ids=["uuid", "code-ids", "iso-datetime", "short-numbers", "time"],
+)
+def test_reason_without_a_phone_stays_as_written(reason: str):
+    """
+    Verify that ids, UUIDs, ISO dates and numbers with fewer than 8 digits are not hidden.
+
+    WHY: the code writes these in many reasons; hiding them would break the audit trail for STAFF.
+    """
+    assert redact_phone_in_reason(reason) == reason
+
+
+def test_typed_phone_is_hidden_next_to_a_protected_span():
+    """
+    Verify that a typed phone right after an ISO date or a UUID is still hidden, and the span kept.
+
+    WHY: the protected spans are cut out before the wide pattern runs; the text around them must still be checked.
+    """
+    reason = "2026-12-23 11 5555-1234 6f218dce-5cda-4659-91af-5acf080142ed"
+
+    assert redact_phone_in_reason(reason) == "2026-12-23 [hidden] 6f218dce-5cda-4659-91af-5acf080142ed"
+
+
+TYPED_REASON = "acosa, su tel es 11 5555-1234"
+
+
+def _ban_reason(world: World, reason: str) -> None:
+    ban = world.session.exec(select(OrganizationBan).where(OrganizationBan.guest_id == world.banned.id)).one()
+    ban.reason = reason
+    world.session.add(ban)
+    world.session.flush()
+
+
+def test_staff_reads_no_typed_phone_in_the_ban_list(world: World):
+    """
+    Verify that a phone typed in a ban reason is hidden from STAFF in the ban list and visible to an admin.
+
+    WHY: decision 18.16: the wide pattern applies to every reader without contact, STAFF included.
+    """
+    _ban_reason(world, TYPED_REASON)
+    url = world.url("/guests/banned")
+
+    staff_reasons = [g["banned_reason"] for g in world.client.get(url, headers=world.staff).json()["guests"]]
+    admin_reasons = [g["banned_reason"] for g in world.client.get(url, headers=world.admin).json()["guests"]]
+
+    assert staff_reasons == ["acosa, su tel es [hidden]"]
+    assert admin_reasons == [TYPED_REASON]
+
+
+def test_staff_reads_no_phone_in_the_unlink_409(world: World):
+    """
+    Verify that the 409 of unlinking a banned guest hides a phone of the ban reason from STAFF.
+
+    WHY: unlinking is a member route and its 409 quotes the ban reason: STAFF read phones there (spec 8.2, 18.15).
+    """
+    _ban_reason(world, f"acosa desde {BANNED_PHONE} o 11 5555-1234")
+    url = world.url(f"/guests/{world.banned.id}/unlink-mazmo")
+
+    staff = world.client.patch(url, headers=world.staff)
+    admin = world.client.patch(url, headers=world.admin)
+
+    assert staff.status_code == admin.status_code == status.HTTP_409_CONFLICT
+    assert "(reason: 'acosa desde [hidden] o [hidden]')" in staff.json()["detail"]
+    assert f"(reason: 'acosa desde {BANNED_PHONE} o 11 5555-1234')" in admin.json()["detail"]
+
+
+def test_ban_409_hides_the_phone_from_a_role_without_guests_contact(world: World):
+    """
+    Verify that banning an already banned guest quotes the reason without phones to a role with guests:ban only.
+
+    WHY: guests:ban does not include guests:contact; the 409 must not show what the ban list hides.
+    """
+    _ban_reason(world, TYPED_REASON)
+    role = OrgRoleRow(org_id=world.org.id, name="Seguridad", permissions=["guests:ban"])
+    world.session.add(role)
+    bouncer = make_user(world.session, username="bouncer")
+    make_org_member(world.session, org=world.org, user=bouncer, role=role)
+    url = world.url(f"/guests/{world.banned.id}/ban")
+
+    response = world.client.patch(
+        url, json={"reason": "otra vez"}, headers=get_auth_headers(world.client, "bouncer", PASSWORD)
+    )
+
+    assert response.status_code == status.HTTP_409_CONFLICT
+    assert "for reason: 'acosa, su tel es [hidden]'" in response.json()["detail"]

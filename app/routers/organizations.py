@@ -27,7 +27,7 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import Session, select
 
 from app.core.config import Settings, get_settings
-from app.core.contact import contact_scope_user
+from app.core.contact import contact_scope_user, redact_phone_in_reason
 from app.core.database import get_session
 from app.core.deps import OrgAccess, get_org_access, get_org_member, get_site_admin, require_org_permission
 from app.core.permissions import OrgPermission
@@ -547,7 +547,7 @@ async def ban_guest(
             detail=(
                 f"Cannot ban guest: '{guest.displayname}' (id={guest_id}) "
                 f"is already banned in this organization. They were banned on {existing_ban.banned_at} "
-                f"for reason: '{existing_ban.reason}'. "
+                f"for reason: '{redact_phone_in_reason(existing_ban.reason)}'. "
                 f"To update the ban reason, unban first via "
                 f"PATCH /organizations/{org_id}/guests/{guest_id}/unban, then re-ban."
             ),

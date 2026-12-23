@@ -27,6 +27,19 @@ CONTACT_VISIBLE: ContextVar[bool] = ContextVar("contact_visible", default=False)
 
 # A phone as an event reason carries it: masked, or whole when too short to mask.
 _PHONE_IN_REASON = re.compile(r"\+[\d*]{4,}")
+# A phone as a person types it in free text: "+54 9 11 5555-1234", "11 5555-1234" (token scopes spec 8.2).
+# Bounded so it never starts or ends inside a word, a UUID or a key=value.
+_TYPED_PHONE = re.compile(r"(?<![\w-])\+?\(?\d[\d\s().*-]*\d(?![\w-])")
+# A typed candidate is a phone from this many digits on: "turno 2 - 3 - 4 - 5" stays.
+_TYPED_PHONE_MIN_DIGITS = 8
+# What the code writes in reasons and must stay readable: its id=N pairs (at most 9 digits,
+# so a typed "id=1155551234" is not protected), UUIDs, and ISO dates and times.
+_PROTECTED_IN_REASON = re.compile(
+    r"\b(?:mazmo_user_id|guest_id|meetup_id|id)=\d{1,9}(?!\d)"
+    r"|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    r"|\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?",
+    re.IGNORECASE,
+)
 # A Telegram change reason carries the handles whole, with their @.
 _TELEGRAM_IN_REASON = re.compile(r"@\w+")
 # A merge reason names the absorbed guest's handle after "telegram" (taken or dropped).
@@ -66,10 +79,31 @@ def contact_value[T](value: T | None) -> T | None:
 
 
 def redact_phone_in_reason(reason: str | None) -> str | None:
-    """The reason with any phone number replaced, for who may not see contact data."""
+    """
+    The reason with any phone number replaced, for who may not see contact data.
+
+    First the phones the code writes (with +, masked or not), then the ones a person
+    types, outside the spans the code writes (ids, UUIDs, dates). Only phones: a typed
+    @telegram or Instagram stays.
+    """
     if reason is None or CONTACT_VISIBLE.get():
         return reason
-    return _PHONE_IN_REASON.sub("[hidden]", reason)
+    reason = _PHONE_IN_REASON.sub("[hidden]", reason)
+    parts: list[str] = []
+    start = 0
+    for protected in _PROTECTED_IN_REASON.finditer(reason):
+        parts.extend((_hide_typed_phones(reason[start : protected.start()]), protected.group(0)))
+        start = protected.end()
+    parts.append(_hide_typed_phones(reason[start:]))
+    return "".join(parts)
+
+
+def _hide_typed_phones(text: str) -> str:
+    def hide(candidate: re.Match[str]) -> str:
+        digits = sum(char.isdigit() for char in candidate.group(0))
+        return "[hidden]" if digits >= _TYPED_PHONE_MIN_DIGITS else candidate.group(0)
+
+    return _TYPED_PHONE.sub(hide, text)
 
 
 def redact_event_reason(reason: str | None, event_type: str) -> str | None:

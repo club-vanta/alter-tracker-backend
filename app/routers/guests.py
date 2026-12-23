@@ -33,7 +33,7 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import Session, select
 
 from app.core.config import Settings, get_settings
-from app.core.contact import contact_scope_user
+from app.core.contact import contact_scope_user, redact_phone_in_reason
 from app.core.database import get_session
 from app.core.db_errors import violated_constraint
 from app.core.deps import (
@@ -663,7 +663,7 @@ async def unlink_guest_mazmo(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 f"Cannot unlink: guest '{guest.displayname}' (id={guest_id}) has an active ban "
-                f"in this organization (reason: '{active_ban.reason}'). "
+                f"in this organization (reason: '{redact_phone_in_reason(active_ban.reason)}'). "
                 f"Unlinking is blocked because it would free Mazmo handle "
                 f"'@{guest.mazmo_handle}' to be re-registered via POST /organizations/{org_id}/guests/mazmo "
                 f"as a brand-new, unbanned guest. "
