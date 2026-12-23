@@ -8,15 +8,12 @@ sends null.
 """
 
 import re
-import uuid
 from contextvars import ContextVar
 
 from fastapi import Depends
-from sqlmodel import Session
 
-from app.core.database import get_session
-from app.core.deps import can_see_contact, get_approved_user
-from app.models.models import EventType, User
+from app.core.deps import OrgAccess, can_see_contact, get_org_access
+from app.models.models import EventType
 
 CONTACT_VISIBLE: ContextVar[bool] = ContextVar("contact_visible", default=False)
 
@@ -28,18 +25,16 @@ _TELEGRAM_IN_REASON = re.compile(r"@\w+")
 _TELEGRAM_IN_MERGE_REASON = re.compile(r"(?i)(telegram(?: dropped:)? )@\w+")
 
 
-async def contact_scope(
-    org_id: uuid.UUID,
-    user: User = Depends(get_approved_user),
-    session: Session = Depends(get_session),
-) -> None:
+async def contact_scope(access: OrgAccess = Depends(get_org_access)) -> None:
     """
     Dependency of every route under an org: decide whether this request sees contact data.
 
     async on purpose: FastAPI runs sync dependencies in a threadpool with a copy
     of the context, so the value would not reach the serialization.
+    It reads the request's cached get_org_access, so it adds no query.
+    A non-member gets the 403 of get_org_access here, before the route's own check.
     """
-    CONTACT_VISIBLE.set(can_see_contact(user, org_id, session))
+    CONTACT_VISIBLE.set(can_see_contact(access))
 
 
 def contact_value[T](value: T | None) -> T | None:

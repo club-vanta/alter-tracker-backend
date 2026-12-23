@@ -2,7 +2,7 @@
 
 Spec: `docs/superpowers/specs/2026-12-20-org-custom-roles-design.md`, sections 5.1 to 5.3, 10.1 and the PR 2 row of 11.
 Base: `main` with roles PR 1 (`0035_org_roles`, `app/core/permissions.py`, `app/services/org_roles.py`).
-No behavior change: every status stays the same. The 403 text of a missing permission changes (5.1).
+No behavior change: every status stays the same. Two 403 texts change: a missing permission (5.1), and a non-member on `PATCH /organizations/{org_id}` gets the membership text before the site admin one (5.3).
 
 ## Commits
 
@@ -23,16 +23,17 @@ No behavior change: every status stays the same. The 403 text of a missing permi
      - `resolve_org_access(session, user, org_id) -> OrgAccess`: a plain function, so token PR B can call it from `require_org_access` without the JWT chain (token spec 6.2 and 7.3). SITE_ADMIN: every permission, no query, `role_id` None. Otherwise one query (`UserOrganization` joined to `OrgRoleRow`); no membership is today's 403 text.
      - `get_org_access(org_id, user=Depends(get_approved_user), session=Depends(get_session))` wraps it.
      - `get_org_member(access=Depends(get_org_access)) -> User`.
-     - `require_org_permission(permission)`, wrapped in `functools.cache` so each permission gets one dependency object (5.2: stable cache key and OpenAPI). It returns an `OrgPermissionCheck` instance (a class with `permission` and `__call__(request, access=Depends(get_org_access)) -> User`), so the route table test reads the permission from the dependency tree without touching function attributes. 403: `Cannot call '<route summary>': your role '<name>' in organization <org_id> lacks the '<permission>' permission. Ask an organization admin to grant it in the organization's roles settings.` The summary comes from `request.scope["route"]`, as the token spec does for tokens (6.2).
+     - `require_org_permission(permission)` returns one prebuilt object per permission (a dict filled at import), so the cache key and OpenAPI stay stable (5.2) and the argument stays typed. It returns an `OrgPermissionCheck` instance (a class with `permission` and `__call__(request, access=Depends(get_org_access)) -> User`), so the route table test reads the permission from the dependency tree without touching function attributes. 403: `Cannot call '<route summary>': your role '<name>' in organization <org_id> lacks the '<permission>' permission. Ask an organization admin to grant it in the organization's roles settings.` The summary comes from `request.scope["route"]`, as the token spec does for tokens (6.2).
      - `can_see_contact(access: OrgAccess) -> bool`: `access.can(GUESTS_CONTACT)`.
      - `get_org_admin` and `is_org_admin` deleted. Module docstring updated.
    - `app/core/contact.py`: `contact_scope(access: OrgAccess = Depends(get_org_access))`, still async, no query of its own.
    - Routes (2.2 to 3.2): member reads keep `get_org_member`; writes and admin routes use `require_org_permission(...)` with the permission of 3.2. `stats_scope` and its 8 routes use `STATS_VIEW`; `api_tokens.py` uses `API_TOKENS_MANAGE` (only the dependency and its docstring line). `events.py` guest and staff routes take `access: OrgAccess = Depends(get_org_access)` and use `access.can(EVENTS_VIEW_ALL)`. `_require_contact_access(access)` in `guests.py`; its three routes add `access: OrgAccess = Depends(get_org_access)` (same cached call).
-   - OpenAPI examples: a new `error_403_missing_permission()` in `_error_responses.py` with the new text, used by the org routes instead of `error_403_admin_required` (the `/staff` routes keep theirs); `_403_NOT_ADMIN` of `registrations_examples.py` follows. Docstrings of 2.3 fixed (`organizations.py:11`, `organizations_examples.py:9-12`, `api_tokens.py:4`). `openapi.json` regenerated.
+   - `missing_permission_error(summary, access, permission)` builds that 403, so token PR B can reuse it.
+   - OpenAPI examples: a new `error_403_missing_permission()` (with a non-member example in the same entry, so no `**` overwrite), and `error_403_not_member()` merged with the site admin 403 on `PATCH /organizations/{org_id}`; in `_error_responses.py` with the new text, used by the org routes instead of `error_403_admin_required` (the `/staff` routes keep theirs); `_403_NOT_ADMIN` of `registrations_examples.py` follows. Docstrings of 2.3 fixed (`organizations.py:11`, `organizations_examples.py:9-12`, `api_tokens.py:4`). `openapi.json` regenerated.
    - Tests that name `get_org_admin` in a docstring are reworded. `test_is_org_admin_still_lets_site_admin_through` (`tests/test_org_roles.py:207`) is deleted; `can_see_contact` gets its own tests.
    - `CLAUDE.md` "Datos de contacto": who sees contact is whoever has `guests:contact`.
 
-3. **Tests that come with the refactor** (`tests/test_route_permissions.py` and `tests/test_org_access.py`).
+3. **Tests that come with the refactor** (`tests/test_org_access.py`, so the walk file stays as committed).
    - The table of 5.3: `ROUTE_PERMISSIONS` maps every walked route to `None` (member base), an `OrgPermission`, or `SITE_ADMIN`. A test walks the dependency tree of each route: it depends on `get_org_access` (SITE_ADMIN routes on `get_site_admin`), and the `OrgPermissionCheck` it carries matches the table. Another checks the table against today's rule: `MEMBER` routes need nothing or a STAFF default, `ADMIN` routes a permission STAFF lacks.
    - One test per non-reserved permission except `guests:contact` (parametrized over `PERMISSIONS`): a custom role seeded in the database with that permission and its `requires` passes every route the table allows it and gets 403 on the rest.
    - Reads enforce the rules: a STAFF row seeded with `members:manage` gets 403 on `GET members`; a custom role with `guests:merge` and no `guests:contact` gets 403 on merge.
@@ -44,3 +45,12 @@ No behavior change: every status stays the same. The 403 text of a missing permi
 ## Checks
 
 `basedpyright`, `ruff check`, `ruff format --check`, full `pytest` against a private Postgres on port 5434, coverage of the diff, an Opus review of the diff before the PR.
+
+## Review of this plan (Opus, against the code)
+
+Applied:
+- The walk compares the exact status of every call with the one recorded on the old code (not only 403 against not 403), runs with `raise_server_exceptions=False`, and also walks no header, an invalid JWT, an API token, a pending and a disabled user. Second commit, green on the old code.
+- The non-member text change on `PATCH /organizations/{org_id}` is documented in OpenAPI.
+- A dict of prebuilt checks instead of `functools.cache` (keeps the parameter typed).
+- A plain `missing_permission_error` for token PR B.
+- `tests/test_contact_visibility.py` gets the two walks of 10.1; the route table lives in `tests/test_org_access.py`.

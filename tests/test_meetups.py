@@ -1622,7 +1622,7 @@ def test_add_walkin_rejects_malformed_guest_id(
 #
 # requires_payment is set on the meetup at creation time. When true, check-in
 # is hard-blocked (409) until an org admin marks the guest's RSVP as paid via
-# PATCH .../payment. Only org admins can mark/undo payment (get_org_admin),
+# PATCH .../payment. Only org admins can mark/undo payment (payments:manage),
 # unlike check-in itself which any org member can do.
 
 

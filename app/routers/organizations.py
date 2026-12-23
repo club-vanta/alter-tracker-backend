@@ -8,7 +8,7 @@ PATCH  /organizations/{org_id}                           -> update org name/slug
 POST   /organizations/{org_id}/members/{user_id}         -> add member (ORG_ADMIN or SITE_ADMIN)
 PATCH  /organizations/{org_id}/members/{user_id}         -> change member role (ORG_ADMIN or SITE_ADMIN)
 DELETE /organizations/{org_id}/members/{user_id}         -> remove member (ORG_ADMIN or SITE_ADMIN)
-GET    /organizations/{org_id}/members                   -> list members (SITE_ADMIN)
+GET    /organizations/{org_id}/members                   -> list members (ORG_ADMIN or SITE_ADMIN)
 GET    /organizations/{org_id}/guests/banned             -> list banned guests in org (org member)
 GET    /organizations/{org_id}/guests/{id}/meetups       -> a guest's meetups in org with attendance (org member)
 PATCH  /organizations/{org_id}/guests/{id}/ban           -> ban a guest in org (org admin)
@@ -29,7 +29,8 @@ from sqlmodel import Session, select
 from app.core.config import Settings, get_settings
 from app.core.contact import contact_scope
 from app.core.database import get_session
-from app.core.deps import get_org_admin, get_org_member, get_site_admin
+from app.core.deps import get_org_member, get_site_admin, require_org_permission
+from app.core.permissions import OrgPermission
 from app.models.models import (
     EventLog,
     EventType,
@@ -238,7 +239,7 @@ async def update_organization(
 async def list_org_members(
     org_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _admin: User = Depends(get_org_admin),
+    _admin: User = Depends(require_org_permission(OrgPermission.MEMBERS_MANAGE)),
 ) -> OrgMemberListResponse:
     """List all members of an organization with their org roles."""
     get_org_or_404(session, org_id)
@@ -272,7 +273,7 @@ async def add_org_member(
     user_id: int,
     payload: Annotated[AddOrgMemberRequest, Body(openapi_examples=ADD_MEMBER_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.MEMBERS_MANAGE)),
 ) -> OrgMemberPublic:
     """Add a user to an organization with a specified role (STAFF or ADMIN)."""
     lock_org(session, org_id)
@@ -327,7 +328,7 @@ async def update_org_member_role(
     user_id: int,
     payload: Annotated[AddOrgMemberRequest, Body(openapi_examples=UPDATE_MEMBER_ROLE_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.MEMBERS_MANAGE)),
 ) -> OrgMemberPublic:
     """Change a member's role within an organization (STAFF <-> ADMIN)."""
     lock_org(session, org_id)
@@ -373,7 +374,7 @@ async def remove_org_member(
     org_id: uuid.UUID,
     user_id: int,
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.MEMBERS_MANAGE)),
 ) -> None:
     """Remove a user from an organization."""
     membership = session.exec(
@@ -491,7 +492,7 @@ async def ban_guest(
     guest_id: uuid.UUID,
     payload: Annotated[BanGuestRequest, Body(openapi_examples=BAN_GUEST_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.GUESTS_BAN)),
 ) -> BannedGuestPublic:
     """
     Ban a guest in this organization. Records the admin who performed the ban and the reason.
@@ -564,7 +565,7 @@ async def unban_guest(
     org_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.GUESTS_BAN)),
 ) -> GuestPublic:
     """
     Unban a guest in this organization. Removes the ban record (history stays in event log).
@@ -630,7 +631,7 @@ async def geocode_address(
         Query(description="Address text to search for"),
     ],
     session: Session = Depends(get_session),
-    _admin: User = Depends(get_org_admin),
+    _admin: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
     settings: Settings = Depends(get_settings),
 ) -> list[GeocodeResult]:
     """

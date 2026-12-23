@@ -7,7 +7,7 @@ Endpoints:
 
 from typing import Any
 
-from app.openapi_examples._error_responses import ResponsesDict, merge_error_responses
+from app.openapi_examples._error_responses import ResponsesDict, error_403_missing_permission, merge_error_responses
 
 MEETUP_EXAMPLE_UUID = "f1e2d3c4-b5a6-4789-9abc-def012345678"
 
@@ -123,14 +123,6 @@ LIST_REGISTRATION_REQUESTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     **_404_REQUEST,
 }
 
-_403_NOT_ADMIN = _single(
-    403,
-    "Not an org admin",
-    "not_org_admin",
-    "Only the organization's admins decide and contact",
-    {"detail": "Organization admin privileges required."},
-)
-
 DECIDE_REGISTRATION_RESPONSES: dict[int | str, dict[str, Any]] = {
     **_single(
         200,
@@ -152,7 +144,7 @@ DECIDE_REGISTRATION_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     ),
     **_401_JWT,
-    **_403_NOT_ADMIN,
+    **error_403_missing_permission(),
     **_404_REQUEST,
     409: {
         "description": "Cannot decide",
@@ -191,7 +183,7 @@ CONTACT_REGISTRATION_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     ),
     **_401_JWT,
-    **_403_NOT_ADMIN,
+    **error_403_missing_permission(),
     **_404_REQUEST,
     409: {
         "description": "Cannot mark as contacted",

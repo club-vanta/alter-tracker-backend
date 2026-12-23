@@ -625,7 +625,7 @@ def org_staff_headers(client: TestClient, session: Session, staff_user: User, or
 
 @pytest.fixture()
 def org_admin_headers(client: TestClient, session: Session, staff_user: User, org: Organization) -> dict:
-    """Headers of `staff_user` as an ADMIN of the default `org`, for routes behind get_org_admin."""
+    """Headers of `staff_user` as an ADMIN of the default `org`, for routes that need a permission STAFF lacks."""
     make_org_member(session, org=org, user=staff_user, role=OrgRole.ADMIN)
     return get_auth_headers(client, "staff", "a-very-secure-passphrase")
 

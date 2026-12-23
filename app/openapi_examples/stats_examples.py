@@ -16,7 +16,7 @@ from typing import Any
 
 from app.openapi_examples._error_responses import (
     error_401_invalid_credentials,
-    error_403_admin_required,
+    error_403_missing_permission,
     error_404_meetup,
     error_422_validation,
     merge_error_responses,
@@ -91,7 +91,7 @@ ATTENDANCE_STATS_RESPONSES: dict[int | str, dict[str, Any]] = merge_error_respon
         }
     },
     error_401_invalid_credentials(),
-    error_403_admin_required(),
+    error_403_missing_permission(),
     error_404_meetup(),
     error_422_validation(),
 )
@@ -169,7 +169,7 @@ ARRIVAL_STATS_RESPONSES: dict[int | str, dict[str, Any]] = merge_error_responses
         }
     },
     error_401_invalid_credentials(),
-    error_403_admin_required(),
+    error_403_missing_permission(),
     error_404_meetup(),
     error_422_validation(),
 )
@@ -263,7 +263,7 @@ NO_SHOW_STATS_RESPONSES: dict[int | str, dict[str, Any]] = merge_error_responses
         }
     },
     error_401_invalid_credentials(),
-    error_403_admin_required(),
+    error_403_missing_permission(),
     error_404_meetup(),
     error_422_validation(),
 )
@@ -361,7 +361,7 @@ DEMOGRAPHIC_STATS_RESPONSES: dict[int | str, dict[str, Any]] = merge_error_respo
         }
     },
     error_401_invalid_credentials(),
-    error_403_admin_required(),
+    error_403_missing_permission(),
     error_404_meetup(),
     error_422_validation(),
 )
@@ -608,7 +608,7 @@ RETENTION_STATS_RESPONSES: dict[int | str, dict[str, Any]] = merge_error_respons
         }
     },
     error_401_invalid_credentials(),
-    error_403_admin_required(),
+    error_403_missing_permission(),
     error_404_meetup(),
     error_422_validation(),
 )
@@ -682,7 +682,7 @@ OPERATIONS_STATS_RESPONSES: dict[int | str, dict[str, Any]] = merge_error_respon
         }
     },
     error_401_invalid_credentials(),
-    error_403_admin_required(),
+    error_403_missing_permission(),
     error_404_meetup(),
     error_422_validation(),
 )
@@ -817,7 +817,7 @@ WEATHER_STATS_RESPONSES: dict[int | str, dict[str, Any]] = merge_error_responses
         }
     },
     error_401_invalid_credentials(),
-    error_403_admin_required(),
+    error_403_missing_permission(),
     error_404_meetup(),
     error_422_validation(),
 )
@@ -946,7 +946,7 @@ SEGMENT_STATS_RESPONSES: dict[int | str, dict[str, Any]] = merge_error_responses
         }
     },
     error_401_invalid_credentials(),
-    error_403_admin_required(),
+    error_403_missing_permission(),
     error_404_meetup(),
     error_422_validation(),
 )

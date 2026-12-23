@@ -18,7 +18,7 @@ from app.openapi_examples._constants import (
 from app.openapi_examples._error_responses import (
     error_400_invalid_event_type,
     error_401_invalid_credentials,
-    error_403_admin_required,
+    error_403_missing_permission,
     error_403_not_approved,
     error_403_staff_own_events_only,
     error_404_guest,
@@ -93,7 +93,7 @@ LIST_ALL_EVENTS_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
     **error_400_invalid_event_type(),
     **error_401_invalid_credentials(),
-    **error_403_admin_required(),
+    **error_403_missing_permission(),
 }
 
 # ── GET /events/meetups/{id} ──────────────────────────────────────────────────

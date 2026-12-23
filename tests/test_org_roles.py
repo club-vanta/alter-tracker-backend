@@ -1,15 +1,13 @@
-"""Tests for app/services/org_roles.py: system roles and the one rule for who is an org admin."""
+"""Tests for app/services/org_roles.py: system roles and who gets the push of an org."""
 
 import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, delete, select
 
-from app.core.deps import can_see_contact
 from app.models.models import Organization, OrgRole, OrgRoleRow, PossibleRoles, UserOrganization
 from app.services.org_roles import (
     ensure_system_roles,
     get_system_role,
-    is_org_admin,
     org_admin_recipient_ids,
     user_admin_org_ids,
 )
@@ -202,18 +200,3 @@ def test_user_admin_org_ids_lists_only_admin_memberships(session: Session, org: 
 
     assert user_admin_org_ids(session, user.id or 0) == [org.id]
     assert user_admin_org_ids(session, boss.id or 0) == []
-
-
-def test_is_org_admin_still_lets_site_admin_through(session: Session, org: Organization):
-    """
-    Verify that is_org_admin keeps the SITE_ADMIN bypass.
-
-    WHY: can_see_contact depends on it, and a site admin must keep seeing contact data of every org.
-    """
-    boss = make_user(session, username="boss", role=PossibleRoles.SITE_ADMIN)
-    staff = make_user(session, username="staff_b")
-    make_org_member(session, org=org, user=staff, role=OrgRole.STAFF)
-
-    assert is_org_admin(session, boss, org.id) is True
-    assert can_see_contact(boss, org.id, session) is True
-    assert is_org_admin(session, staff, org.id) is False

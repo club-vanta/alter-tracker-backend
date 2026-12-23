@@ -1,5 +1,6 @@
 """
-Phone, Instagram and Telegram are visible only to the org's ADMINs (and SITE_ADMINs).
+Phone, Instagram and Telegram are visible only to who has guests:contact in the org
+(the org's ADMINs and SITE_ADMINs always; STAFF and custom roles if granted).
 
 Every response that carries a guest, a registration request or an event
 reason is walked as STAFF (nothing of the contact data may appear) and as
@@ -15,15 +16,18 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from sqlmodel import Session
 
+from app.core.permissions import OrgPermission
 from app.models.models import (
     EventLog,
     EventType,
     Guest,
     Organization,
     OrgRole,
+    OrgRoleRow,
     RegistrationRequest,
     User,
 )
+from app.services.org_roles import get_system_role
 from tests.conftest import (
     get_auth_headers,
     make_api_token,
@@ -366,3 +370,54 @@ def test_phone_typed_in_a_ban_reason_is_hidden_from_staff(world: World):
     assert ban.json()["banned_reason"] == f"acosa desde {PHONE}"
     assert PHONE not in str(banned)
     assert "acosa desde [hidden]" in str(banned)
+
+
+# -- Contact follows guests:contact, not the role name --
+
+
+def _grant(world: World, role: OrgRoleRow, *permissions: OrgPermission) -> None:
+    role.permissions = [*role.permissions, *permissions]
+    world.session.add(role)
+    world.session.flush()
+
+
+def test_staff_with_guests_contact_sees_contact(world: World):
+    """
+    Verify that STAFF sees every contact field of the staff walk once its role has guests:contact.
+
+    WHY: who sees contact is the guests:contact permission (roles spec 3.2), so an admin can open it to Staff.
+    """
+    _grant(world, get_system_role(world.session, world.org.id, OrgRole.STAFF), OrgPermission.GUESTS_CONTACT)
+
+    for response in world.staff_walk(world.staff):
+        assert response.is_success, _describe(response)
+        assert None not in _values(response.json(), CONTACT_KEYS), _describe(response)
+        for reason in _phone_reasons(response.json()):
+            assert reason == f"Phone set to {MASKED}", _describe(response)
+
+
+def test_custom_role_without_guests_contact_sees_no_contact_on_its_admin_routes(world: World):
+    """
+    Verify that a role with guests:ban and payments:manage, but not guests:contact, sees no contact on those routes.
+
+    WHY: an admin-only route is no longer a contact route: only guests:contact shows contact data.
+    """
+    role = OrgRoleRow(org_id=world.org.id, name="Caja", permissions=["guests:ban", "payments:manage"])
+    world.session.add(role)
+    cashier = make_user(world.session, username="cashier")
+    make_org_member(world.session, org=world.org, user=cashier, role=role)
+    headers = get_auth_headers(world.client, "cashier", PASSWORD)
+    at_paid = world.url(f"/meetups/{world.paid_meetup.id}/guests/{world.guest.id}")
+    walkin = world.url(f"/guests/{world.walkin.id}")
+
+    responses = [
+        world.client.patch(f"{at_paid}/payment", headers=headers),
+        world.client.patch(f"{at_paid}/payment/undo", json={"reason": "me equivoque"}, headers=headers),
+        world.client.patch(f"{walkin}/ban", json={"reason": "motivo de prueba"}, headers=headers),
+        world.client.patch(f"{walkin}/unban", headers=headers),
+        world.client.get(world.url(f"/guests/{world.guest.id}"), headers=headers),
+    ]
+
+    for response in responses:
+        assert response.is_success, _describe(response)
+        assert [v for v in _values(response.json(), CONTACT_KEYS) if v is not None] == [], _describe(response)

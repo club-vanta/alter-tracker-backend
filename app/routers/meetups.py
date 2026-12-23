@@ -40,7 +40,8 @@ from app.core.config import Settings, get_settings
 from app.core.contact import contact_scope
 from app.core.database import SessionFactory, get_session, get_session_factory
 from app.core.db_errors import violated_constraint
-from app.core.deps import get_org_admin, get_org_member
+from app.core.deps import get_org_member, require_org_permission
+from app.core.permissions import OrgPermission
 from app.models.models import (
     EventLog,
     EventType,
@@ -245,7 +246,7 @@ async def create_meetup(
     org_id: uuid.UUID,
     payload: Annotated[MeetupCreate, Body(openapi_examples=CREATE_MEETUP_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_member),
+    staff: User = Depends(require_org_permission(OrgPermission.MEETUPS_IMPORT)),
     settings: Settings = Depends(get_settings),
 ) -> MeetupPublic:
     """
@@ -375,7 +376,7 @@ async def sync_meetup_guests(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _staff: User = Depends(get_org_member),
+    _staff: User = Depends(require_org_permission(OrgPermission.MEETUPS_IMPORT)),
     settings: Settings = Depends(get_settings),
 ) -> SyncResponse:
     """
@@ -589,7 +590,7 @@ async def add_walkin_guest(
     meetup_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_member),
+    staff: User = Depends(require_org_permission(OrgPermission.DOOR_CHECKIN)),
 ) -> MeetupGuestPublic:
     """
     Manually add a guest who has a Mazmo profile but didn't RSVP to this event.
@@ -692,7 +693,7 @@ async def checkin_guest(
     meetup_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_member),
+    staff: User = Depends(require_org_permission(OrgPermission.DOOR_CHECKIN)),
 ) -> CheckInResponse:
     """
     Mark a guest as arrived at this meetup.
@@ -809,7 +810,7 @@ async def undo_checkin_guest(
     guest_id: uuid.UUID,
     request: Annotated[UndoCheckInRequest, Body(openapi_examples=UNDO_CHECKIN_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_member),
+    staff: User = Depends(require_org_permission(OrgPermission.DOOR_CHECKIN)),
 ) -> Guest:
     """
     Undo a check-in for a guest at this meetup.
@@ -897,7 +898,7 @@ async def update_guest_type(
     guest_id: uuid.UUID,
     payload: Annotated[GuestTypeUpdateRequest, Body(openapi_examples=UPDATE_GUEST_TYPE_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.DOOR_GUEST_TYPE)),
 ) -> MeetupGuestPublic:
     """
     Change a guest's category (NORMAL/INVITED/VENDOR/STAFF) at this meetup.
@@ -986,7 +987,7 @@ async def mark_guest_paid(
     meetup_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.PAYMENTS_MANAGE)),
 ) -> PaymentResponse:
     """
     Mark a guest's entrance fee as paid for this specific meetup.
@@ -1100,7 +1101,7 @@ async def undo_guest_payment(
     guest_id: uuid.UUID,
     request: Annotated[UndoPaymentRequest, Body(openapi_examples=UNDO_PAYMENT_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.PAYMENTS_MANAGE)),
 ) -> Guest:
     """
     Undo a payment mark for a guest at this meetup.
@@ -1186,7 +1187,7 @@ async def enable_payment_requirement(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_admin),
+    staff: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
 ) -> MeetupPublic:
     """
     Mark a meetup as requiring payment. Check-in will be blocked for any
@@ -1276,7 +1277,7 @@ async def update_meetup_location(
     meetup_id: uuid.UUID,
     payload: Annotated[MeetupLocationUpdate, Body(openapi_examples=UPDATE_LOCATION_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
     settings: Settings = Depends(get_settings),
     session_factory: SessionFactory = Depends(get_session_factory),
 ) -> MeetupPublic:
@@ -1339,7 +1340,7 @@ async def disable_payment_requirement(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_admin),
+    staff: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
 ) -> MeetupPublic:
     """
     Mark a meetup as no longer requiring payment. Check-in is no longer
@@ -1399,7 +1400,7 @@ async def finalize_meetup(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_admin),
+    staff: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
 ) -> MeetupPublic:
     """
     Mark a meetup as finalized. No further check-ins or syncs will be allowed.
@@ -1461,7 +1462,7 @@ async def unfinalize_meetup(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_admin),
+    staff: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
 ) -> MeetupPublic:
     """
     Revert a meetup's finalized status (for example, finalized by accident).
@@ -1570,7 +1571,7 @@ async def refresh_meetup_weather(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
     settings: Settings = Depends(get_settings),
 ) -> MeetupWeatherPublic:
     """
