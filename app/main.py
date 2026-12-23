@@ -16,6 +16,7 @@ from app.routers import (
     integrations,
     meetups,
     meta,
+    org_roles,
     organizations,
     public,
     push,
@@ -174,6 +175,7 @@ app.include_router(users.router)
 app.include_router(meta.router)
 app.include_router(public.router)
 app.include_router(api_tokens.router)
+app.include_router(org_roles.router)
 app.include_router(integrations.router)
 app.include_router(registration_requests.router)
 app.include_router(push.router)

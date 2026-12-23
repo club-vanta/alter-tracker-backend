@@ -6,6 +6,7 @@ When the same user "maria_admin" appears in auth, staff, and events examples,
 it's the same person - making the docs feel coherent and believable.
 """
 
+from app.core.permissions import PERMISSIONS
 
 # -- Timestamps ---------------------------------------------------------------
 
@@ -30,6 +31,13 @@ EXAMPLE_JWT = (
 
 ORG_UUID = "c3d4e5f6-a7b8-9012-cdef-123456789012"
 ORG_UUID_2 = "d4e5f6a7-b8c9-0123-defa-234567890123"
+ROLE_ADMIN_UUID = "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9"
+ROLE_ADMIN_UUID_2 = "4c5d6e7f-8a9b-4c0d-9e1f-3a4b5c6d7e8f"
+ROLE_STAFF_UUID = "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d"
+ROLE_CUSTOM_UUID = "3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e"
+
+# What the ADMIN role grants: the whole catalog, in its order.
+ALL_PERMISSIONS = [permission.value for permission in PERMISSIONS]
 
 # -- Staff Users --------------------------------------------------------------
 
@@ -43,8 +51,24 @@ ADMIN_USER = {
     "disabled_at": None,
     "disabled_reason": None,
     "org_memberships": [
-        {"org_id": ORG_UUID, "org_name": "Alter Buenos Aires", "role": "ADMIN"},
-        {"org_id": ORG_UUID_2, "org_name": "Club Vanta", "role": "ADMIN"},
+        {
+            "org_id": ORG_UUID,
+            "org_name": "Alter Buenos Aires",
+            "role": "ADMIN",
+            "role_id": ROLE_ADMIN_UUID,
+            "role_name": "Admin",
+            "role_system_key": "ADMIN",
+            "permissions": ALL_PERMISSIONS,
+        },
+        {
+            "org_id": ORG_UUID_2,
+            "org_name": "Club Vanta",
+            "role": "ADMIN",
+            "role_id": ROLE_ADMIN_UUID_2,
+            "role_name": "Admin",
+            "role_system_key": "ADMIN",
+            "permissions": ALL_PERMISSIONS,
+        },
     ],
 }
 
@@ -173,6 +197,9 @@ ORG_MEMBER_STAFF = {
     "org_id": ORG_UUID,
     "role": "STAFF",
     "username": "carlos_staff",
+    "role_id": ROLE_STAFF_UUID,
+    "role_name": "Staff",
+    "role_system_key": "STAFF",
 }
 
 ORG_MEMBER_ADMIN = {
@@ -180,6 +207,20 @@ ORG_MEMBER_ADMIN = {
     "org_id": ORG_UUID,
     "role": "ADMIN",
     "username": "ana_admin",
+    "role_id": ROLE_ADMIN_UUID,
+    "role_name": "Admin",
+    "role_system_key": "ADMIN",
+}
+
+# A member with a custom role: the legacy role field shows STAFF.
+ORG_MEMBER_CUSTOM = {
+    "user_id": 3,
+    "org_id": ORG_UUID,
+    "role": "STAFF",
+    "username": "carla_caja",
+    "role_id": ROLE_CUSTOM_UUID,
+    "role_name": "Caja",
+    "role_system_key": None,
 }
 
 # -- Meetups ------------------------------------------------------------------

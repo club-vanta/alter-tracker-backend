@@ -12,6 +12,7 @@ Rules of the catalog (roles spec, section 3.2):
 - The ADMIN system role has every permission, computed, never stored.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -88,3 +89,9 @@ PERMISSIONS: dict[OrgPermission, PermissionSpec] = {
 STAFF_DEFAULT_PERMISSIONS: frozenset[OrgPermission] = frozenset(
     permission for permission, spec in PERMISSIONS.items() if spec.staff_default
 )
+
+
+def in_catalog_order(permissions: Iterable[OrgPermission]) -> list[OrgPermission]:
+    """The permissions without repeats, in the order of the catalog: how a role stores and shows them."""
+    wanted = set(permissions)
+    return [permission for permission in PERMISSIONS if permission in wanted]

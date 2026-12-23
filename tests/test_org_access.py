@@ -278,6 +278,10 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], OrgPermission | str | None] = {
     ("PATCH", T + "/{token_id:uuid}"): P.API_TOKENS_MANAGE,
     ("DELETE", T + "/{token_id:uuid}"): P.API_TOKENS_MANAGE,
     ("POST", T + "/{token_id:uuid}/roll"): P.API_TOKENS_MANAGE,
+    ("GET", "/organizations/{org_id}/roles"): P.ROLES_MANAGE,
+    ("POST", "/organizations/{org_id}/roles"): P.ROLES_MANAGE,
+    ("PATCH", "/organizations/{org_id}/roles/{role_id:uuid}"): P.ROLES_MANAGE,
+    ("DELETE", "/organizations/{org_id}/roles/{role_id:uuid}"): P.ROLES_MANAGE,
 }
 
 

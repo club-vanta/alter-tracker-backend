@@ -82,6 +82,13 @@ from app.schemas.meetups import (
     PaymentStats,
     SyncResponse,
 )
+from app.schemas.org_roles import (
+    OrgPermissionInfo,
+    OrgRoleCreateRequest,
+    OrgRoleListResponse,
+    OrgRolePublic,
+    OrgRoleUpdateRequest,
+)
 from app.schemas.organizations import (
     AddOrgMemberRequest,
     GeocodeResult,
@@ -252,7 +259,12 @@ __all__ = [
     "OrgMemberListResponse",
     "OrgMemberPublic",
     "OrgMembershipPublic",
+    "OrgPermissionInfo",
     "OrgPublic",
+    "OrgRoleCreateRequest",
+    "OrgRoleListResponse",
+    "OrgRolePublic",
+    "OrgRoleUpdateRequest",
     "OrgUpdate",
     "PaymentResponse",
     "PaymentStats",

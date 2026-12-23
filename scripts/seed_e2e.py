@@ -5,14 +5,17 @@ Seed (or reset) the data the velvet end-to-end smoke suite runs against.
 Everything lives in one organization, "E2E Club", so it never mixes with other
 local data:
 
-- users: e2e-door (org STAFF) and e2e-owner (org ADMIN), approved, with the
-  password from E2E_PASSWORD
+- users: e2e-door (org STAFF), e2e-owner (org ADMIN) and e2e-caja (custom role
+  "Caja": check-in and payments, no guest edits nor meetup imports), approved,
+  with the password from E2E_PASSWORD
 - meetups: "E2E Door" (today, requires payment) for the check-in flow and
   "E2E Closing" (today) for the finalize flow, each with two RSVPs
 - guests: two manual (no Mazmo) guests, "E2E Luna" and "E2E Sol"
 
-Running it again resets that organization's meetups, RSVPs, bans and event log
-to the same starting point, so each smoke test can start from a known state.
+Running it again resets that organization's meetups, RSVPs, bans, event log and
+roles (STAFF back to its defaults, "Caja" to its permissions, every other custom
+role deleted after its members move to STAFF) to the same starting point, so
+each smoke test can start from a known state.
 Users are never deleted (see CLAUDE.md, soft deletes): they are re-approved,
 re-enabled and get their password reset instead.
 
@@ -35,6 +38,7 @@ from sqlmodel import Session, col, create_engine, delete, select
 
 from app.core.config import get_settings
 from app.core.database import UTC_SESSION
+from app.core.permissions import OrgPermission
 from app.core.security import get_password_hash
 from app.models.models import (
     EventLog,
@@ -44,18 +48,21 @@ from app.models.models import (
     Organization,
     OrganizationBan,
     OrgRole,
+    OrgRoleRow,
     PossibleRoles,
     Role,
     User,
     UserOrganization,
 )
-from app.services.org_roles import ensure_system_roles, get_system_role
+from app.services.org_roles import STAFF_DEFAULT_STORED, ensure_system_roles, get_system_role
 
 ORG_NAME = "E2E Club"
 ORG_SLUG = "e2e-club"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
-USERS: dict[str, OrgRole] = {"e2e-door": OrgRole.STAFF, "e2e-owner": OrgRole.ADMIN}
+CASHIER_ROLE = "Caja"
+CASHIER_PERMISSIONS = [OrgPermission.DOOR_CHECKIN.value, OrgPermission.PAYMENTS_MANAGE.value]
+USERS: dict[str, OrgRole | str] = {"e2e-door": OrgRole.STAFF, "e2e-owner": OrgRole.ADMIN, "e2e-caja": CASHIER_ROLE}
 GUESTS: dict[str, str] = {"luna": "E2E Luna", "sol": "E2E Sol"}
 
 
@@ -109,6 +116,34 @@ def _reset_org_activity(session: Session, org: Organization) -> None:
     session.flush()
 
 
+def _reset_roles(session: Session, org: Organization) -> OrgRoleRow:
+    """STAFF back to its defaults, "Caja" with its permissions, and no other custom role. Returns "Caja"."""
+    staff = get_system_role(session, org.id, OrgRole.STAFF)
+    staff.permissions = list(STAFF_DEFAULT_STORED)
+    session.add(staff)
+    custom = session.exec(
+        select(OrgRoleRow).where(col(OrgRoleRow.org_id) == org.id, col(OrgRoleRow.system_key).is_(None))
+    ).all()
+    cashier = None
+    for role in custom:
+        if role.name.lower() == CASHIER_ROLE.lower() and cashier is None:
+            cashier = role
+            continue
+        for membership in session.exec(select(UserOrganization).where(UserOrganization.role_id == role.id)).all():
+            membership.role_id = staff.id
+            session.add(membership)
+        session.flush()
+        session.delete(role)
+    session.flush()
+    if cashier is None:
+        cashier = OrgRoleRow(org_id=org.id, name=CASHIER_ROLE)
+    cashier.name = CASHIER_ROLE
+    cashier.permissions = CASHIER_PERMISSIONS
+    session.add(cashier)
+    session.flush()
+    return cashier
+
+
 def _upsert_guest(session: Session, org: Organization, key: str, displayname: str) -> Guest:
     handle = f"e2e.{key}"
     guest = session.exec(
@@ -141,10 +176,11 @@ def seed_e2e(session: Session, password: str, now: datetime | None = None) -> Se
 
     org = _upsert_org(session)
     _reset_org_activity(session, org)
+    cashier = _reset_roles(session, org)
 
     for username, org_role in USERS.items():
         user = _upsert_user(session, username, password, user_role.id)
-        role = get_system_role(session, org.id, org_role)
+        role = get_system_role(session, org.id, org_role) if isinstance(org_role, OrgRole) else cashier
         membership = session.get(UserOrganization, (user.id, org.id))
         if membership is None:
             membership = UserOrganization(user_id=user.id, org_id=org.id, role_id=role.id)  # type: ignore[arg-type]

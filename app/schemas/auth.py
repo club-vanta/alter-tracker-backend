@@ -10,23 +10,44 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.models.models import PossibleRoles
+from app.core.permissions import OrgPermission, in_catalog_order
+from app.models.models import OrgRole, PossibleRoles
+from app.services.org_roles import resolve_permissions
 
 
 class OrgMembershipPublic(BaseModel):
-    """A user's membership in an org, flattened for the userinfo response."""
+    """
+    A user's membership in an org, flattened for the userinfo response.
+
+    permissions is what the role may do, resolved as every access check resolves it
+    (resolve_permissions), in catalog order. role is the legacy field: ADMIN for the
+    ADMIN system role, STAFF for any other.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
     org_id: uuid.UUID
     org_name: str
-    role: str
+    role: OrgRole
+    role_id: uuid.UUID
+    role_name: str
+    role_system_key: OrgRole | None
+    permissions: list[OrgPermission]
 
     @model_validator(mode="before")
     @classmethod
     def _flatten_org(cls, data: Any) -> Any:
         if hasattr(data, "org"):
-            return {"org_id": data.org_id, "org_name": data.org.name, "role": data.role_row.legacy_role}
+            role = data.role_row
+            return {
+                "org_id": data.org_id,
+                "org_name": data.org.name,
+                "role": role.legacy_role,
+                "role_id": role.id,
+                "role_name": role.name,
+                "role_system_key": role.system_key,
+                "permissions": in_catalog_order(resolve_permissions(role)),
+            }
         return data
 
 

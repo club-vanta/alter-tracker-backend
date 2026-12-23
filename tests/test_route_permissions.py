@@ -22,7 +22,7 @@ from sqlmodel import Session
 
 from app.core.security import create_access_token
 from app.main import app
-from app.models.models import EventLog, EventType, Guest, Organization, OrgRole, PossibleRoles, User
+from app.models.models import EventLog, EventType, Guest, Organization, OrgRole, OrgRoleRow, PossibleRoles, User
 from tests.conftest import (
     get_auth_headers,
     make_api_token,
@@ -82,6 +82,7 @@ R = M + "/{meetup_id:uuid}/registration-requests"
 T = "/organizations/{org_id}/api-tokens"
 S = "/organizations/{org_id}/stats"
 E = "/organizations/{org_id}/events"
+RO = "/organizations/{org_id}/roles"
 
 # Ordered so that a call never removes what a later call needs.
 CALLS: list[Call] = [
@@ -253,6 +254,10 @@ CALLS: list[Call] = [
         Rule.ADMIN,
         {"grace_seconds": 0},
     ),
+    # -- Roles (new in roles PR 3: no status before per-org roles to compare with) --
+    Call("GET", RO, "/organizations/{org}/roles", Rule.ADMIN),
+    Call("POST", RO, "/organizations/{org}/roles", Rule.ADMIN, {"name": "Nueva", "permissions": ["door:checkin"]}),
+    Call("PATCH", RO + "/{role_id:uuid}", "/organizations/{org}/roles/{edited_role}", Rule.ADMIN, {"name": "Otra"}),
     # -- Removals last --
     Call(
         "POST",
@@ -263,11 +268,13 @@ CALLS: list[Call] = [
     ),
     Call("DELETE", T + "/{token_id:uuid}", "/organizations/{org}/api-tokens/{token}", Rule.ADMIN),
     Call("DELETE", "/organizations/{org_id}/members/{user_id}", "/organizations/{org}/members/{removed}", Rule.ADMIN),
+    Call("DELETE", RO + "/{role_id:uuid}", "/organizations/{org}/roles/{spare_role}", Rule.ADMIN),
 ]
 
 
 # The exact status of each call of CALLS, in order, for (STAFF, ADMIN, OUTSIDER, SITE_ADMIN),
-# recorded on the code before per-org roles. Not only 403: a 422 or 500 after the refactor fails too.
+# recorded on the code before per-org roles (the roles routes, new in roles PR 3, as first written).
+# Not only 403: a 422 or 500 after the refactor fails too.
 EXPECTED_STATUSES: list[tuple[int, int, int, int]] = [
     (200, 200, 403, 200),  # GET /organizations/{org}
     (403, 403, 403, 200),  # PATCH /organizations/{org}
@@ -329,9 +336,13 @@ EXPECTED_STATUSES: list[tuple[int, int, int, int]] = [
     (403, 201, 403, 201),  # POST /api-tokens
     (403, 200, 403, 200),  # PATCH /api-tokens/{token}
     (403, 200, 403, 200),  # POST /api-tokens/{token}/roll
+    (403, 200, 403, 200),  # GET /roles
+    (403, 201, 403, 201),  # POST /roles
+    (403, 200, 403, 200),  # PATCH /roles/{edited_role}
     (403, 200, 403, 200),  # POST /guests/{guest}/merge
     (403, 204, 403, 204),  # DELETE /api-tokens/{token}
     (403, 204, 403, 204),  # DELETE /members/{removed}
+    (403, 204, 403, 204),  # DELETE /roles/{spare_role}
 ]
 
 
@@ -400,6 +411,9 @@ class World:
             name: make_registration_request(session, meetup=self.meetup, token=token, phone=f"+54911555500{i:02d}")
             for i, name in enumerate(("approved", "rejected", "contacted"))
         }
+        self.edited_role = OrgRoleRow(org_id=org.id, name="Editable", permissions=["door:checkin"])
+        self.spare_role = OrgRoleRow(org_id=org.id, name="Sobrante")
+        session.add_all([self.edited_role, self.spare_role])
         session.flush()
 
     def ids(self, actor: Actor) -> dict[str, str]:
@@ -417,6 +431,8 @@ class World:
             "newcomer": str(self.newcomer.id),
             "changed": str(self.changed.id),
             "removed": str(self.removed.id),
+            "edited_role": str(self.edited_role.id),
+            "spare_role": str(self.spare_role.id),
             "me": str(self.users[actor].id),
             **{name: str(request.id) for name, request in self.requests.items()},
         }
