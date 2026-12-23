@@ -226,9 +226,10 @@ def update_role(
             changes.append(f"granted {_names(granted)}")
         if revoked := current - new:
             changes.append(f"revoked {_names(revoked)}")
-        # Also drops keys resolve_permissions ignores (left by a rollback): not a change of access.
-        role.permissions = stored
     if changes:
+        if stored is not None:
+            # Also drops keys resolve_permissions ignores (left by a rollback).
+            role.permissions = stored
         session.add(role)
         session.add(
             _event(
@@ -283,9 +284,10 @@ def find_member_role(
                 f"Cannot assign role {role_id}: it is not a role of organization {org_id}. "
                 f"List the organization's roles with GET /organizations/{org_id}/roles to find the correct id."
             )
-    else:
-        assert legacy is not None, "the request schema sends role_id or role"
+    elif legacy is not None:
         role = get_system_role(session, org_id, legacy)
+    else:
+        raise ValueError("Cannot find a member role: pass role_id or legacy (the request schema sends one).")
     if beyond := resolve_permissions(role) - editor:
         raise PermissionEscalationError(
             f"Cannot assign role '{role.name}': it grants {_names(beyond)}, which your own role lacks. "

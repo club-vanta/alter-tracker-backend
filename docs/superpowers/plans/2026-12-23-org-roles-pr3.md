@@ -83,3 +83,11 @@ Applied:
 - Revoking approval (`PATCH /staff/{id}/approve` with false) is not blocked either, with a test next to disable.
 - The seed finds `Caja` with `lower(name)` and removes the other custom roles first.
 - `DELETE` responses combine only errors with `merge_error_responses`; the 422 of the member body says where to find a `role_id`.
+
+## Review of the diff (Opus)
+
+Applied: the escalation 403 of member writes in OpenAPI, merged with the missing permission 403; the edited role reloaded after `lock_org` (`populate_existing`), since `get_org_access` may have loaded it before the lock; permissions assigned only when something changes (no autoflushed UPDATE without a commit); the inactive-admin test also removes; route tests of escalation on `PATCH roles` and `PATCH members`; the one-commit test for every roles write; no `assert` for control flow; the member 404 in the "Cannot X" pattern.
+
+Not applied:
+- Checking the current role of the member being demoted or removed against the editor: that is a role hierarchy, out of scope (spec 12), and in v1 only ADMIN manages members.
+- Moving `resolve_permissions` to `app/core/permissions.py`: the spec places it in `app/services/org_roles.py` (5.1, 7.3), and the schema import is a pure function (plan decisions).

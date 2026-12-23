@@ -210,7 +210,12 @@ _ROLE_NOT_FOUND = {
 
 _MEMBER_NOT_FOUND = {
     "summary": "User not in this org",
-    "value": {"detail": "User 99 is not a member of organization c3d4e5f6-a7b8-9012-cdef-123456789012."},
+    "value": {
+        "detail": (
+            "Cannot find member: user 99 is not a member of organization c3d4e5f6-a7b8-9012-cdef-123456789012. "
+            "List its members with GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/members."
+        )
+    },
 }
 
 _ROLE_BODY_422 = {
@@ -221,7 +226,7 @@ _ROLE_BODY_422 = {
                 "type": "value_error",
                 "loc": ["body"],
                 "msg": (
-                    "Value error, send exactly one of role_id or role. "
+                    "Value error, Cannot set the member role: send exactly one of role_id or role. "
                     "List the roles with GET /organizations/{org_id}/roles to find a role_id"
                 ),
                 "input": {},
@@ -252,6 +257,31 @@ def _last_admin(action: str) -> ResponsesDict:
             },
         }
     }
+
+
+def _member_403s() -> ResponsesDict:
+    """The missing permission 403 and the escalation 403 of a member write, in one entry."""
+    escalation: ResponsesDict = {
+        403: {
+            "description": "The role would grant what the editor lacks",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "escalation": {
+                            "summary": "The editor's role lacks a permission the assigned role grants",
+                            "value": {
+                                "detail": (
+                                    "Cannot assign role 'Caja': it grants payments:manage, which your own role lacks. "
+                                    "Ask an organization admin to make this change."
+                                )
+                            },
+                        }
+                    }
+                }
+            },
+        }
+    }
+    return merge_error_responses(error_403_missing_permission(), escalation)
 
 
 def _member_body_422() -> ResponsesDict:
@@ -364,7 +394,7 @@ ADD_MEMBER_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
     **_member_body_422(),
     **error_401_invalid_credentials(),
-    **error_403_missing_permission(),
+    **_member_403s(),
 }
 
 # -- PATCH /organizations/{org_id}/members/{user_id} --------------------------
@@ -411,7 +441,7 @@ UPDATE_MEMBER_ROLE_RESPONSES: dict[int | str, dict[str, Any]] = {
     **_last_admin("change the role of"),
     **_member_body_422(),
     **error_401_invalid_credentials(),
-    **error_403_missing_permission(),
+    **_member_403s(),
 }
 
 # -- DELETE /organizations/{org_id}/members/{user_id} -------------------------

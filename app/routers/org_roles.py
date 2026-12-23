@@ -70,8 +70,11 @@ def _role_out(role: OrgRoleRow, members: int) -> OrgRolePublic:
 
 def _get_role_in_org_or_404(session: Session, org_id: uuid.UUID, role_id: uuid.UUID) -> OrgRoleRow:
     """The org's role. A role of another org answers the same 404 as a missing one."""
+    # populate_existing: get_org_access may have loaded this row (the editor's own role) before lock_org.
     role = session.exec(
-        select(OrgRoleRow).where(col(OrgRoleRow.id) == role_id, col(OrgRoleRow.org_id) == org_id)
+        select(OrgRoleRow)
+        .where(col(OrgRoleRow.id) == role_id, col(OrgRoleRow.org_id) == org_id)
+        .execution_options(populate_existing=True)
     ).first()
     if role is None:
         raise HTTPException(

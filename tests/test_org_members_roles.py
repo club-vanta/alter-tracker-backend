@@ -327,11 +327,11 @@ def test_an_inactive_admin_does_not_count(
     assert resp.status_code == status.HTTP_409_CONFLICT
 
 
-def test_an_inactive_admin_can_be_removed_while_another_admin_is_active(
+def test_an_inactive_admin_can_be_demoted_and_removed_while_another_admin_is_active(
     client: TestClient, session: Session, org: Organization, boss_headers: dict
 ):
     """
-    Verify that a disabled admin can be demoted while the org keeps an active one.
+    Verify that a disabled admin can be demoted and removed while the org keeps an active one.
 
     WHY: the rule counts active admins; the disabled one is not the last.
     """
@@ -340,9 +340,10 @@ def test_an_inactive_admin_can_be_removed_while_another_admin_is_active(
     session.add(other)
     make_org_member(session, org=org, user=other, role=OrgRole.ADMIN)
 
-    resp = client.patch(_url(org, other), json={"role": "STAFF"}, headers=boss_headers)
+    demoted = client.patch(_url(org, other), json={"role": "STAFF"}, headers=boss_headers)
+    removed = client.delete(_url(org, other), headers=boss_headers)
 
-    assert resp.status_code == status.HTTP_200_OK
+    assert (demoted.status_code, removed.status_code) == (status.HTTP_200_OK, status.HTTP_204_NO_CONTENT)
 
 
 def test_with_two_admins_one_can_be_demoted_and_the_other_removed_then_not(

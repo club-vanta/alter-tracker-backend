@@ -258,7 +258,10 @@ def _get_membership_or_404(session: Session, org_id: uuid.UUID, user_id: int) ->
     if not membership:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"User {user_id} is not a member of organization {org_id}.",
+            detail=(
+                f"Cannot find member: user {user_id} is not a member of organization {org_id}. "
+                f"List its members with GET /organizations/{org_id}/members."
+            ),
         )
     return membership
 

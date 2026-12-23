@@ -156,3 +156,13 @@ def test_long_reasons_are_cut_to_the_column_size(org: Organization):
     event = _event(EventType.ORG_ROLE_UPDATED, org.id, None, "x" * 600)
 
     assert event.reason == "x" * 497 + "..."
+
+
+def test_find_member_role_needs_a_role(session: Session, org: Organization):
+    """
+    Verify that asking for a member role with neither an id nor a legacy name is an error, not a guess.
+
+    WHY: the request schema always sends one; a caller that sends none has a bug.
+    """
+    with pytest.raises(ValueError):
+        find_member_role(session, org.id, role_id=None, legacy=None, editor=EVERYTHING)

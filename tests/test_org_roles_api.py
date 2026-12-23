@@ -546,26 +546,35 @@ def test_roles_routes_return_403_for_staff(
     assert all("lacks the 'roles:manage' permission" in r.json()["detail"] for r in responses)
 
 
+@pytest.mark.parametrize("method", ["POST", "PATCH", "DELETE"])
 def test_role_change_and_its_event_go_in_one_commit(
-    client: TestClient, session: Session, org: Organization, org_admin_headers: dict, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
+    session: Session,
+    org: Organization,
+    org_admin_headers: dict,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
 ):
     """
-    Verify that the role and its event are pending together at the single commit of the request.
+    Verify that the role change and its event are pending together at the single commit of the request.
 
     WHY: a failed commit must leave neither (roles spec 8); one commit holding both guarantees it.
     """
+    role = _role(session, org, "Vieja")
     pending: list[list[object]] = []
     real_commit = session.commit
 
     def commit() -> None:
-        pending.append([*session.new, *session.dirty])
+        pending.append([*session.new, *session.dirty, *session.deleted])
         real_commit()
 
     monkeypatch.setattr(session, "commit", commit)
+    url = _url(org) if method == "POST" else _url(org, role.id)
+    body = {"name": "Caja", "permissions": ["door:checkin"]} if method != "DELETE" else None
 
-    resp = client.post(_url(org), json={"name": "Caja", "permissions": ["door:checkin"]}, headers=org_admin_headers)
+    resp = client.request(method, url, json=body, headers=org_admin_headers)
 
-    assert resp.status_code == status.HTTP_201_CREATED
+    assert resp.is_success, resp.text
     assert len(pending) == 1
     assert {type(obj) for obj in pending[0]} >= {OrgRoleRow, EventLog}
 
@@ -604,6 +613,7 @@ def test_role_and_member_writes_answer_403_to_an_editor_short_of_a_permission(
         permissions=frozenset(PERMISSIONS) - {OrgPermission.STATS_VIEW},
     )
     stats = _role(session, org, "Stats", ["stats:view"])
+    other = _role(session, org, "Otra")
     carla = make_user(session, username="carla")
     app.dependency_overrides[get_org_access] = lambda: editor
     try:
@@ -613,10 +623,15 @@ def test_role_and_member_writes_answer_403_to_an_editor_short_of_a_permission(
         member_write = client.post(
             f"/organizations/{org.id}/members/{carla.id}", json={"role_id": str(stats.id)}, headers=org_admin_headers
         )
+        role_update = client.patch(_url(org, other.id), json={"permissions": ["stats:view"]}, headers=org_admin_headers)
+        member_update = client.patch(
+            f"/organizations/{org.id}/members/{admin.id}", json={"role_id": str(stats.id)}, headers=org_admin_headers
+        )
     finally:
         del app.dependency_overrides[get_org_access]
 
-    assert (role_write.status_code, member_write.status_code) == (status.HTTP_403_FORBIDDEN,) * 2
+    responses = (role_write, member_write, role_update, member_update)
+    assert [r.status_code for r in responses] == [status.HTTP_403_FORBIDDEN] * 4
     assert role_write.json()["detail"] == (
         "Cannot create role 'Nueva': your own role lacks stats:view, so you cannot grant it. "
         "Ask an organization admin to make this change."

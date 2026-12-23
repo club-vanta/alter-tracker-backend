@@ -72,7 +72,7 @@ class AddOrgMemberRequest(BaseModel):
     def _exactly_one(self) -> Self:
         if (self.role_id is None) == (self.role is None):
             raise ValueError(
-                "send exactly one of role_id or role. "
+                "Cannot set the member role: send exactly one of role_id or role. "
                 "List the roles with GET /organizations/{org_id}/roles to find a role_id"
             )
         return self
