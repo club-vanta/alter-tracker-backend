@@ -20,8 +20,9 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from sqlmodel import Session
 
+from app.core.security import create_access_token
 from app.main import app
-from app.models.models import EventLog, EventType, Guest, Organization, OrgRole, User
+from app.models.models import EventLog, EventType, Guest, Organization, OrgRole, PossibleRoles, User
 from tests.conftest import (
     get_auth_headers,
     make_api_token,
@@ -265,11 +266,82 @@ CALLS: list[Call] = [
 ]
 
 
+# The exact status of each call of CALLS, in order, for (STAFF, ADMIN, OUTSIDER, SITE_ADMIN),
+# recorded on the code before per-org roles. Not only 403: a 422 or 500 after the refactor fails too.
+EXPECTED_STATUSES: list[tuple[int, int, int, int]] = [
+    (200, 200, 403, 200),  # GET /organizations/{org}
+    (403, 403, 403, 200),  # PATCH /organizations/{org}
+    (403, 200, 403, 200),  # GET /members
+    (403, 201, 403, 201),  # POST /members/{newcomer}
+    (403, 200, 403, 200),  # PATCH /members/{changed}
+    (403, 422, 403, 422),  # GET /geocode
+    (200, 200, 403, 200),  # GET /guests/
+    (200, 200, 403, 200),  # GET /guests/banned
+    (200, 200, 403, 200),  # GET /guests/{guest}
+    (200, 200, 403, 200),  # GET /guests/{guest}/meetups
+    (200, 200, 403, 200),  # GET /guests/{guest}/displayname-history
+    (200, 200, 403, 200),  # GET /guests/by-mazmo-handle/cindydark
+    (409, 409, 403, 409),  # POST /guests/mazmo
+    (201, 201, 403, 201),  # POST /guests/manual
+    (200, 200, 403, 200),  # POST /guests/refresh-mazmo
+    (200, 200, 403, 200),  # PATCH /guests/{guest}
+    (200, 200, 403, 200),  # PATCH /guests/{guest}/unlink-mazmo
+    (200, 200, 403, 200),  # PATCH /guests/{guest}/link-mazmo
+    (403, 200, 403, 200),  # PATCH /guests/{other}/ban
+    (403, 200, 403, 200),  # PATCH /guests/{banned}/unban
+    (200, 200, 403, 200),  # GET /meetups/
+    (200, 200, 403, 200),  # GET /meetups/{meetup}
+    (200, 200, 403, 200),  # GET /meetups/{meetup}/guests
+    (200, 200, 403, 200),  # GET /meetups/{meetup}/stats
+    (200, 200, 403, 200),  # GET /meetups/{meetup}/weather
+    (201, 201, 403, 201),  # POST /meetups/
+    (200, 200, 403, 200),  # POST /meetups/{meetup}/sync
+    (200, 200, 403, 200),  # POST /meetups/{meetup}/guests/{guest}/checkin
+    (200, 200, 403, 200),  # PATCH /meetups/{meetup}/guests/{guest}/undo-checkin
+    (201, 201, 403, 201),  # POST /meetups/{meetup}/guests/{walkin}/add-walkin
+    (403, 200, 403, 200),  # PATCH /meetups/{meetup}/guests/{guest}/type INVITED
+    (403, 200, 403, 200),  # PATCH /meetups/{meetup}/guests/{guest}/type NORMAL
+    (403, 200, 403, 200),  # PATCH /meetups/{paid}/guests/{guest}/payment
+    (403, 200, 403, 200),  # PATCH /meetups/{paid}/guests/{guest}/payment/undo
+    (403, 200, 403, 200),  # PATCH /meetups/{paid}/disable-payment
+    (403, 200, 403, 200),  # PATCH /meetups/{paid}/enable-payment
+    (403, 422, 403, 422),  # PATCH /meetups/{meetup}/location
+    (403, 409, 403, 409),  # POST /meetups/{meetup}/weather/refresh
+    (403, 200, 403, 200),  # PATCH /meetups/{past}/finalize
+    (403, 200, 403, 200),  # PATCH /meetups/{past}/unfinalize
+    (200, 200, 403, 200),  # GET /meetups/{meetup}/registration-requests
+    (403, 409, 403, 409),  # POST /meetups/{meetup}/registration-requests/{contacted}/contacted
+    (403, 200, 403, 200),  # POST /meetups/{meetup}/registration-requests/{approved}/approve
+    (403, 200, 403, 200),  # POST /meetups/{meetup}/registration-requests/{rejected}/reject
+    (403, 200, 403, 200),  # GET /events/
+    (200, 200, 403, 200),  # GET /events/meetups/{meetup}
+    (200, 200, 403, 200),  # GET /events/guests/{guest}
+    (200, 200, 403, 200),  # GET /events/staff/{me}
+    (403, 200, 403, 200),  # GET /stats/attendance
+    (403, 200, 403, 200),  # GET /stats/arrivals
+    (403, 200, 403, 200),  # GET /stats/no-shows
+    (403, 200, 403, 200),  # GET /stats/demographics
+    (403, 200, 403, 200),  # GET /stats/retention
+    (403, 200, 403, 200),  # GET /stats/operations
+    (403, 200, 403, 200),  # GET /stats/weather
+    (403, 422, 403, 422),  # GET /stats/segment
+    (403, 200, 403, 200),  # GET /api-tokens
+    (403, 201, 403, 201),  # POST /api-tokens
+    (403, 200, 403, 200),  # PATCH /api-tokens/{token}
+    (403, 200, 403, 200),  # POST /api-tokens/{token}/roll
+    (403, 200, 403, 200),  # POST /guests/{guest}/merge
+    (403, 204, 403, 204),  # DELETE /api-tokens/{token}
+    (403, 204, 403, 204),  # DELETE /members/{removed}
+]
+
+
 class World:
     """One org with every kind of row the walk touches, and the four callers."""
 
     def __init__(self, client: TestClient, session: Session, org: Organization, site_admin: User) -> None:
         self.client = client
+        # Same app and overrides; a 500 is a status to compare, not an exception that stops the walk.
+        self.walker = TestClient(app, raise_server_exceptions=False)
         self.session = session
         self.org = org
         self.staff_user = make_user(session, username="door")
@@ -355,7 +427,7 @@ class World:
     def call(self, call: Call, actor: Actor, headers: dict[str, str]) -> Response:
         ids = self.ids(actor)
         body = None if call.body is None else {k: _fill(v, ids) for k, v in call.body.items()}
-        return self.client.request(
+        return self.walker.request(
             call.method, call.path.format(**ids), json=body, params=call.query or None, headers=headers
         )
 
@@ -401,21 +473,64 @@ def test_every_org_route_is_walked():
 @pytest.mark.parametrize("actor", list(Actor))
 def test_walk_matches_todays_rules(world: World, actor: Actor):
     """
-    Verify that every org route answers 403 exactly where today's rule forbids the caller.
+    Verify that every org route answers 403 exactly where today's rule forbids the caller,
+    and every status is the one recorded before per-org roles.
 
     WHY: moving the checks to per-org permissions must not change anybody's access (roles spec 10.1).
     """
     headers = world.headers(actor)
     mismatches: list[str] = []
-    for call in CALLS:
+    for call, expected in zip(CALLS, EXPECTED_STATUSES, strict=True):
         response = world.call(call, actor, headers)
         forbidden = call.rule in FORBIDDEN[actor]
         if forbidden and response.status_code != status.HTTP_403_FORBIDDEN:
             mismatches.append(f"expected 403: {_describe(response)}")
         if not forbidden and response.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN):
             mismatches.append(f"expected access: {_describe(response)}")
+        if response.status_code != expected[list(Actor).index(actor)]:
+            mismatches.append(f"expected {expected[list(Actor).index(actor)]}: {_describe(response)}")
 
     assert mismatches == []
+
+
+@pytest.mark.parametrize(
+    ("caller", "expected"),
+    [
+        ("no header", status.HTTP_401_UNAUTHORIZED),
+        ("invalid JWT", status.HTTP_401_UNAUTHORIZED),
+        ("API token", status.HTTP_401_UNAUTHORIZED),
+        ("pending", status.HTTP_403_FORBIDDEN),
+        ("disabled", status.HTTP_403_FORBIDDEN),
+    ],
+)
+def test_walk_rejects_callers_without_an_approved_session(world: World, caller: str, expected: int):
+    """
+    Verify that every org route answers 401 without a valid JWT and 403 to a pending or disabled user.
+
+    WHY: these answers come before any org check, and API token routes will rely on them staying the same.
+    """
+    session = world.session
+    if caller == "no header":
+        headers: dict[str, str] = {}
+    elif caller == "invalid JWT":
+        headers = {"Authorization": "Bearer not-a-jwt"}
+    elif caller == "API token":
+        headers = {"Authorization": f"Bearer {make_api_token(session, org=world.org, created_by=world.admin_user)[1]}"}
+    else:
+        # A pending user cannot log in: the token is made as the login would make it.
+        user = make_user(session, username=caller, is_approved=caller != "pending")
+        user.is_disabled = caller == "disabled"
+        make_org_member(session, org=world.org, user=user, role=OrgRole.ADMIN)
+        jwt = create_access_token({"sub": user.username, "role": PossibleRoles.USER.value})
+        headers = {"Authorization": f"Bearer {jwt}"}
+
+    wrong = [
+        _describe(response)
+        for call in CALLS
+        if (response := world.call(call, Actor.ADMIN, headers)).status_code != expected
+    ]
+
+    assert wrong == []
 
 
 # -- What changes with 200 --
