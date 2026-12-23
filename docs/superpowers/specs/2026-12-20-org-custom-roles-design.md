@@ -307,7 +307,8 @@ def require_org_permission(permission: OrgPermission) -> Callable[..., User]:
     """Dependency factory: the user, if their access to org_id includes permission. 403 otherwise."""
 ```
 
-- `get_org_access` hace una sola consulta: `UserOrganization` con join a `OrgRoleRow` por `user_id` y `org_id`. La resolucion de permisos (ADMIN es todo; si no, el array del rol filtrado a claves conocidas) vive en `app/services/org_roles.py` (`resolve_permissions`), sin FastAPI.
+- `get_org_access` solo envuelve una funcion plana, `resolve_org_access(session, user, org_id) -> OrgAccess`, que decide y lanza el 403 de no miembro. Asi los tokens pueden resolver el lado usuario sin la cadena JWT (7.2).
+- `resolve_org_access` hace una sola consulta: `UserOrganization` con join a `OrgRoleRow` por `user_id` y `org_id`. La resolucion de permisos (ADMIN es todo; si no, el array del rol filtrado a claves conocidas) vive en `app/services/org_roles.py` (`resolve_permissions`), sin FastAPI.
 - `resolve_permissions` tambien hace cumplir las reglas del catalogo al leer, no solo al escribir: descarta las claves reservadas (`members:manage`, `roles:manage`, `api_tokens:manage`) si el rol no es el de sistema ADMIN, y descarta los permisos a los que les falta algo de su `requires`. Cada descarte loguea un warning. Asi una fila mal escrita a mano o por un bug no da acceso.
 - Un valor del array que ya no esta en el catalogo se ignora y se loguea como warning (puede pasar si un rollback de codigo convive con datos nuevos). Por eso toda respuesta con permisos (`OrgRolePublic.permissions`, `userinfo`) se arma con `resolve_permissions`, nunca con el array crudo: con `list[OrgPermission]`, una clave desconocida haria fallar la validacion de la respuesta (500).
 - SITE_ADMIN: `permissions` es todo el catalogo y no consulta la base, igual que hoy (`app/core/deps.py:106`).
@@ -461,7 +462,12 @@ Ejemplos en `app/openapi_examples/org_roles_examples.py`, errores combinados con
 Los API tokens no tienen rol ni pasan por `get_org_access`: siguen con `ApiTokenPermission` y `require_token_permission`, que es otro catalogo.
 No se unen los dos catalogos: un token es una integracion con permisos de integracion (`registrations:create`), no una persona de la org.
 Crear o editar un token pide `api_tokens:manage`, reservado a ADMIN, asi que un rol propio no puede fabricar un token.
-El chequeo "un token no puede tener mas que su creador" no hace falta mientras el permiso sea solo de ADMIN; queda fuera de alcance.
+
+El spec de permisos de tokens (`docs/superpowers/specs/2026-12-22-api-token-scopes-design.md`, secciones 7 y 8) une los dos catalogos con un puente, `creator_needs`: por cada `ApiTokenPermission`, los `OrgPermission` que necesita quien lo da.
+Con ese puente entra el tope del creador: un token nunca tiene mas que quien lo crea o lo edita (su 8.1, regla 3).
+En v1 se cumple siempre, porque solo ADMIN gestiona tokens, pero queda escrito y testeado.
+El orden de entrega es el de su 7.3: primero los PR 1 y 2 de este spec, despues los de tokens.
+Por eso el PR 2 deja la resolucion del acceso en una funcion plana, `resolve_org_access(session, user, org_id) -> OrgAccess`, que `get_org_access` envuelve: `require_org_access` de tokens la llama sin pasar por la cadena JWT, y su lado usuario nace como `OrgPermission | None`.
 
 ### 7.3 Notificaciones push
 
@@ -603,7 +609,7 @@ Orden de deploy: cada PR de backend se deploya antes del PR de Velvet que lo usa
 - Permisos de lectura configurables: la base de miembro de 3.1 es fija.
 - Separar ver contacto de editar contacto.
 - Roles globales (`PossibleRoles`, `/staff/*`): no cambian.
-- Roles para API tokens o limitar un token a los permisos de su creador.
+- Roles para API tokens. Limitar un token a los permisos de su creador lo cubre el spec de permisos de tokens (7.2).
 - Colores, iconos y orden manual de roles.
 - Una columna `target_user_id` en `event_log`.
 - Borrar el `role` legado de la API, y el aviso de version nueva en Velvet que haria falta antes.
