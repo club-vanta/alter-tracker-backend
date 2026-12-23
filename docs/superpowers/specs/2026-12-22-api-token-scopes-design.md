@@ -3,6 +3,7 @@
 Fecha: 2026-12-22. Estado: diseno, sin implementar.
 Repos: `alter-tracker-backend` (este) y `velvet`.
 Relacionado: `docs/superpowers/specs/2026-12-20-org-custom-roles-design.md` (rama de roles, PR #47, borrador). En este documento se lo llama "el spec de roles".
+El PR 1 de roles ya esta abierto (backend PR #52, rama `feat/org-roles-catalog`): trae la migracion `0035_org_roles`, el catalogo `OrgPermission` en `app/core/permissions.py` y mueve los helpers de admins de `app/services/org_admins.py` a `app/services/org_roles.py`. Las referencias a esos archivos de este spec valen para `main` en `df7fdf4`; donde el PR #52 las cambia, se dice.
 
 ## 1. Objetivo
 
@@ -56,7 +57,7 @@ Todo sale del codigo de `main` en `df7fdf4`. Las lineas son la del decorador de 
 | `get_site_admin` | `app/core/deps.py:86` | rol global SITE_ADMIN |
 | `get_org_member` | `app/core/deps.py:98` | fila en `user_organizations`, o SITE_ADMIN |
 | `get_org_admin` | `app/core/deps.py:127` | `role == ADMIN` (`:153`), o SITE_ADMIN |
-| `is_org_admin`, `can_see_contact` | `app/core/deps.py:162`, `:167` | hoy son lo mismo (`app/services/org_admins.py:31`) |
+| `is_org_admin`, `can_see_contact` | `app/core/deps.py:162`, `:167` | hoy son lo mismo (`app/services/org_admins.py:31`; con el PR #52, `is_org_admin` en `app/services/org_roles.py:85`) |
 | `get_token_principal` | `app/core/deps.py:175` | token valido; registra el uso y hace commit (`app/services/api_tokens.py:91-104`) |
 | `require_token_permission` | `app/core/deps.py:201` | el token tiene el permiso |
 | `contact_scope` | `app/core/contact.py:31` | depende de `get_approved_user`: con un token responde 401 |
@@ -179,7 +180,7 @@ El nivel es `read` o `edit`, y un nivel extra, `create`, solo para `registration
 El enum sigue llamandose `ApiTokenPermission` (`app/models/models.py:115`) y suma valores: asi el schema de `openapi.json` mantiene su nombre y Velvet no renombra tipos.
 Se muda a `app/core/token_permissions.py` junto con su metadata (`TOKEN_PERMISSIONS: dict[ApiTokenPermission, TokenPermissionSpec]`); `app/models/models.py` lo reexporta para no tocar los imports de hoy.
 
-`TokenPermissionSpec` tiene: `resource: TokenResource` (un `StrEnum`), `level: TokenLevel` (`read`, `edit`, `create`), `requires: frozenset[ApiTokenPermission]` y `creator_needs: frozenset[OrgPermission]` (8.2, solo desde que existen los roles).
+`TokenPermissionSpec` tiene: `resource: TokenResource` (un `StrEnum`), `level: TokenLevel` (`read`, `edit`, `create`), `requires: frozenset[ApiTokenPermission]` y `creator_needs: frozenset[OrgPermission]` (8.2), con `OrgPermission` importado de `app/core/permissions.py` (PR 1 de roles, #52). `app/core/token_permissions.py` vive al lado de ese modulo y sigue su forma (`PERMISSIONS: dict[OrgPermission, PermissionSpec]`). Si este trabajo se mergea antes que #52, `creator_needs` no existe todavia y el tope del creador es "ADMIN de la org o SITE_ADMIN" (7.3); #52 lo suma.
 Los textos para humanos viven en Velvet, como en el spec de roles.
 
 ### 4.2 Recursos
@@ -294,7 +295,7 @@ Ver 10.
 
 ### 5.5 Migracion
 
-Una sola, `0035_api_token_scopes.py` (o el numero libre: el spec de roles tambien pide el siguiente).
+Una sola, `0036_api_token_scopes.py`, con `down_revision` en `0035_org_roles` (PR #52 de roles). Si este PR se mergeara antes que #52, toma `0035` y #52 pasa a `0036`: el segundo en mergearse ajusta numero, `down_revision` y su `tests/test_migration_00NN.py`. Los `CHECK` de 5.3 van en migraciones chicas posteriores (`0037` y siguientes, una por PR B y C).
 Agrega las columnas de 5.1 con su default, las de 5.3 con sus FK, y la tabla de 5.4.
 No toca datos: el token de hoy tiene `permissions = {registrations:create}`, que sigue siendo una clave valida, y las columnas nuevas quedan en `NULL` o `{}`, que significa "sin restriccion".
 `downgrade()` borra la tabla, los FK y las columnas en orden inverso. Dos cosas se perderian sin aviso: un token con claves nuevas deja esas claves en el array, y el codigo viejo valida `list[ApiTokenPermission]` al serializar (`app/schemas/api_tokens.py:42`) y daria 500 en `GET api-tokens`; y borrar `not_before`, `ip_in` e `ip_not_in` deja sin restriccion a un token que la tenia. Por eso `downgrade()` primero falla con un mensaje si algun token no borrado tiene una clave distinta de `registrations:create`, un `not_before`, un filtro de IP, o si alguna columna `*_token_id` de 5.3 tiene datos (borrarlas perderia quien hizo esas acciones, que quedan en `event_log.actor_token_id` igual), y el runbook dice como borrarlos antes (deshabilitar no alcanza: un token deshabilitado sigue en `GET api-tokens`, `app/routers/api_tokens.py:137-139`, y el codigo viejo daria 500 al serializarlo).
@@ -721,7 +722,7 @@ El PR B corrige tambien dos textos que dejan de ser ciertos: "Un API token no pa
 - El PR A tiene la migracion de columnas y tablas (los `CHECK` van aparte, 5.3). Las columnas `*_token_id` no se escriben hasta el PR que abre su ruta.
 - Velvet necesita `generate:api` despues de A (campos nuevos en `ApiToken`) y despues de B y C (`checked_in_by` y los demas nullable): un `openapi.json` viejo rompe el PR de Velvet (leccion de reviews).
 - Rollback de B, C o D: los tokens con permisos nuevos dejan de servir en esas rutas (401), pero las filas que escribio un token quedan con `*_token_id`. El codigo viejo, al deshacer un check-in o un pago, limpia solo la columna de usuario (`app/routers/meetups.py:856`, `:1147`) y deja el token; el siguiente check-in de una persona escribiria las dos, y el `CHECK` daria `IntegrityError` (500 en la puerta). Por eso el rollback de B o C empieza con el `downgrade` de su migracion chica (saca sus `CHECK`) con la imagen nueva, y el runbook suma un script de `scripts/` que limpia `checked_in_by_token_id` donde `has_arrived` es falso y `paid_by_token_id` donde `has_paid` es falso. D no agrega `CHECK`. Rollback de A: hace falta el downgrade con la imagen nueva, que falla si hay tokens con claves nuevas o con restricciones (5.5): el runbook dice borrarlos antes (5.5).
-- Orden con los PR de roles: ver 7.3. Numero de migracion: la que se mergea segunda toma el siguiente numero libre y ajusta `down_revision`.
+- Orden con los PR de roles: ver 7.3. Numero de migracion: 5.5 (`0036` despues de `0035_org_roles`). Si el PR B de roles (o cualquier otro) agrega migraciones en el medio, el que se mergea segundo toma el siguiente numero libre y ajusta `down_revision`.
 
 ## 18. Decisiones que el owner tiene que confirmar
 
