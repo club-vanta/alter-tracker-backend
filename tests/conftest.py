@@ -22,6 +22,11 @@ import os
 # This must run before app.core.database is imported: it caches the settings.
 os.environ["VAPID_PUBLIC_KEY"] = ""
 os.environ["VAPID_PRIVATE_KEY"] = ""
+# The same for the API token settings: a dev .env must not change the IP filter or the quotas.
+os.environ["CLIENT_IP_HEADER"] = ""
+os.environ["API_TOKEN_RATE_GENERAL"] = "1200"
+os.environ["API_TOKEN_RATE_EXTERNAL"] = "30"
+os.environ["API_TOKEN_RATE_VERIFY"] = "30"
 
 import uuid
 from datetime import UTC, datetime
@@ -464,6 +469,9 @@ def make_api_token(
     permissions: tuple[str, ...] = ("registrations:create",),
     status: str = "active",
     expires_at: datetime | None = None,
+    not_before: datetime | None = None,
+    ip_in: tuple[str, ...] = (),
+    ip_not_in: tuple[str, ...] = (),
     name: str = "Test token",
 ) -> tuple[OrgApiToken, str]:
     """Helper to create an API token of org; returns the row and its secret."""
@@ -475,6 +483,9 @@ def make_api_token(
         permissions=list(permissions),
         status=status,
         expires_at=expires_at,
+        not_before=not_before,
+        ip_in=list(ip_in),
+        ip_not_in=list(ip_not_in),
         secret_hash=hash_secret(secret),
         created_by_id=created_by.id,
     )

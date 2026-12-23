@@ -73,6 +73,10 @@ Server runs at http://localhost:8000/docs
 | `MAZMO_BASE_URL`              | No       | `https://api.mazmo.net`     | Mazmo API base URL                                                                                                                 |
 | `MAZMO_USER_BATCH_SIZE`       | No       | `30`                        | Max user IDs per Mazmo request                                                                                                     |
 | `MAZMO_REQUEST_TIMEOUT`       | No       | `15.0`                      | Mazmo API timeout in seconds                                                                                                       |
+| `CLIENT_IP_HEADER`            | No       | -                           | Header with the client IP, for the IP filter of API tokens. `CF-Connecting-IP` in production (set in `docker-compose.yml`). Unset means the TCP peer; unset with `JSON_LOGS=true`, tokens with an IP filter are rejected |
+| `API_TOKEN_RATE_GENERAL`      | No       | `1200`                      | Requests per API token every 5 minutes                                                                                             |
+| `API_TOKEN_RATE_EXTERNAL`     | No       | `30`                        | Units per API token every 5 minutes on routes that call Mazmo, weather or geocoding                                                |
+| `API_TOKEN_RATE_VERIFY`       | No       | `30`                        | Calls to `GET /api-tokens/verify` per API token every 5 minutes                                                                    |
 
 > \* Required at deploy time only (`seed-admin` / docker-compose), not by the
 > running API. In production, `deploy.sh` sets these automatically from OCI
