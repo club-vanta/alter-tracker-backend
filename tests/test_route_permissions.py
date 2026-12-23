@@ -239,6 +239,7 @@ CALLS: list[Call] = [
     ),
     # -- API tokens --
     Call("GET", T, "/organizations/{org}/api-tokens", Rule.ADMIN),
+    Call("GET", T + "/catalog", "/organizations/{org}/api-tokens/catalog", Rule.ADMIN),
     Call(
         "POST",
         T,
@@ -333,6 +334,7 @@ EXPECTED_STATUSES: list[tuple[int, int, int, int]] = [
     (403, 200, 403, 200),  # GET /stats/weather
     (403, 422, 403, 422),  # GET /stats/segment
     (403, 200, 403, 200),  # GET /api-tokens
+    (403, 200, 403, 200),  # GET /api-tokens/catalog
     (403, 201, 403, 201),  # POST /api-tokens
     (403, 200, 403, 200),  # PATCH /api-tokens/{token}
     (403, 200, 403, 200),  # POST /api-tokens/{token}/roll

@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.core.config import get_settings
+from app.core.deps import warn_if_client_ip_unknown
 from app.core.logging import setup_logging
 from app.jobs.push_dispatcher import start_push_dispatcher, stop_push_dispatcher
 from app.middleware import RequestContextMiddleware
@@ -50,6 +51,7 @@ async def lifespan(app: FastAPI):
         summary="Prometheus metrics",
         response_description="Returns the metrics collected by Prometheus instrumentator",
     )
+    warn_if_client_ip_unknown(settings)
     # Web push: only starts with a valid VAPID configuration, which the tests do not have.
     push_dispatcher = start_push_dispatcher(get_vapid_config())
     yield

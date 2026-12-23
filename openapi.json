@@ -12535,7 +12535,7 @@
           "api-tokens"
         ],
         "summary": "Create an API token of the organization",
-        "description": "Create a token with the given permissions and optional expiry.\n\nThe response carries the secret: the only time it is shown. Only its\nSHA-256 is stored. Writes EventLog(API_TOKEN_CREATED) in the same commit.",
+        "description": "Create a token with the given permissions, optional validity window and optional IP filter.\n\nThe response carries the secret: the only time it is shown. Only its SHA-256 is stored.\n422 if the permissions or restrictions break a rule, 403 if the caller cannot grant a\npermission, 409 past the token limit of the org. Writes EventLog(API_TOKEN_CREATED) in\nthe same commit.",
         "operationId": "create_api_token_organizations__org_id__api_tokens_post",
         "security": [
           {
@@ -12570,6 +12570,23 @@
                       "registrations:create"
                     ]
                   }
+                },
+                "door_app": {
+                  "summary": "A door app: expiry and a fixed IP",
+                  "value": {
+                    "name": "Puerta Alter",
+                    "permissions": [
+                      "meetups:read",
+                      "rsvps:edit"
+                    ],
+                    "expires_at": "2027-03-01T00:00:00Z",
+                    "ip_filter": {
+                      "in": [
+                        "203.0.113.7/32"
+                      ],
+                      "not_in": []
+                    }
+                  }
                 }
               }
             }
@@ -12593,6 +12610,10 @@
                         "registrations:create"
                       ],
                       "status": "active",
+                      "ip_filter": {
+                        "in": [],
+                        "not_in": []
+                      },
                       "created_at": "2024-03-20T18:30:00Z",
                       "created_by_id": 1,
                       "last_used_at": "2024-03-23T19:00:00Z",
@@ -12640,6 +12661,12 @@
                     "value": {
                       "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
+                  },
+                  "creator_cap": {
+                    "summary": "The caller lacks what a permission needs",
+                    "value": {
+                      "detail": "Cannot grant 'events:read': you lack 'events:view_all' in organization c3d4e5f6-a7b8-9012-cdef-123456789012. Ask an organization admin to create this token."
+                    }
                   }
                 }
               }
@@ -12654,6 +12681,21 @@
                     "summary": "Organization UUID does not exist",
                     "value": {
                       "detail": "Organization c3d4e5f6-a7b8-9012-cdef-123456789012 not found."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Token limit of the organization",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_limit": {
+                    "summary": "The organization already has 50 tokens",
+                    "value": {
+                      "detail": "Cannot create API token: organization c3d4e5f6-a7b8-9012-cdef-123456789012 already has 50 tokens, the most it can have (50). Delete a token it no longer uses first."
                     }
                   }
                 }
@@ -12677,6 +12719,48 @@
                           ],
                           "msg": "Field required",
                           "input": {}
+                        }
+                      ]
+                    }
+                  },
+                  "missing_requires": {
+                    "summary": "A permission without what it requires",
+                    "value": {
+                      "detail": "Cannot create API token: 'payments:edit' requires 'rsvps:read'. Add it, or remove 'payments:edit'."
+                    }
+                  },
+                  "contact_without_expiry": {
+                    "summary": "Contact permissions without an expiry",
+                    "value": {
+                      "detail": "Cannot create API token: a token with contact:read or contact:edit must expire within 365 days (by 2025-03-20T00:00Z). Set expires_at, or remove the contact permissions."
+                    }
+                  },
+                  "registrations_create_combined": {
+                    "summary": "registrations:create with other permissions",
+                    "value": {
+                      "detail": "Cannot create API token: 'registrations:create' cannot be combined with other permissions. Create a separate token for the website's form."
+                    }
+                  },
+                  "window_backwards": {
+                    "summary": "not_before after expires_at",
+                    "value": {
+                      "detail": "Cannot create API token: not_before (2027-03-01T00:00Z) must be before expires_at (2027-01-01T00:00Z). Move one of them."
+                    }
+                  },
+                  "ip_range_host_bits": {
+                    "summary": "A range with host bits set",
+                    "value": {
+                      "detail": [
+                        {
+                          "type": "value_error",
+                          "loc": [
+                            "body",
+                            "ip_filter",
+                            "in",
+                            0
+                          ],
+                          "msg": "Value error, '10.0.0.5/24' has host bits set: use 10.0.0.0/24",
+                          "input": "10.0.0.5/24"
                         }
                       ]
                     }
@@ -12734,6 +12818,10 @@
                           "registrations:create"
                         ],
                         "status": "active",
+                        "ip_filter": {
+                          "in": [],
+                          "not_in": []
+                        },
                         "created_at": "2024-03-20T18:30:00Z",
                         "created_by_id": 1,
                         "last_used_at": "2024-03-23T19:00:00Z"
@@ -12799,13 +12887,161 @@
         }
       }
     },
+    "/organizations/{org_id}/api-tokens/catalog": {
+      "get": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "List the API token permission catalog, templates and limits",
+        "description": "What the create and edit forms offer: every permission in catalog order with what it implies\nand requires, the templates and the limits. grantable is false for a permission the caller\ncannot give (the creator cap); today ADMIN and SITE_ADMIN can give every one.",
+        "operationId": "get_api_token_catalog_organizations__org_id__api_tokens_catalog_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The catalog, in the order of the grid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenCatalog"
+                },
+                "examples": {
+                  "catalog": {
+                    "summary": "Two permissions, one template",
+                    "value": {
+                      "permissions": [
+                        {
+                          "key": "guests:read",
+                          "resource": "guests",
+                          "level": "read",
+                          "implies": [],
+                          "requires": [],
+                          "grantable": true
+                        },
+                        {
+                          "key": "guests:edit",
+                          "resource": "guests",
+                          "level": "edit",
+                          "implies": [
+                            "guests:read"
+                          ],
+                          "requires": [],
+                          "grantable": true
+                        }
+                      ],
+                      "templates": [
+                        {
+                          "key": "door_app",
+                          "permissions": [
+                            "meetups:read",
+                            "rsvps:edit",
+                            "guests:read",
+                            "bans:read"
+                          ]
+                        }
+                      ],
+                      "limits": {
+                        "max_ip_entries": 20,
+                        "contact_max_days": 365
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or missing credentials",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_token": {
+                    "summary": "No token provided",
+                    "value": {
+                      "detail": "Not authenticated"
+                    }
+                  },
+                  "invalid_token": {
+                    "summary": "Invalid or expired JWT",
+                    "value": {
+                      "detail": "Could not validate credentials"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member, or the role lacks the permission",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Organization not found",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "org_not_found": {
+                    "summary": "Organization UUID does not exist",
+                    "value": {
+                      "detail": "Organization c3d4e5f6-a7b8-9012-cdef-123456789012 not found."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/organizations/{org_id}/api-tokens/{token_id}/roll": {
       "post": {
         "tags": [
           "api-tokens"
         ],
         "summary": "Roll an API token's secret, with a grace period for the old one",
-        "description": "Give the token a new secret, same permissions.\n\nThe current secret keeps working for grace_seconds (0 kills it at once).\nOnly one previous secret is kept: rolling again during a grace period\nkills the oldest one at once. Writes EventLog(API_TOKEN_ROLLED).",
+        "description": "Give the token a new secret, same permissions and restrictions.\n\nThe current secret keeps working for grace_seconds (0 kills it at once).\nOnly one previous secret is kept: rolling again during a grace period\nkills the oldest one at once. Writes EventLog(API_TOKEN_ROLLED).",
         "operationId": "roll_api_token_organizations__org_id__api_tokens__token_id__roll_post",
         "security": [
           {
@@ -12876,6 +13112,10 @@
                         "registrations:create"
                       ],
                       "status": "active",
+                      "ip_filter": {
+                        "in": [],
+                        "not_in": []
+                      },
                       "created_at": "2024-03-20T18:30:00Z",
                       "created_by_id": 1,
                       "last_used_at": "2024-03-23T19:00:00Z",
@@ -12923,6 +13163,12 @@
                     "summary": "Not a member of the organization",
                     "value": {
                       "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
+                    }
+                  },
+                  "creator_cap": {
+                    "summary": "The caller lacks what a permission needs",
+                    "value": {
+                      "detail": "Cannot grant 'events:read': you lack 'events:view_all' in organization c3d4e5f6-a7b8-9012-cdef-123456789012. Ask an organization admin to create this token."
                     }
                   }
                 }
@@ -12977,8 +13223,8 @@
         "tags": [
           "api-tokens"
         ],
-        "summary": "Rename, disable or enable an API token, or change its expiry",
-        "description": "Change only the fields sent. name and status cannot be null; expires_at\nnull removes the expiry. Writes EventLog(API_TOKEN_UPDATED) naming the\nfields that really changed, if any did.",
+        "summary": "Change an API token: name, status, permissions, validity window or IP filter",
+        "description": "Change only the fields sent. permissions is the whole new list; ip_filter replaces both\nlists; expires_at and not_before null remove them. The rules are checked on the token as\nit would be stored. Writes EventLog(API_TOKEN_UPDATED) naming what really changed, if anything did.",
         "operationId": "update_api_token_organizations__org_id__api_tokens__token_id__patch",
         "security": [
           {
@@ -13030,6 +13276,38 @@
                 "no_expiry": {
                   "summary": "Remove the expiry",
                   "value": {}
+                },
+                "permissions": {
+                  "summary": "Replace the permissions (the whole new list)",
+                  "value": {
+                    "permissions": [
+                      "meetups:read",
+                      "rsvps:edit",
+                      "bans:read"
+                    ]
+                  }
+                },
+                "ip_filter": {
+                  "summary": "Allow one network, block one address in it",
+                  "value": {
+                    "ip_filter": {
+                      "in": [
+                        "203.0.113.0/24"
+                      ],
+                      "not_in": [
+                        "203.0.113.99/32"
+                      ]
+                    }
+                  }
+                },
+                "remove_ip_filter": {
+                  "summary": "Remove the IP filter",
+                  "value": {
+                    "ip_filter": {
+                      "in": [],
+                      "not_in": []
+                    }
+                  }
                 }
               }
             }
@@ -13053,6 +13331,10 @@
                         "registrations:create"
                       ],
                       "status": "disabled",
+                      "ip_filter": {
+                        "in": [],
+                        "not_in": []
+                      },
                       "created_at": "2024-03-20T18:30:00Z",
                       "created_by_id": 1,
                       "last_used_at": "2024-03-23T19:00:00Z"
@@ -13099,6 +13381,12 @@
                     "value": {
                       "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
+                  },
+                  "creator_cap": {
+                    "summary": "The caller lacks what a permission needs",
+                    "value": {
+                      "detail": "Cannot grant 'events:read': you lack 'events:view_all' in organization c3d4e5f6-a7b8-9012-cdef-123456789012. Ask an organization admin to create this token."
+                    }
                   }
                 }
               }
@@ -13136,6 +13424,48 @@
                           ],
                           "msg": "Field required",
                           "input": {}
+                        }
+                      ]
+                    }
+                  },
+                  "missing_requires": {
+                    "summary": "A permission without what it requires",
+                    "value": {
+                      "detail": "Cannot create API token: 'payments:edit' requires 'rsvps:read'. Add it, or remove 'payments:edit'."
+                    }
+                  },
+                  "contact_without_expiry": {
+                    "summary": "Contact permissions without an expiry",
+                    "value": {
+                      "detail": "Cannot create API token: a token with contact:read or contact:edit must expire within 365 days (by 2025-03-20T00:00Z). Set expires_at, or remove the contact permissions."
+                    }
+                  },
+                  "registrations_create_combined": {
+                    "summary": "registrations:create with other permissions",
+                    "value": {
+                      "detail": "Cannot create API token: 'registrations:create' cannot be combined with other permissions. Create a separate token for the website's form."
+                    }
+                  },
+                  "window_backwards": {
+                    "summary": "not_before after expires_at",
+                    "value": {
+                      "detail": "Cannot create API token: not_before (2027-03-01T00:00Z) must be before expires_at (2027-01-01T00:00Z). Move one of them."
+                    }
+                  },
+                  "ip_range_host_bits": {
+                    "summary": "A range with host bits set",
+                    "value": {
+                      "detail": [
+                        {
+                          "type": "value_error",
+                          "loc": [
+                            "body",
+                            "ip_filter",
+                            "in",
+                            0
+                          ],
+                          "msg": "Value error, '10.0.0.5/24' has host bits set: use 10.0.0.0/24",
+                          "input": "10.0.0.5/24"
                         }
                       ]
                     }
@@ -13260,7 +13590,7 @@
           "api-tokens"
         ],
         "summary": "Check that the calling API token is valid",
-        "description": "Answer 200 if the Authorization: Bearer API token is valid, 401 if not.\n\nSays nothing else about the token or its org: the Worker uses it only to\ncheck its own configuration.",
+        "description": "Answer 200 if the Authorization: Bearer API token is valid and inside its validity\nwindow, 401 if not, 429 over its own verify quota. Like Cloudflare's, it ignores the\ntoken's IP filter, and it does not record a use (last_used_at).\n\nSays nothing else about the token or its org: the Worker uses it only to\ncheck its own configuration.",
         "operationId": "verify_api_token_api_tokens_verify_get",
         "responses": {
           "200": {
@@ -13287,9 +13617,24 @@
               "application/json": {
                 "examples": {
                   "invalid_api_token": {
-                    "summary": "The token is missing, unknown, disabled, deleted or expired",
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
                     "value": {
                       "detail": "Could not validate API token"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the verify quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 30 units of its 'verify' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -14126,7 +14471,7 @@
               "application/json": {
                 "examples": {
                   "invalid_api_token": {
-                    "summary": "The token is missing, unknown, disabled, deleted or expired",
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
                     "value": {
                       "detail": "Could not validate API token"
                     }
@@ -14136,14 +14481,20 @@
             }
           },
           "403": {
-            "description": "Token without permission",
+            "description": "The API token cannot do this",
             "content": {
               "application/json": {
                 "examples": {
-                  "missing_permission": {
-                    "summary": "The token lacks registrations:create",
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
                     "value": {
-                      "detail": "This API token lacks the 'registrations:create' permission."
+                      "detail": "Cannot call 'Request to go to the next open alter (website form)': this API token lacks the 'registrations:create' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -14159,6 +14510,21 @@
                     "summary": "The alter changed, started or was finalized",
                     "value": {
                       "detail": "registration_closed"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -15293,6 +15659,18 @@
           "status": {
             "$ref": "#/components/schemas/ApiTokenStatus"
           },
+          "not_before": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Before"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -15304,6 +15682,9 @@
               }
             ],
             "title": "Expires At"
+          },
+          "ip_filter": {
+            "$ref": "#/components/schemas/ApiTokenIpFilter"
           },
           "created_at": {
             "type": "string",
@@ -15345,7 +15726,9 @@
           "name",
           "permissions",
           "status",
+          "not_before",
           "expires_at",
+          "ip_filter",
           "created_at",
           "created_by_id",
           "last_used_at",
@@ -15353,6 +15736,35 @@
         ],
         "title": "ApiToken",
         "description": "An org API token as admins see it: never the secret."
+      },
+      "ApiTokenCatalog": {
+        "properties": {
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenPermissionInfo"
+            },
+            "type": "array",
+            "title": "Permissions"
+          },
+          "templates": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenTemplate"
+            },
+            "type": "array",
+            "title": "Templates"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/ApiTokenLimits"
+          }
+        },
+        "type": "object",
+        "required": [
+          "permissions",
+          "templates",
+          "limits"
+        ],
+        "title": "ApiTokenCatalog",
+        "description": "What the create and edit forms offer: every key in catalog order, the templates and the limits."
       },
       "ApiTokenCreateRequest": {
         "properties": {
@@ -15371,6 +15783,18 @@
             "minItems": 1,
             "title": "Permissions"
           },
+          "not_before": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Before"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -15382,6 +15806,16 @@
               }
             ],
             "title": "Expires At"
+          },
+          "ip_filter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApiTokenIpFilterRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -15413,6 +15847,18 @@
           "status": {
             "$ref": "#/components/schemas/ApiTokenStatus"
           },
+          "not_before": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Not Before"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -15424,6 +15870,9 @@
               }
             ],
             "title": "Expires At"
+          },
+          "ip_filter": {
+            "$ref": "#/components/schemas/ApiTokenIpFilter"
           },
           "created_at": {
             "type": "string",
@@ -15469,7 +15918,9 @@
           "name",
           "permissions",
           "status",
+          "not_before",
           "expires_at",
+          "ip_filter",
           "created_at",
           "created_by_id",
           "last_used_at",
@@ -15479,13 +15930,150 @@
         "title": "ApiTokenCreated",
         "description": "A token just created or rolled, with its secret. Shown once: store it now."
       },
+      "ApiTokenIpFilter": {
+        "properties": {
+          "in": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "In"
+          },
+          "not_in": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Not In"
+          }
+        },
+        "type": "object",
+        "required": [
+          "in",
+          "not_in"
+        ],
+        "title": "ApiTokenIpFilter",
+        "description": "The IP filter of a token, like Cloudflare's: in empty allows any IP; not_in always wins.\n\n`in` is a Python keyword, so the field is in_ with the alias \"in\" on both sides."
+      },
+      "ApiTokenIpFilterRequest": {
+        "properties": {
+          "in": {
+            "items": {
+              "type": "string",
+              "maxLength": 49,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "In"
+          },
+          "not_in": {
+            "items": {
+              "type": "string",
+              "maxLength": 49,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Not In"
+          }
+        },
+        "type": "object",
+        "required": [
+          "in",
+          "not_in"
+        ],
+        "title": "ApiTokenIpFilterRequest",
+        "description": "An IP filter as sent: CIDR ranges (a single IP as /32 or /128), at most MAX_IP_ENTRIES per list."
+      },
+      "ApiTokenLimits": {
+        "properties": {
+          "max_ip_entries": {
+            "type": "integer",
+            "title": "Max Ip Entries"
+          },
+          "contact_max_days": {
+            "type": "integer",
+            "title": "Contact Max Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "max_ip_entries",
+          "contact_max_days"
+        ],
+        "title": "ApiTokenLimits"
+      },
       "ApiTokenPermission": {
         "type": "string",
         "enum": [
-          "registrations:create"
+          "organization:read",
+          "meetups:read",
+          "meetups:edit",
+          "rsvps:read",
+          "rsvps:edit",
+          "payments:edit",
+          "guests:read",
+          "guests:edit",
+          "merges:edit",
+          "contact:read",
+          "contact:edit",
+          "bans:read",
+          "bans:edit",
+          "registrations:read",
+          "registrations:edit",
+          "registrations:create",
+          "events:read",
+          "stats:read",
+          "weather:read",
+          "weather:edit",
+          "sync:edit",
+          "members:read"
         ],
         "title": "ApiTokenPermission",
-        "description": "What an org API token may do. One permission per real integration need."
+        "description": "What an org API token may do, as resource:level. The order is the order of the catalog."
+      },
+      "ApiTokenPermissionInfo": {
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/ApiTokenPermission"
+          },
+          "resource": {
+            "$ref": "#/components/schemas/TokenResource"
+          },
+          "level": {
+            "$ref": "#/components/schemas/TokenLevel"
+          },
+          "implies": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenPermission"
+            },
+            "type": "array",
+            "title": "Implies"
+          },
+          "requires": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenPermission"
+            },
+            "type": "array",
+            "title": "Requires"
+          },
+          "grantable": {
+            "type": "boolean",
+            "title": "Grantable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "resource",
+          "level",
+          "implies",
+          "requires",
+          "grantable"
+        ],
+        "title": "ApiTokenPermissionInfo",
+        "description": "One key of the catalog, with its rules. grantable: the caller may give it (the creator cap)."
       },
       "ApiTokenRollRequest": {
         "properties": {
@@ -15513,36 +16101,64 @@
         "title": "ApiTokenStatus",
         "description": "Lifecycle of an org API token. DELETED is logical: the row stays for the audit trail."
       },
+      "ApiTokenTemplate": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenPermission"
+            },
+            "type": "array",
+            "title": "Permissions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "permissions"
+        ],
+        "title": "ApiTokenTemplate",
+        "description": "A starting point for the create form. Velvet holds its name and description."
+      },
       "ApiTokenUpdateRequest": {
         "properties": {
           "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 100,
-                "minLength": 1,
-                "pattern": "^\\S(.*\\S)?$"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^\\S(.*\\S)?$",
             "title": "Name"
           },
           "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "disabled"
+            ],
+            "title": "Status"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenPermission"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Permissions"
+          },
+          "not_before": {
             "anyOf": [
               {
                 "type": "string",
-                "enum": [
-                  "active",
-                  "disabled"
-                ]
+                "format": "date-time"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Status"
+            "title": "Not Before"
           },
           "expires_at": {
             "anyOf": [
@@ -15555,11 +16171,15 @@
               }
             ],
             "title": "Expires At"
+          },
+          "ip_filter": {
+            "$ref": "#/components/schemas/ApiTokenIpFilterRequest",
+            "title": "Ip Filter"
           }
         },
         "type": "object",
         "title": "ApiTokenUpdateRequest",
-        "description": "Body of PATCH .../api-tokens/{token_id}: partial, by model_fields_set.\n\nstatus can only toggle between active and disabled; deleting is DELETE.\nexpires_at sent as null removes the expiry."
+        "description": "Body of PATCH .../api-tokens/{token_id}: partial, by model_fields_set.\n\nstatus can only toggle between active and disabled; deleting is DELETE.\nexpires_at and not_before sent as null remove them. name, status,\npermissions and ip_filter cannot be null (422): to remove the IP filter,\nsend {\"in\": [], \"not_in\": []}. permissions is the whole new list."
       },
       "ApiTokenVerifyResponse": {
         "properties": {
@@ -20611,6 +21231,37 @@
         "title": "TemperatureBandRowPublic",
         "description": "Meetups whose average temperature falls in one band. avg_attended is the mean\nattended per event; no_show_rate is pooled over the band (all no-shows over\nall expected guests, not an average of rates). Both are null for an empty band."
       },
+      "TokenLevel": {
+        "type": "string",
+        "enum": [
+          "read",
+          "edit",
+          "create"
+        ],
+        "title": "TokenLevel",
+        "description": "read views; edit changes and includes read; create is only the website's registration form."
+      },
+      "TokenResource": {
+        "type": "string",
+        "enum": [
+          "organization",
+          "meetups",
+          "rsvps",
+          "payments",
+          "guests",
+          "merges",
+          "contact",
+          "bans",
+          "registrations",
+          "events",
+          "stats",
+          "weather",
+          "sync",
+          "members"
+        ],
+        "title": "TokenResource",
+        "description": "What a token permission is about: always inside the token's own organization."
+      },
       "TokenResponse": {
         "properties": {
           "access_token": {
@@ -21224,6 +21875,7 @@
       },
       "ApiToken": {
         "type": "http",
+        "description": "API token of the organization (vnt_...). Each route says which permission it needs.",
         "scheme": "bearer"
       }
     }

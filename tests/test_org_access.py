@@ -274,6 +274,7 @@ ROUTE_PERMISSIONS: dict[tuple[str, str], OrgPermission | str | None] = {
         )
     },
     ("GET", T): P.API_TOKENS_MANAGE,
+    ("GET", T + "/catalog"): P.API_TOKENS_MANAGE,
     ("POST", T): P.API_TOKENS_MANAGE,
     ("PATCH", T + "/{token_id:uuid}"): P.API_TOKENS_MANAGE,
     ("DELETE", T + "/{token_id:uuid}"): P.API_TOKENS_MANAGE,

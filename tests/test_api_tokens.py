@@ -73,7 +73,7 @@ def test_create_requires_org_admin(client: TestClient, org_staff_headers: dict, 
     [
         {"expires_at": (datetime.now(UTC) - timedelta(days=1)).isoformat()},
         {"permissions": []},
-        {"permissions": ["guests:read"]},
+        {"permissions": ["guests:write"]},
         {"permissions": ["registrations:create", "registrations:create"]},
         {"name": ""},
         {"name": " padded "},

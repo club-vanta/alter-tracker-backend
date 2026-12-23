@@ -128,6 +128,28 @@ class Settings(BaseSettings):
             return None
         return value
 
+    # -- API tokens ------------------------------------------------------------------
+
+    # Request header that carries the client IP, for the IP filter of API tokens.
+    # Production sets CF-Connecting-IP (docker-compose.yml): the only way in is the
+    # Cloudflare Tunnel, so request.client.host is always the cloudflared container.
+    # Unset (dev and tests) means request.client.host; unset with json_logs (production)
+    # makes every token with an IP filter fail closed.
+    client_ip_header: str | None = None
+
+    # Quotas of each API token, in units per fixed 5-minute window (token scopes spec 10).
+    api_token_rate_general: int = 1200
+    api_token_rate_external: int = 30
+    api_token_rate_verify: int = 30
+
+    @field_validator("client_ip_header", mode="before")
+    @classmethod
+    def _blank_header_is_none(cls, value: object) -> object:
+        """docker compose passes "" when the variable is empty: that means not set."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     # A regex of the allowed domains
     allowed_domains_regex: str = ALLOWED_DOMAINS_REGEX
 

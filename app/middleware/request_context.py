@@ -17,6 +17,8 @@ import structlog
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.services.api_tokens import RateBucket, RateState, rate_limit_headers
+
 REQUEST_ID_HEADER = "X-Request-ID"
 
 
@@ -59,5 +61,10 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
         # Add request ID to response headers for client-side correlation
         response.headers[REQUEST_ID_HEADER] = request_id
+
+        # The quotas an API token used in this request (app.core.deps). A 429 already carries them.
+        rate_limits: dict[RateBucket, RateState] | None = getattr(request.state, "rate_limits", None)
+        if rate_limits and "Ratelimit" not in response.headers:
+            response.headers.update(rate_limit_headers(rate_limits.values()))
 
         return response

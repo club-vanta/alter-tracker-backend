@@ -10,14 +10,17 @@ import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Request, status
 from fastapi.testclient import TestClient
 from sqlmodel import Session
+from structlog.testing import capture_logs
 
 from app.core.deps import require_token_permission
 from app.models.models import ApiTokenPermission, Organization, OrgApiToken, User
 from app.services.api_tokens import TokenPrincipal, generate_secret, hash_secret, is_well_formed
 from tests.conftest import make_api_token
+
+REGISTRATIONS = "/integrations/registrations"
 
 
 def _verify(client: TestClient, secret: str | None):
@@ -59,11 +62,11 @@ def test_verify_with_active_token_returns_200(
     assert resp.json() == {"status": "active"}
 
 
-@pytest.mark.parametrize("case", ["missing", "malformed", "unknown", "disabled", "deleted", "expired"])
+@pytest.mark.parametrize("case", ["missing", "malformed", "unknown", "disabled", "deleted", "expired", "not_yet"])
 def test_verify_rejects_bad_tokens_with_401(
     client: TestClient, session: Session, org: Organization, admin_user: User, case: str
 ):
-    """WHY: Only an active, unexpired token of a known org authenticates."""
+    """WHY: Only an active token of a known org, inside its validity window, authenticates (verify too, spec 9.2)."""
     secret: str | None
     if case == "missing":
         secret = None
@@ -74,6 +77,10 @@ def test_verify_rejects_bad_tokens_with_401(
     elif case == "expired":
         _, secret = make_api_token(
             session, org=org, created_by=admin_user, expires_at=datetime.now(UTC) - timedelta(minutes=1)
+        )
+    elif case == "not_yet":
+        _, secret = make_api_token(
+            session, org=org, created_by=admin_user, not_before=datetime.now(UTC) + timedelta(minutes=1)
         )
     else:
         _, secret = make_api_token(session, org=org, created_by=admin_user, status=case)
@@ -113,39 +120,67 @@ def test_verify_rejects_previous_secret_after_grace(
     assert _verify(client, previous).status_code == status.HTTP_401_UNAUTHORIZED
 
 
-def test_verify_updates_last_used_at_at_most_once_per_minute(
+def test_registration_updates_last_used_at_at_most_once_per_minute(
     client: TestClient, session: Session, org: Organization, admin_user: User
 ):
     """WHY: Admins see when a token was last used, without a write on every request."""
     token, secret = make_api_token(session, org=org, created_by=admin_user)
+    headers = {"Authorization": f"Bearer {secret}"}
 
-    _verify(client, secret)
+    client.post(REGISTRATIONS, json={}, headers=headers)
     session.refresh(token)
     first = token.last_used_at
     assert first is not None
 
-    _verify(client, secret)
+    client.post(REGISTRATIONS, json={}, headers=headers)
     session.refresh(token)
     assert token.last_used_at == first
 
     token.last_used_at = datetime.now(UTC) - timedelta(minutes=2)
     session.add(token)
     session.flush()
-    _verify(client, secret)
+    client.post(REGISTRATIONS, json={}, headers=headers)
     session.refresh(token)
     assert token.last_used_at is not None
     assert token.last_used_at > datetime.now(UTC) - timedelta(minutes=1)
 
 
+def test_verify_leaves_last_used_at_as_it_was(
+    client: TestClient, session: Session, org: Organization, admin_user: User
+):
+    """
+    Verify that GET /api-tokens/verify does not record a use.
+
+    WHY: A leaked secret checked from a blocked IP must not hide its abuse behind a fresh last use (spec 9.3).
+    """
+    token, secret = make_api_token(session, org=org, created_by=admin_user)
+
+    assert _verify(client, secret).status_code == status.HTTP_200_OK
+
+    session.refresh(token)
+    assert token.last_used_at is None
+
+
 def test_require_token_permission_returns_403_without_it(org: Organization):
     """WHY: A token only does what its permissions allow."""
-    check = require_token_permission(ApiTokenPermission.REGISTRATIONS_CREATE)
+    dependency = require_token_permission(ApiTokenPermission.REGISTRATIONS_CREATE)
     principal = TokenPrincipal(token_id=org.id, org_id=org.id, name="No perms", permissions=frozenset())
+    request = Request({"type": "http", "method": "POST", "path": REGISTRATIONS, "headers": [], "query_string": b""})
 
     with pytest.raises(HTTPException) as exc_info:
-        check(principal)
+        dependency.check(request, principal)
 
     assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
+    assert exc_info.value.detail == (
+        f"Cannot call '{REGISTRATIONS}': this API token lacks the 'registrations:create' permission. "
+        "Ask an organization admin to edit the token in the organization's API tokens settings."
+    )
+
+
+def test_require_token_permission_is_one_object_per_permission():
+    """WHY: A cached dependency keeps the request cache and openapi.json stable."""
+    first = require_token_permission(ApiTokenPermission.REGISTRATIONS_CREATE)
+    assert require_token_permission(ApiTokenPermission.REGISTRATIONS_CREATE) is first
 
 
 def test_jwt_routes_reject_api_token(client: TestClient, session: Session, org: Organization, admin_user: User):
@@ -158,3 +193,20 @@ def test_jwt_routes_reject_api_token(client: TestClient, session: Session, org: 
 
     assert guests.status_code == status.HTTP_401_UNAUTHORIZED
     assert meetups.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+def test_verify_warns_about_stored_permissions_without_effect(
+    client: TestClient, session: Session, org: Organization, admin_user: User
+):
+    """
+    Verify that a token with payments:edit but no rsvps:read logs a warning naming the dropped key.
+
+    WHY: A key without its requires grants nothing; the log is how an admin learns the token is wrong.
+    """
+    _, secret = make_api_token(session, org=org, created_by=admin_user, permissions=("payments:edit",))
+
+    with capture_logs() as logs:
+        assert _verify(client, secret).status_code == status.HTTP_200_OK
+
+    dropped = [entry for entry in logs if entry["event"] == "API token permissions without effect, ignored"]
+    assert [entry["permissions"] for entry in dropped] == [["payments:edit"]]

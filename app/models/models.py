@@ -23,6 +23,8 @@ from sqlmodel import Field, Relationship, SQLModel
 if TYPE_CHECKING:
     pass
 
+# Re-exported: the token catalog lives in app.core.token_permissions, old imports stay valid.
+from app.core.token_permissions import ApiTokenPermission as ApiTokenPermission
 from app.domain_types import MazmoUserId
 
 # ── Global role enum (Python validation only, not a Postgres type) ────────────
@@ -118,12 +120,6 @@ class ApiTokenStatus(StrEnum):
     ACTIVE = "active"
     DISABLED = "disabled"
     DELETED = "deleted"
-
-
-class ApiTokenPermission(StrEnum):
-    """What an org API token may do. One permission per real integration need."""
-
-    REGISTRATIONS_CREATE = "registrations:create"
 
 
 class PushLang(StrEnum):
@@ -574,6 +570,18 @@ class MeetupRsvp(SQLModel, table=True):
             name="fk_meetup_rsvps_guest_org",
             ondelete="CASCADE",
         ),
+        # When an API token, not a user, did the check-in or marked the payment (token scopes spec 5.3).
+        # Composite, so the token is one of the RSVP's org. Tokens are deleted logically: no ON DELETE.
+        ForeignKeyConstraint(
+            ["checked_in_by_token_id", "org_id"],
+            ["api_tokens.id", "api_tokens.org_id"],
+            name="fk_meetup_rsvps_checkin_token_org",
+        ),
+        ForeignKeyConstraint(
+            ["paid_by_token_id", "org_id"],
+            ["api_tokens.id", "api_tokens.org_id"],
+            name="fk_meetup_rsvps_paid_token_org",
+        ),
     )
 
     meetup_id: uuid.UUID = Field(primary_key=True)
@@ -595,12 +603,14 @@ class MeetupRsvp(SQLModel, table=True):
     source: str = Field(default=RsvpSource.MAZMO.value, max_length=8)
 
     checked_in_by_id: int | None = Field(default=None, foreign_key="users.id")
+    checked_in_by_token_id: uuid.UUID | None = Field(default=None)
 
     # Payment tracking - only relevant when the parent meetup.requires_payment
     # is True. Set manually by an org admin, never by Mazmo sync.
     has_paid: bool = Field(default=False, index=True)
     paid_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
     paid_by_id: int | None = Field(default=None, foreign_key="users.id")
+    paid_by_token_id: uuid.UUID | None = Field(default=None)
 
     # Guest category for this specific meetup - only relevant for the
     # payment gate. Set manually by an org admin, never by Mazmo sync.
@@ -743,6 +753,12 @@ class OrganizationBan(SQLModel, table=True):
         # Created by migrations 0012 and 0016; declared here so create_all
         # (the test database) has it too.
         UniqueConstraint("org_id", "guest_id", name="uq_organization_bans_org_guest"),
+        # When an API token, not a user, banned (token scopes spec 5.3).
+        ForeignKeyConstraint(
+            ["banned_by_token_id", "org_id"],
+            ["api_tokens.id", "api_tokens.org_id"],
+            name="fk_organization_bans_token_org",
+        ),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -750,6 +766,7 @@ class OrganizationBan(SQLModel, table=True):
     # The composite FK above makes the guest a guest of this org.
     guest_id: uuid.UUID = Field(index=True)
     banned_by_id: int | None = Field(default=None, foreign_key="users.id")
+    banned_by_token_id: uuid.UUID | None = Field(default=None)
     banned_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
     )
@@ -784,12 +801,18 @@ class GuestDisplaynameHistory(SQLModel, table=True):
     """
 
     __tablename__ = "guest_displayname_history"  # type: ignore[assignment]
+    __table_args__ = (
+        ForeignKeyConstraint(["actor_token_id"], ["api_tokens.id"], name="fk_guest_displayname_history_actor_token"),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     guest_id: uuid.UUID = Field(foreign_key="guests.id", index=True, ondelete="CASCADE")
     displayname: str
     source: str = Field(max_length=16)
     actor_id: int | None = Field(default=None, foreign_key="users.id")
+    # When an API token, not a user, made the change (token scopes spec 5.3). A plain FK: the table
+    # has no org_id, and the guest already ties the row to its org.
+    actor_token_id: uuid.UUID | None = Field(default=None)
     recorded_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
     )
@@ -932,6 +955,16 @@ class OrgApiToken(SQLModel, table=True):
     name: str = Field(max_length=100)
     permissions: list[str] = Field(sa_column=Column(ARRAY(String(64)), nullable=False))
     expires_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    # Before this time the token answers 401, like an expired one. NULL: valid since it was created.
+    not_before: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    # IP filter as normalized CIDR text (token scopes spec 9.1). Empty in: any IP; not_in always wins.
+    # server_default in the model too: the test database comes from create_all.
+    ip_in: list[str] = Field(
+        default_factory=list, sa_column=Column(ARRAY(String(49)), nullable=False, server_default="{}")
+    )
+    ip_not_in: list[str] = Field(
+        default_factory=list, sa_column=Column(ARRAY(String(49)), nullable=False, server_default="{}")
+    )
     status: str = Field(default=ApiTokenStatus.ACTIVE.value, max_length=16)
     secret_hash: str = Field(max_length=64)
     prev_secret_hash: str | None = Field(default=None, max_length=64)
@@ -941,6 +974,23 @@ class OrgApiToken(SQLModel, table=True):
         default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
     )
     last_used_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+
+
+class ApiTokenRateWindow(SQLModel, table=True):
+    """
+    How many units of one quota a token used in one fixed 5-minute window (token scopes spec 5.4 and 10).
+
+    Counted in Postgres because the app runs two uvicorn workers. One upsert per request
+    (app.services.api_tokens); windows older than an hour are deleted when a new one starts.
+    """
+
+    __tablename__ = "api_token_rate_windows"  # type: ignore[assignment]
+
+    token_id: uuid.UUID = Field(foreign_key="api_tokens.id", primary_key=True)
+    # "general", "external" or "verify".
+    bucket: str = Field(max_length=16, primary_key=True)
+    window_start: datetime = Field(sa_column=Column(DateTime(timezone=True), primary_key=True))
+    count: int
 
 
 class RegistrationRequest(SQLModel, table=True):
@@ -972,6 +1022,17 @@ class RegistrationRequest(SQLModel, table=True):
             ["api_tokens.id", "api_tokens.org_id"],
             name="fk_registration_requests_token_org",
         ),
+        # When an API token, not a user, decided or marked contacted (token scopes spec 5.3).
+        ForeignKeyConstraint(
+            ["decided_by_token_id", "org_id"],
+            ["api_tokens.id", "api_tokens.org_id"],
+            name="fk_registration_requests_decided_token_org",
+        ),
+        ForeignKeyConstraint(
+            ["contacted_by_token_id", "org_id"],
+            ["api_tokens.id", "api_tokens.org_id"],
+            name="fk_registration_requests_contacted_token_org",
+        ),
         # For the approval signals: earlier requests of the same phone in the org.
         Index("ix_registration_requests_org_phone", "org_id", "phone"),
         # For the push dispatcher: the meetups with requests not yet announced.
@@ -990,9 +1051,11 @@ class RegistrationRequest(SQLModel, table=True):
     status: str = Field(default=RegistrationStatus.PENDING.value, max_length=16)
     guest_id: uuid.UUID | None = Field(default=None)
     decided_by_id: int | None = Field(default=None, foreign_key="users.id")
+    decided_by_token_id: uuid.UUID | None = Field(default=None)
     decided_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
     # The first admin who wrote to the approved person, and when.
     contacted_by_id: int | None = Field(default=None, foreign_key="users.id")
+    contacted_by_token_id: uuid.UUID | None = Field(default=None)
     contacted_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)

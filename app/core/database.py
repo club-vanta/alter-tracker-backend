@@ -17,6 +17,9 @@ UTC_SESSION: dict[str, str] = {"options": "-c TimeZone=UTC"}
 engine = create_engine(
     settings.database_url,
     echo=settings.debug,  # SQL logging only in debug mode
+    # Outside debug, errors never carry the statement's parameters: a failed lookup would
+    # otherwise leave an API token hash in a production traceback.
+    hide_parameters=not settings.debug,
     pool_pre_ping=True,
     connect_args=UTC_SESSION,
     pool_size=10,
