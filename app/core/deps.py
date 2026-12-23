@@ -32,12 +32,13 @@ from datetime import UTC, datetime
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordBearer
+from sqlalchemy.orm import joinedload
 from sqlmodel import Session, select
 
 from app.core.database import get_session
 from app.core.security import decode_access_token
 from app.models.models import ApiTokenPermission, OrgRole, PossibleRoles, User, UserOrganization
-from app.services import org_admins
+from app.services import org_roles
 from app.services.api_tokens import TokenPrincipal, find_valid_token, touch_last_used
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
@@ -140,6 +141,7 @@ def get_org_admin(
         select(UserOrganization)
         .where(UserOrganization.user_id == current_user.id)
         .where(UserOrganization.org_id == org_id)
+        .options(joinedload(UserOrganization.role_row))  # type: ignore[arg-type]
     ).first()
 
     if not membership:
@@ -150,7 +152,7 @@ def get_org_admin(
             ),
         )
 
-    if membership.role != OrgRole.ADMIN:
+    if membership.role_row.system_key != OrgRole.ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Organization admin privileges required.",
@@ -161,7 +163,7 @@ def get_org_admin(
 
 def is_org_admin(user: User, org_id: uuid.UUID, session: Session) -> bool:
     """True if user is SITE_ADMIN or has the ADMIN role in org_id."""
-    return org_admins.is_org_admin(session, user, org_id)
+    return org_roles.is_org_admin(session, user, org_id)
 
 
 def can_see_contact(user: User, org_id: uuid.UUID, session: Session) -> bool:

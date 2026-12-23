@@ -7,6 +7,7 @@ from sqlalchemy import (
     ARRAY,
     DDL,
     JSON,
+    CheckConstraint,
     Column,
     DateTime,
     ForeignKeyConstraint,
@@ -32,7 +33,7 @@ class PossibleRoles(StrEnum):
     Global roles stored in user_roles / users.role_id.
 
     USER:       Regular approved account. Actual capabilities come from
-                user_organizations.role (per-org STAFF or ADMIN).
+                the member's org role (user_organizations.role_id).
     SITE_ADMIN: Superadmin. Bypasses all org membership checks, can create
                 and manage organizations.
     """
@@ -43,7 +44,7 @@ class PossibleRoles(StrEnum):
 
 class OrgRole(StrEnum):
     """
-    Per-organization roles stored as VARCHAR in user_organizations.role.
+    The two system roles every organization has, stored as org_roles.system_key.
     These are independent of the global PossibleRoles.
     """
 
@@ -411,25 +412,86 @@ class Organization(SQLModel, table=True):
     bans: list["OrganizationBan"] = Relationship(back_populates="org")
 
 
+# -- OrgRoleRow (a role of one organization) --
+
+
+class OrgRoleRow(SQLModel, table=True):
+    """
+    A role of an organization: a name and the permissions it grants (app/core/permissions.py).
+
+    Every org has two system roles, ADMIN and STAFF (system_key), and may have custom ones
+    (system_key None). The ADMIN row stores no permissions: ADMIN has the whole catalog,
+    computed. Named OrgRoleRow because OrgRole is the enum of the system roles.
+    """
+
+    __tablename__ = "org_roles"  # type: ignore[assignment]
+    __table_args__ = (
+        # Target of the composite FK from user_organizations (role_id, org_id).
+        UniqueConstraint("id", "org_id", name="uq_org_roles_id_org_id"),
+        # One ADMIN and one STAFF per org.
+        Index(
+            "uq_org_roles_org_system_key",
+            "org_id",
+            "system_key",
+            unique=True,
+            postgresql_where=text("system_key IS NOT NULL"),
+        ),
+        # Names are unique per org, case ignored (the request schema trims spaces).
+        Index("uq_org_roles_org_name", "org_id", text("lower(name)"), unique=True),
+        CheckConstraint("system_key IS NULL OR system_key IN ('ADMIN', 'STAFF')", name="ck_org_roles_system_key"),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    org_id: uuid.UUID = Field(foreign_key="organizations.id", index=True)
+    # OrgRole.ADMIN, OrgRole.STAFF or None for a custom role.
+    system_key: str | None = Field(default=None, max_length=16)
+    name: str = Field(max_length=40)
+    permissions: list[str] = Field(
+        default_factory=list, sa_column=Column(ARRAY(String(64)), nullable=False, server_default="{}")
+    )
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC), sa_column=Column(DateTime(timezone=True), nullable=False)
+    )
+    created_by_id: int | None = Field(default=None, foreign_key="users.id")
+
+    @property
+    def legacy_role(self) -> OrgRole:
+        """The role as the API showed it before roles: ADMIN for the ADMIN system role, STAFF for any other."""
+        return OrgRole.ADMIN if self.system_key == OrgRole.ADMIN else OrgRole.STAFF
+
+
 # ── UserOrganization (per-org membership + role) ──────────────────────────────
 
 
 class UserOrganization(SQLModel, table=True):
     """
-    Membership of a user in an organization, with a per-org role.
+    Membership of a user in an organization, with one role of that organization.
 
-    role is OrgRole.STAFF or OrgRole.ADMIN (stored as VARCHAR).
+    The composite FK (role_id, org_id) keeps a member from having a role of another org.
     A user can be ADMIN in one org and STAFF in another.
+
+    The database still has the old user_organizations.role column, nullable and unused,
+    until the roles PR 6 drops it. It is not in this model on purpose: nothing may read it.
     """
 
     __tablename__ = "user_organizations"  # type: ignore[assignment]
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["role_id", "org_id"],
+            ["org_roles.id", "org_roles.org_id"],
+            name="fk_user_organizations_role_org",
+        ),
+    )
 
     user_id: int = Field(foreign_key="users.id", primary_key=True)
     org_id: uuid.UUID = Field(foreign_key="organizations.id", primary_key=True)
-    role: str = Field(max_length=32)
+    # Indexed: counting the members of a role filters by it.
+    role_id: uuid.UUID = Field(index=True)
 
     user: User = Relationship(back_populates="org_memberships")
-    org: Organization = Relationship(back_populates="memberships")
+    # Both relationships write org_id (it is in both FKs).
+    org: Organization = Relationship(back_populates="memberships", sa_relationship_kwargs={"overlaps": "role_row"})
+    role_row: OrgRoleRow = Relationship(sa_relationship_kwargs={"overlaps": "org,memberships"})
 
 
 # ── PushSubscription (one browser or device of a user) ────────────────────────

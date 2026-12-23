@@ -6,12 +6,38 @@ Ban/unban/list-banned are already covered in test_guests.py.
 
 import uuid
 
+import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
+from sqlmodel import Session, col, delete, select
 
-from app.models.models import OrgRole, User
-from tests.conftest import get_auth_headers, make_org, make_org_member, make_user
+from app.models.models import Organization, OrgRole, OrgRoleRow, User, UserOrganization
+from app.services.org_lock import org_lock_key
+from app.services.org_roles import get_system_role, org_admin_recipient_ids
+from tests.conftest import get_auth_headers, make_org, make_org_member, make_user, test_engine
+
+
+def _membership(session: Session, org: Organization, user: User) -> UserOrganization:
+    session.expire_all()
+    membership = session.get(UserOrganization, (user.id, org.id))
+    assert membership is not None
+    return membership
+
+
+def _assert_waits_for_org_lock(session: Session, org: Organization, request) -> None:
+    """Hold the org lock from another connection; the request must block on it (lock_timeout)."""
+    conn = test_engine.connect()
+    try:
+        conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": org_lock_key(org.id)})
+        session.execute(text("SET LOCAL lock_timeout = '200ms'"))
+        with pytest.raises(OperationalError), session.begin_nested():
+            request()
+    finally:
+        conn.rollback()
+        conn.close()
+
 
 # ======================================================================
 # POST /organizations/
@@ -98,6 +124,22 @@ class TestCreateOrganization:
 # ======================================================================
 # GET /organizations/
 # ======================================================================
+
+
+def test_create_org_creates_its_admin_and_staff_roles(client: TestClient, admin_headers: dict, session: Session):
+    """
+    Verify that a new org gets its two system roles in the same commit.
+
+    WHY: Adding the first member needs the role rows; an org without them has nothing to point at.
+    """
+    resp = client.post("/organizations/", json={"name": "Nueva", "slug": "nueva"}, headers=admin_headers)
+
+    assert resp.status_code == status.HTTP_201_CREATED
+    rows = session.exec(select(OrgRoleRow).where(col(OrgRoleRow.org_id) == uuid.UUID(resp.json()["id"]))).all()
+    assert sorted((r.system_key, r.name, r.permissions) for r in rows) == [
+        ("ADMIN", "Admin", []),
+        ("STAFF", "Staff", ["door:checkin", "guests:edit", "meetups:import"]),
+    ]
 
 
 class TestListOrganizations:
@@ -402,6 +444,52 @@ class TestAddOrgMember:
 # ======================================================================
 
 
+def test_add_member_points_role_id_at_the_system_role(
+    client: TestClient, admin_headers: dict, session: Session, staff_user: User
+):
+    """WHY: The legacy role in the body maps to the org's system role; role_id is what access reads now."""
+    org = make_org(session)
+
+    resp = client.post(
+        f"/organizations/{org.id}/members/{staff_user.id}", json={"role": "ADMIN"}, headers=admin_headers
+    )
+
+    assert resp.status_code == status.HTTP_201_CREATED
+    assert _membership(session, org, staff_user).role_id == get_system_role(session, org.id, OrgRole.ADMIN).id
+
+
+def test_add_member_creates_the_system_roles_when_the_org_has_none(
+    client: TestClient, admin_headers: dict, session: Session, staff_user: User
+):
+    """WHY: An org created by the old image during the deploy has no roles, and adding a member must still work."""
+    org = make_org(session)
+    session.exec(delete(OrgRoleRow).where(col(OrgRoleRow.org_id) == org.id))
+
+    resp = client.post(
+        f"/organizations/{org.id}/members/{staff_user.id}", json={"role": "STAFF"}, headers=admin_headers
+    )
+
+    assert resp.status_code == status.HTTP_201_CREATED
+    assert resp.json()["role"] == "STAFF"
+    assert _membership(session, org, staff_user).role_id == get_system_role(session, org.id, OrgRole.STAFF).id
+
+
+def test_add_member_waits_for_org_lock(client: TestClient, admin_headers: dict, session: Session, staff_user: User):
+    """WHY: Making the missing system roles of an org is only safe under its lock."""
+    org = make_org(session)
+
+    _assert_waits_for_org_lock(
+        session,
+        org,
+        lambda: client.post(
+            f"/organizations/{org.id}/members/{staff_user.id}", json={"role": "STAFF"}, headers=admin_headers
+        ),
+    )
+
+    session.expire_all()
+    assert session.get(UserOrganization, (staff_user.id, org.id)) is None
+
+
 class TestUpdateOrgMemberRole:
     """Tests for PATCH /organizations/{org_id}/members/{user_id}."""
 
@@ -457,6 +545,102 @@ class TestUpdateOrgMemberRole:
 # ======================================================================
 # DELETE /organizations/{org_id}/members/{user_id}
 # ======================================================================
+
+
+def test_update_member_role_moves_role_id_and_push_recipients(
+    client: TestClient, admin_headers: dict, session: Session, staff_user: User
+):
+    """
+    Verify that demoting an ADMIN changes role_id, the members list and the push recipients.
+
+    WHY: The old role column is no longer written; anything still reading it would keep the person as admin.
+    """
+    org = make_org(session)
+    make_org_member(session, org=org, user=staff_user, role=OrgRole.ADMIN)
+    assert org_admin_recipient_ids(session, org.id) == [staff_user.id]
+
+    resp = client.patch(
+        f"/organizations/{org.id}/members/{staff_user.id}", json={"role": "STAFF"}, headers=admin_headers
+    )
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json()["role"] == "STAFF"
+    assert _membership(session, org, staff_user).role_id == get_system_role(session, org.id, OrgRole.STAFF).id
+    assert org_admin_recipient_ids(session, org.id) == []
+    members = client.get(f"/organizations/{org.id}/members", headers=admin_headers).json()["members"]
+    assert [(m["username"], m["role"]) for m in members] == [("staff", "STAFF")]
+
+
+def test_update_member_role_waits_for_org_lock(
+    client: TestClient, admin_headers: dict, session: Session, staff_user: User
+):
+    """WHY: Making the missing system roles of an org is only safe under its lock."""
+    org = make_org(session)
+    make_org_member(session, org=org, user=staff_user, role=OrgRole.STAFF)
+
+    _assert_waits_for_org_lock(
+        session,
+        org,
+        lambda: client.patch(
+            f"/organizations/{org.id}/members/{staff_user.id}", json={"role": "ADMIN"}, headers=admin_headers
+        ),
+    )
+
+    assert _membership(session, org, staff_user).role_id == get_system_role(session, org.id, OrgRole.STAFF).id
+
+
+def test_org_admin_who_demotes_themselves_loses_admin_access(
+    client: TestClient, org_admin_headers: dict, session: Session, staff_user: User, org: Organization
+):
+    """
+    Verify that an org admin moving their own membership to STAFF is STAFF on the next request.
+
+    WHY: Their membership was loaded with its role by get_org_admin in the same request;
+    the new role_id must win over that loaded role.
+    """
+    resp = client.patch(
+        f"/organizations/{org.id}/members/{staff_user.id}", json={"role": "STAFF"}, headers=org_admin_headers
+    )
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert _membership(session, org, staff_user).role_id == get_system_role(session, org.id, OrgRole.STAFF).id
+    again = client.get(f"/organizations/{org.id}/members", headers=org_admin_headers)
+    assert again.status_code == status.HTTP_403_FORBIDDEN
+
+
+def _custom_role_member(session: Session, org: Organization, user: User) -> None:
+    """user is a member of org with a custom role (no system_key) that stores some permissions."""
+    role = OrgRoleRow(org_id=org.id, name="Caja", permissions=["payments:manage", "guests:contact"])
+    session.add(role)
+    session.flush()
+    make_org_member(session, org=org, user=user, role=role)
+
+
+def test_custom_role_is_not_org_admin(client: TestClient, session: Session, staff_user: User, org: Organization):
+    """
+    Verify that a member whose role is not the ADMIN system role gets 403 on an admin route.
+
+    WHY: Until PR 2 checks permissions, only system_key ADMIN is admin; a custom role must not pass as one.
+    """
+    _custom_role_member(session, org, staff_user)
+    headers = get_auth_headers(client, "staff", "a-very-secure-passphrase")
+
+    resp = client.get(f"/organizations/{org.id}/members", headers=headers)
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_custom_role_shows_as_staff_in_members_and_userinfo(
+    client: TestClient, admin_headers: dict, session: Session, staff_user: User, org: Organization
+):
+    """WHY: The legacy role field only knows ADMIN and STAFF, and a role other than ADMIN is STAFF (spec 4.2)."""
+    _custom_role_member(session, org, staff_user)
+
+    members = client.get(f"/organizations/{org.id}/members", headers=admin_headers).json()["members"]
+    userinfo = client.get("/auth/userinfo", headers=get_auth_headers(client, "staff", "a-very-secure-passphrase"))
+
+    assert [(m["username"], m["role"]) for m in members] == [("staff", "STAFF")]
+    assert [(m["org_id"], m["role"]) for m in userinfo.json()["org_memberships"]] == [(str(org.id), "STAFF")]
 
 
 class TestRemoveOrgMember:

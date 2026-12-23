@@ -23,7 +23,7 @@ from sqlmodel import Session, col, delete, select
 
 from app.core.database import SessionFactory
 from app.models.models import Meetup, PushLang, PushSubscription, RegistrationRequest, RegistrationStatus
-from app.services.org_admins import org_admin_recipient_ids
+from app.services.org_roles import org_admin_recipient_ids
 from app.services.push import PushBatch, PushSender, build_payload, endpoint_host
 
 log = structlog.get_logger(__name__)

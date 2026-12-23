@@ -89,6 +89,8 @@ from app.services.geocoding import (
     GeocodingUnavailableError,
     PhotonClient,
 )
+from app.services.org_lock import lock_org
+from app.services.org_roles import ensure_system_roles, get_system_role
 
 log = structlog.get_logger(__name__)
 router = APIRouter(tags=["organizations"])
@@ -126,6 +128,8 @@ async def create_organization(
 
     org = Organization(name=payload.name, slug=payload.slug, created_by_id=admin.id)
     session.add(org)
+    # No lock_org: nobody can see the org until this commit.
+    ensure_system_roles(session, org.id)
     session.commit()
     session.refresh(org)
 
@@ -239,12 +243,14 @@ async def list_org_members(
     """List all members of an organization with their org roles."""
     get_org_or_404(session, org_id)
     memberships = session.exec(
-        select(UserOrganization).where(UserOrganization.org_id == org_id).options(selectinload(UserOrganization.user))  # type: ignore[arg-type]
+        select(UserOrganization)
+        .where(UserOrganization.org_id == org_id)
+        .options(selectinload(UserOrganization.user), selectinload(UserOrganization.role_row))  # type: ignore[arg-type]
     ).all()
     return OrgMemberListResponse(
         total=len(memberships),
         members=[
-            OrgMemberPublic(user_id=m.user_id, org_id=m.org_id, role=m.role, username=m.user.username)
+            OrgMemberPublic(user_id=m.user_id, org_id=m.org_id, role=m.role_row.legacy_role, username=m.user.username)
             for m in memberships
         ],
     )
@@ -269,6 +275,7 @@ async def add_org_member(
     admin: User = Depends(get_org_admin),
 ) -> OrgMemberPublic:
     """Add a user to an organization with a specified role (STAFF or ADMIN)."""
+    lock_org(session, org_id)
     get_org_or_404(session, org_id)
 
     target = session.get(User, user_id)
@@ -286,14 +293,14 @@ async def add_org_member(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 f"User '{target.username}' is already a member of this organization "
-                f"with role {existing.role}. Use PATCH to change their role."
+                f"with role {existing.role_row.legacy_role}. Use PATCH to change their role."
             ),
         )
 
-    membership = UserOrganization(user_id=user_id, org_id=org_id, role=payload.role)
+    role = get_system_role(session, org_id, OrgRole(payload.role))
+    membership = UserOrganization(user_id=user_id, org_id=org_id, role_id=role.id)
     session.add(membership)
     session.commit()
-    session.refresh(membership)
 
     log.info(
         "Org member added",
@@ -302,9 +309,7 @@ async def add_org_member(
         role=payload.role,
         admin=admin.username,
     )
-    return OrgMemberPublic(
-        user_id=membership.user_id, org_id=membership.org_id, role=membership.role, username=target.username
-    )
+    return OrgMemberPublic(user_id=user_id, org_id=org_id, role=role.legacy_role, username=target.username)
 
 
 # ── Change member role ────────────────────────────────────────────────────────
@@ -325,6 +330,7 @@ async def update_org_member_role(
     admin: User = Depends(get_org_admin),
 ) -> OrgMemberPublic:
     """Change a member's role within an organization (STAFF <-> ADMIN)."""
+    lock_org(session, org_id)
     membership = session.exec(
         select(UserOrganization).where(UserOrganization.user_id == user_id).where(UserOrganization.org_id == org_id)
     ).first()
@@ -335,10 +341,10 @@ async def update_org_member_role(
             detail=f"User {user_id} is not a member of organization {org_id}.",
         )
 
-    membership.role = payload.role
+    role = get_system_role(session, org_id, OrgRole(payload.role))
+    membership.role_id = role.id
     session.add(membership)
     session.commit()
-    session.refresh(membership)
 
     target = session.get(User, user_id)
     username = target.username if target else str(user_id)
@@ -350,9 +356,7 @@ async def update_org_member_role(
         new_role=payload.role,
         admin=admin.username,
     )
-    return OrgMemberPublic(
-        user_id=membership.user_id, org_id=membership.org_id, role=membership.role, username=username
-    )
+    return OrgMemberPublic(user_id=user_id, org_id=org_id, role=role.legacy_role, username=username)
 
 
 # ── Remove member ─────────────────────────────────────────────────────────────

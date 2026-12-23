@@ -149,7 +149,10 @@ async def get_me(
     user = session.exec(
         select(User)
         .where(User.id == current_user.id)
-        .options(selectinload(User.org_memberships).selectinload(UserOrganization.org))  # type: ignore[arg-type]
+        .options(
+            selectinload(User.org_memberships).selectinload(UserOrganization.org),  # type: ignore[arg-type]
+            selectinload(User.org_memberships).selectinload(UserOrganization.role_row),  # type: ignore[arg-type]
+        )
     ).one()
     result = UserPublic.model_validate(user)
     if user.role and user.role.name == PossibleRoles.SITE_ADMIN:

@@ -49,6 +49,7 @@ from app.models.models import (
     User,
     UserOrganization,
 )
+from app.services.org_roles import ensure_system_roles, get_system_role
 
 ORG_NAME = "E2E Club"
 ORG_SLUG = "e2e-club"
@@ -92,6 +93,7 @@ def _upsert_org(session: Session) -> Organization:
         org = Organization(name=ORG_NAME, slug=ORG_SLUG)
         session.add(org)
         session.flush()
+        ensure_system_roles(session, org.id)
     return org
 
 
@@ -142,10 +144,11 @@ def seed_e2e(session: Session, password: str, now: datetime | None = None) -> Se
 
     for username, org_role in USERS.items():
         user = _upsert_user(session, username, password, user_role.id)
+        role = get_system_role(session, org.id, org_role)
         membership = session.get(UserOrganization, (user.id, org.id))
         if membership is None:
-            membership = UserOrganization(user_id=user.id, org_id=org.id, role=org_role)  # type: ignore[arg-type]
-        membership.role = org_role
+            membership = UserOrganization(user_id=user.id, org_id=org.id, role_id=role.id)  # type: ignore[arg-type]
+        membership.role_id = role.id
         session.add(membership)
 
     guests = {key: _upsert_guest(session, org, key, name) for key, name in GUESTS.items()}

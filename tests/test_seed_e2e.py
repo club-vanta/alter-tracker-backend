@@ -31,7 +31,7 @@ def test_seeds_the_org_users_meetups_and_rsvps(session: Session):
     assert not any(r.has_arrived for r in rsvps)
 
     roles = {
-        m.user.username: m.role
+        m.user.username: m.role_row.system_key
         for m in session.exec(select(UserOrganization).where(UserOrganization.org_id == org.id)).all()
     }
     assert roles == {"e2e-door": "STAFF", "e2e-owner": "ADMIN"}
