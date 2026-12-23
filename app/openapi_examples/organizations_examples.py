@@ -218,7 +218,7 @@ LIST_ORG_MEMBERS_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     **error_401_invalid_credentials(),
-    **error_403_site_admin_required(),
+    **error_403_missing_permission(),
     **error_404_org(),
 }
 
@@ -289,7 +289,7 @@ ADD_MEMBER_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     **error_401_invalid_credentials(),
-    **error_403_site_admin_required(),
+    **error_403_missing_permission(),
 }
 
 # -- PATCH /organizations/{org_id}/members/{user_id} --------------------------
@@ -335,7 +335,7 @@ UPDATE_MEMBER_ROLE_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     **error_401_invalid_credentials(),
-    **error_403_site_admin_required(),
+    **error_403_missing_permission(),
 }
 
 # -- DELETE /organizations/{org_id}/members/{user_id} -------------------------
@@ -358,7 +358,7 @@ REMOVE_MEMBER_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     **error_401_invalid_credentials(),
-    **error_403_site_admin_required(),
+    **error_403_missing_permission(),
 }
 
 # -- GET /organizations/{org_id}/guests/banned --------------------------------

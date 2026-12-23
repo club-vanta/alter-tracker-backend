@@ -119,11 +119,11 @@ async def create_thing(                # siempre async def
 ```python
 # Solo verificar auth, sin usar el objeto
 _staff: User = Depends(get_approved_user)
-_admin: User = Depends(get_admin_user)
+_admin: User = Depends(get_site_admin)
 
 # Cuando necesitás el usuario (para audit log, etc.)
 staff: User = Depends(get_approved_user)
-admin: User = Depends(get_admin_user)
+admin: User = Depends(get_site_admin)
 ```
 
 Rutas con `{org_id}`: lecturas con `get_org_member` (base de miembro), y todo lo demas con `require_org_permission(OrgPermission.X)` (el permiso de la tabla 3.2 del spec de roles). Si la ruta decide algo adentro segun el rol, `access: OrgAccess = Depends(get_org_access)` y `access.can(...)`. Nunca comparar roles a mano: una ruta nueva entra en `CALLS` y `ROUTE_PERMISSIONS` (`tests/test_route_permissions.py`, `tests/test_org_access.py`), o falla el test.

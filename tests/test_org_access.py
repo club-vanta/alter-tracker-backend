@@ -45,7 +45,11 @@ def test_resolve_permissions_gives_admin_the_whole_catalog(session: Session, org
 
 
 def test_resolve_permissions_gives_staff_its_stored_defaults(session: Session, org: Organization):
-    """WHY: STAFF must keep exactly what every member could do before roles."""
+    """
+    Verify that the STAFF system role has exactly its stored defaults.
+
+    WHY: STAFF must keep exactly what every member could do before roles.
+    """
     assert resolve_permissions(get_system_role(session, org.id, OrgRole.STAFF)) == STAFF_DEFAULT_PERMISSIONS
 
 
@@ -102,8 +106,27 @@ def test_resolve_org_access_of_a_site_admin_has_everything_without_a_query(sessi
     assert [s for s in statements if "user_organizations" in s] == []
 
 
+def test_resolve_org_access_of_a_site_admin_who_is_a_member_ignores_the_membership(session: Session, org: Organization):
+    """
+    Verify that a SITE_ADMIN who is also a STAFF member still gets every permission, without a role.
+
+    WHY: the bypass comes first, as before roles: a site admin's membership never narrows their access.
+    """
+    boss = make_user(session, username="boss", role=PossibleRoles.SITE_ADMIN)
+    make_org_member(session, org=org, user=boss, role=OrgRole.STAFF)
+
+    access = resolve_org_access(session, boss, org.id)
+
+    assert (access.is_site_admin, access.role_id, access.role_name) == (True, None, None)
+    assert access.permissions == frozenset(PERMISSIONS)
+
+
 def test_resolve_org_access_of_a_member_carries_their_role(session: Session, org: Organization):
-    """WHY: the 403 message names the role, and the permissions come from it."""
+    """
+    Verify that a member's access carries their role and its permissions.
+
+    WHY: the 403 message names the role, and the permissions come from it.
+    """
     user = make_user(session, username="door")
     role = _role(session, org, ["door:checkin", "payments:manage"], name="Caja")
     make_org_member(session, org=org, user=user, role=role)
@@ -117,7 +140,11 @@ def test_resolve_org_access_of_a_member_carries_their_role(session: Session, org
 
 
 def test_resolve_org_access_rejects_a_non_member_with_403(session: Session, org: Organization):
-    """WHY: being a member is the base of every org route (roles spec 3.1)."""
+    """
+    Verify that a user who is not a member gets 403.
+
+    WHY: being a member is the base of every org route (roles spec 3.1).
+    """
     user = make_user(session, username="elsewhere")
 
     with pytest.raises(HTTPException) as exc:
@@ -135,7 +162,11 @@ def test_resolve_org_access_rejects_a_non_member_with_403(session: Session, org:
     [(OrgRole.ADMIN, True), (OrgRole.STAFF, False)],
 )
 def test_can_see_contact_follows_the_system_role(session: Session, org: Organization, role: OrgRole, expected: bool):
-    """WHY: on deploy day ADMIN sees contact and STAFF does not, as before roles."""
+    """
+    Verify that ADMIN sees contact and STAFF does not.
+
+    WHY: on deploy day ADMIN sees contact and STAFF does not, as before roles.
+    """
     user = make_user(session, username="member")
     make_org_member(session, org=org, user=user, role=role)
 
@@ -143,14 +174,22 @@ def test_can_see_contact_follows_the_system_role(session: Session, org: Organiza
 
 
 def test_can_see_contact_lets_a_site_admin_see_every_org(session: Session, org: Organization):
-    """WHY: a site admin must keep seeing contact data of every org, member or not."""
+    """
+    Verify that a SITE_ADMIN who is not a member sees contact.
+
+    WHY: a site admin must keep seeing contact data of every org, member or not.
+    """
     boss = make_user(session, username="boss", role=PossibleRoles.SITE_ADMIN)
 
     assert can_see_contact(resolve_org_access(session, boss, org.id)) is True
 
 
 def test_can_see_contact_follows_the_guests_contact_permission(session: Session, org: Organization):
-    """WHY: contact is one permission, guests:contact, that any role can have."""
+    """
+    Verify that a custom role with guests:contact sees contact.
+
+    WHY: contact is one permission, guests:contact, that any role can have.
+    """
     user = make_user(session, username="member")
     make_org_member(session, org=org, user=user, role=_role(session, org, ["guests:contact"]))
 
@@ -256,7 +295,11 @@ def _calls(dependant: Dependant) -> list[object]:
 
 
 def test_route_table_covers_every_org_route():
-    """WHY: a new org route without an entry would pick its check without anybody deciding it."""
+    """
+    Verify that the route table has an entry for every org route.
+
+    WHY: a new org route without an entry would pick its check without anybody deciding it.
+    """
     assert set(ROUTE_PERMISSIONS) == set(_org_routes())
 
 
@@ -372,7 +415,11 @@ def route_world(
 def test_staff_row_with_a_reserved_permission_cannot_manage_members(
     client: TestClient, session: Session, org: Organization, org_staff_headers: dict
 ):
-    """WHY: a reserved permission written on STAFF by hand or by a bug must not open the members routes."""
+    """
+    Verify that a STAFF row seeded with members:manage still gets 403 on the members list.
+
+    WHY: a reserved permission written on STAFF by hand or by a bug must not open the members routes.
+    """
     staff = get_system_role(session, org.id, OrgRole.STAFF)
     staff.permissions = [*staff.permissions, "members:manage"]
     session.add(staff)
@@ -381,12 +428,19 @@ def test_staff_row_with_a_reserved_permission_cannot_manage_members(
     response = client.get(f"/organizations/{org.id}/members", headers=org_staff_headers)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
-    assert "lacks the 'members:manage' permission" in response.json()["detail"]
-    assert "your role 'Staff'" in response.json()["detail"]
+    assert response.json()["detail"] == (
+        f"Cannot call 'List members of an organization': your role 'Staff' in organization {org.id} "
+        "lacks the 'members:manage' permission. "
+        "Ask an organization admin to grant it in the organization's roles settings."
+    )
 
 
 def test_merge_without_guests_contact_is_403(client: TestClient, session: Session, org: Organization):
-    """WHY: a merge writes contact data, so guests:merge without guests:contact grants nothing."""
+    """
+    Verify that guests:merge without guests:contact gets 403 on merge.
+
+    WHY: a merge writes contact data, so guests:merge without guests:contact grants nothing.
+    """
     user = make_user(session, username="merger")
     make_org_member(session, org=org, user=user, role=_role(session, org, ["guests:merge"]))
     keep = make_guest(session, org=org, mazmo_user_id=None, mazmo_handle=None, displayname="Queda")
@@ -406,7 +460,11 @@ def test_merge_without_guests_contact_is_403(client: TestClient, session: Sessio
 
 
 def test_contact_without_edit_cannot_patch_a_guest(client: TestClient, session: Session, org: Organization):
-    """WHY: guests:contact shows contact data but does not open the edit route, even for a phone only."""
+    """
+    Verify that guests:contact without guests:edit gets 403 on PATCH guests/{id}.
+
+    WHY: guests:contact shows contact data but does not open the edit route, even for a phone only.
+    """
     user = make_user(session, username="viewer")
     make_org_member(session, org=org, user=user, role=_role(session, org, ["guests:contact"]))
     guest = make_guest(session, org=org)
@@ -422,7 +480,11 @@ def test_contact_without_edit_cannot_patch_a_guest(client: TestClient, session: 
 
 
 def test_edit_without_contact_patches_names_but_not_phones(client: TestClient, session: Session, org: Organization):
-    """WHY: guests:edit opens the route, and contact fields still need guests:contact (contact_admin_only)."""
+    """
+    Verify that guests:edit without guests:contact edits a name but not a phone.
+
+    WHY: guests:edit opens the route, and contact fields still need guests:contact (contact_admin_only).
+    """
     user = make_user(session, username="editor")
     make_org_member(session, org=org, user=user, role=_role(session, org, ["guests:edit"]))
     guest = make_guest(session, org=org)
