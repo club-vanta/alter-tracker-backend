@@ -472,9 +472,6 @@ class UserOrganization(SQLModel, table=True):
 
     The composite FK (role_id, org_id) keeps a member from having a role of another org.
     A user can be ADMIN in one org and STAFF in another.
-
-    The database still has the old user_organizations.role column, nullable and unused,
-    until the roles PR 6 drops it. It is not in this model on purpose: nothing may read it.
     """
 
     __tablename__ = "user_organizations"  # type: ignore[assignment]

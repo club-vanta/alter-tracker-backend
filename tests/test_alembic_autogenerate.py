@@ -10,11 +10,10 @@ from typing import Any
 
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from alembic.operations import Operations
 from sqlmodel import Session, SQLModel
 
 from app.core.alembic_filters import RAW_DDL_FOREIGN_KEYS, include_object
-from tests.migration_helpers import load_migration
+from tests.migration_helpers import run_downgrades_after, run_upgrades_after
 
 
 def _diff_mentions(diff: list[Any], names: frozenset[str]) -> set[str]:
@@ -37,30 +36,18 @@ def test_autogenerate_does_not_drop_raw_event_log_foreign_keys(session: Session)
     assert _diff_mentions(filtered, RAW_DDL_FOREIGN_KEYS) == set()
 
 
-def _removes_role_column(diff: list[Any]) -> bool:
-    # A remove_column op is ("remove_column", schema, table, column).
-    return any(
-        isinstance(op, tuple) and op[0] == "remove_column" and op[2] == "user_organizations" and op[3].name == "role"
-        for op in diff
-    )
-
-
-def test_autogenerate_does_not_drop_the_unused_role_column(session: Session):
+def test_migration_chain_from_0034_leaves_no_drift(session: Session):
     """
-    WHY: Dropping user_organizations.role is roles PR 6 (expand and contract), not an incidental autogenerate.
-    The model has no such column on purpose.
+    WHY: 0035 kept user_organizations.role for expand and contract, and 0037 drops it.
+    After the real chain the database matches the models with no exception for that column.
+    This is the guard for 0037; the drift tests of 0028 to 0031 also run to head.
     """
-    migration = load_migration("0035")
-    with Operations.context(MigrationContext.configure(session.connection())):
-        migration.downgrade()
-        migration.upgrade()
+    run_downgrades_after(session, "0034")
+    run_upgrades_after(session, "0034")
 
-    unfiltered = compare_metadata(MigrationContext.configure(session.connection()), SQLModel.metadata)
-    filtered = compare_metadata(
-        MigrationContext.configure(session.connection(), opts={"include_object": include_object}),
+    diff = compare_metadata(
+        MigrationContext.configure(session.connection(), opts={"include_object": include_object, "compare_type": True}),
         SQLModel.metadata,
     )
 
-    # Control: after the real migration the column is there, and without the filter it shows as extra.
-    assert _removes_role_column(unfiltered)
-    assert not _removes_role_column(filtered)
+    assert diff == []
