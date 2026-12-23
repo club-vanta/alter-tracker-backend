@@ -20,7 +20,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlmodel import Session
 
 from app.core.database import get_session
-from app.core.deps import get_org_admin
+from app.core.deps import require_org_permission
+from app.core.permissions import OrgPermission
 from app.models.models import StatsSegmentKind, User
 from app.openapi_examples.stats_examples import (
     ARRIVAL_STATS_RESPONSES,
@@ -76,7 +77,7 @@ def stats_scope(
     ] = None,
     session: Session = Depends(get_session),
     # Declared so FastAPI resolves auth first: 401/403 must win over this dependency's 404/422.
-    _admin: User = Depends(get_org_admin),
+    _admin: User = Depends(require_org_permission(OrgPermission.STATS_VIEW)),
 ) -> StatsScope:
     try:
         period = StatsPeriod(from_date, to_date)
@@ -110,7 +111,7 @@ async def get_attendance_stats(
     org_id: uuid.UUID,
     scope: StatsScope = Depends(stats_scope),
     session: Session = Depends(get_session),
-    _admin: User = Depends(get_org_admin),
+    _admin: User = Depends(require_org_permission(OrgPermission.STATS_VIEW)),
 ) -> AttendanceStatsPublic:
     return AttendanceStatsPublic.model_validate(attendance_stats(session, org_id, scope.period, scope.meetup_id))
 
@@ -125,7 +126,7 @@ async def get_arrival_stats(
     org_id: uuid.UUID,
     scope: StatsScope = Depends(stats_scope),
     session: Session = Depends(get_session),
-    _admin: User = Depends(get_org_admin),
+    _admin: User = Depends(require_org_permission(OrgPermission.STATS_VIEW)),
 ) -> ArrivalStatsPublic:
     return ArrivalStatsPublic.model_validate(arrival_stats(session, org_id, scope.period, scope.meetup_id))
 
@@ -140,7 +141,7 @@ async def get_no_show_stats(
     org_id: uuid.UUID,
     scope: StatsScope = Depends(stats_scope),
     session: Session = Depends(get_session),
-    _admin: User = Depends(get_org_admin),
+    _admin: User = Depends(require_org_permission(OrgPermission.STATS_VIEW)),
 ) -> NoShowStatsPublic:
     return NoShowStatsPublic.model_validate(no_show_stats(session, org_id, scope.period, scope.meetup_id))
 
@@ -155,7 +156,7 @@ async def get_demographic_stats(
     org_id: uuid.UUID,
     scope: StatsScope = Depends(stats_scope),
     session: Session = Depends(get_session),
-    _admin: User = Depends(get_org_admin),
+    _admin: User = Depends(require_org_permission(OrgPermission.STATS_VIEW)),
 ) -> DemographicStatsPublic:
     return DemographicStatsPublic.model_validate(demographic_stats(session, org_id, scope.period, scope.meetup_id))
 
@@ -170,7 +171,7 @@ async def get_retention_stats(
     org_id: uuid.UUID,
     scope: StatsScope = Depends(stats_scope),
     session: Session = Depends(get_session),
-    _admin: User = Depends(get_org_admin),
+    _admin: User = Depends(require_org_permission(OrgPermission.STATS_VIEW)),
 ) -> RetentionStatsPublic:
     return RetentionStatsPublic.model_validate(retention_stats(session, org_id, scope.period, scope.meetup_id))
 
@@ -185,7 +186,7 @@ async def get_operations_stats(
     org_id: uuid.UUID,
     scope: StatsScope = Depends(stats_scope),
     session: Session = Depends(get_session),
-    _admin: User = Depends(get_org_admin),
+    _admin: User = Depends(require_org_permission(OrgPermission.STATS_VIEW)),
 ) -> OperationsStatsPublic:
     return OperationsStatsPublic.model_validate(operations_stats(session, org_id, scope.period, scope.meetup_id))
 
@@ -200,7 +201,7 @@ async def get_weather_stats(
     org_id: uuid.UUID,
     scope: StatsScope = Depends(stats_scope),
     session: Session = Depends(get_session),
-    _admin: User = Depends(get_org_admin),
+    _admin: User = Depends(require_org_permission(OrgPermission.STATS_VIEW)),
 ) -> WeatherStatsPublic:
     return WeatherStatsPublic.model_validate(weather_stats(session, org_id, scope.period, scope.meetup_id))
 
@@ -225,7 +226,7 @@ async def get_segment_stats(
     ],
     scope: StatsScope = Depends(stats_scope),
     session: Session = Depends(get_session),
-    _admin: User = Depends(get_org_admin),
+    _admin: User = Depends(require_org_permission(OrgPermission.STATS_VIEW)),
 ) -> SegmentStatsPublic:
     try:
         segment = StatsSegment(kind, value)

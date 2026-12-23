@@ -36,7 +36,8 @@ from app.core.config import Settings, get_settings
 from app.core.contact import contact_scope
 from app.core.database import get_session
 from app.core.db_errors import violated_constraint
-from app.core.deps import can_see_contact, get_org_admin, get_org_member
+from app.core.deps import OrgAccess, can_see_contact, get_org_access, get_org_member, require_org_permission
+from app.core.permissions import OrgPermission
 from app.models.models import (
     EventLog,
     EventType,
@@ -148,9 +149,9 @@ def _find_guest_by_mazmo_user_id(session: Session, org_id: uuid.UUID, mazmo_user
 # -- Create guest by Mazmo username --------------------------------------------
 
 
-def _require_contact_access(session: Session, user: User, org_id: uuid.UUID) -> None:
-    """403 for a call that writes contact data (phone, Instagram, Telegram), unless user may see it."""
-    if not can_see_contact(user, org_id, session):
+def _require_contact_access(access: OrgAccess) -> None:
+    """403 for a call that writes contact data (phone, Instagram, Telegram), unless access may see it."""
+    if not can_see_contact(access):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="contact_admin_only")
 
 
@@ -165,7 +166,9 @@ async def create_guest_from_mazmo(
     org_id: uuid.UUID,
     request: Annotated[CreateGuestRequest, Body(openapi_examples=CREATE_MAZMO_GUEST_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_member),
+    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_EDIT)),
+    # Same cached call as the permission check: no extra query.
+    access: OrgAccess = Depends(get_org_access),
     settings: Settings = Depends(get_settings),
 ) -> Guest:
     """
@@ -185,11 +188,11 @@ async def create_guest_from_mazmo(
     Returns 404 if the organization does not exist or the username doesn't exist on Mazmo.
     Returns 409 if that mazmo_user_id is already registered in this organization.
     Returns 403 "contact_admin_only" if an instagram_username is sent by someone
-    who is not an org admin.
+    whose role lacks guests:contact.
     Returns 504 if Mazmo is unreachable.
     """
     if request.instagram_username is not None:
-        _require_contact_access(session, staff, org_id)
+        _require_contact_access(access)
     get_org_or_404(session, org_id)
     mazmo_user = await _lookup_mazmo_user(settings, request.username, "create guest")
 
@@ -268,7 +271,9 @@ async def create_manual_guest(
     org_id: uuid.UUID,
     request: Annotated[CreateManualGuestRequest, Body(openapi_examples=CREATE_MANUAL_GUEST_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_member),
+    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_EDIT)),
+    # Same cached call as the permission check: no extra query.
+    access: OrgAccess = Depends(get_org_access),
 ) -> Guest:
     """
     Register a guest in this organization who does not have a Mazmo account.
@@ -279,10 +284,10 @@ async def create_manual_guest(
     later if this guest turns out to have (or creates) a Mazmo account.
 
     Returns 404 if the organization does not exist, 403 "contact_admin_only"
-    if an instagram_username is sent by someone who is not an org admin.
+    if an instagram_username is sent by someone whose role lacks guests:contact.
     """
     if request.instagram_username is not None:
-        _require_contact_access(session, staff, org_id)
+        _require_contact_access(access)
     get_org_or_404(session, org_id)
 
     now = datetime.now(UTC)
@@ -368,7 +373,7 @@ async def list_guests(
 async def refresh_guests_from_mazmo(
     org_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_member),
+    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_EDIT)),
     settings: Settings = Depends(get_settings),
 ) -> GuestMazmoRefreshResponse:
     """
@@ -477,7 +482,7 @@ async def link_guest_to_mazmo(
     guest_id: uuid.UUID,
     request: Annotated[LinkMazmoRequest, Body(openapi_examples=LINK_MAZMO_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_member),
+    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_EDIT)),
     settings: Settings = Depends(get_settings),
 ) -> Guest:
     """
@@ -601,7 +606,7 @@ async def unlink_guest_mazmo(
     org_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_member),
+    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_EDIT)),
 ) -> Guest:
     """
     Detach a guest's Mazmo account, e.g. to undo a link made by mistake.
@@ -740,7 +745,9 @@ async def update_guest(
     guest_id: uuid.UUID,
     payload: Annotated[UpdateGuestRequest, Body(openapi_examples=UPDATE_GUEST_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_member),
+    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_EDIT)),
+    # Same cached call as the permission check: no extra query.
+    access: OrgAccess = Depends(get_org_access),
 ) -> Guest:
     """
     Edit a guest's displayname, instagram_username, phone and/or telegram_username.
@@ -782,7 +789,7 @@ async def update_guest(
     (null clears) takes an org admin: 403 "contact_admin_only".
     """
     if payload.model_fields_set & {"phone", "instagram_username", "telegram_username"}:
-        _require_contact_access(session, staff, org_id)
+        _require_contact_access(access)
     guest = get_guest_in_org_or_404(session, org_id, guest_id)
 
     telegram_set = "telegram_username" in payload.model_fields_set
@@ -916,7 +923,7 @@ async def merge_guest(
     keep_id: uuid.UUID,
     payload: Annotated[MergeGuestsRequest, Body(openapi_examples=MERGE_GUESTS_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(get_org_admin),
+    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_MERGE)),
 ) -> Guest:
     """
     Move everything of absorb_id to keep_id and delete absorb_id, in one commit.

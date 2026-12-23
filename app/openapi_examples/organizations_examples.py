@@ -6,10 +6,10 @@ Endpoints:
   GET    /organizations/                              - List orgs (SITE_ADMIN)
   GET    /organizations/{org_id}                      - Get org (member or SITE_ADMIN)
   PATCH  /organizations/{org_id}                      - Update org name/slug (SITE_ADMIN)
-  GET    /organizations/{org_id}/members              - List members (SITE_ADMIN)
-  POST   /organizations/{org_id}/members/{user_id}    - Add member (SITE_ADMIN)
-  PATCH  /organizations/{org_id}/members/{user_id}    - Change member role (SITE_ADMIN)
-  DELETE /organizations/{org_id}/members/{user_id}    - Remove member (SITE_ADMIN)
+  GET    /organizations/{org_id}/members              - List members (ORG_ADMIN or SITE_ADMIN)
+  POST   /organizations/{org_id}/members/{user_id}    - Add member (ORG_ADMIN or SITE_ADMIN)
+  PATCH  /organizations/{org_id}/members/{user_id}    - Change member role (ORG_ADMIN or SITE_ADMIN)
+  DELETE /organizations/{org_id}/members/{user_id}    - Remove member (ORG_ADMIN or SITE_ADMIN)
   GET    /organizations/{org_id}/guests/banned        - List banned guests (org member)
   GET    /organizations/{org_id}/guests/{id}/meetups  - A guest's meetups and attendance (org member)
   PATCH  /organizations/{org_id}/guests/{id}/ban      - Ban a guest (org admin)
@@ -30,8 +30,9 @@ from app.openapi_examples._constants import (
 )
 from app.openapi_examples._error_responses import (
     error_401_invalid_credentials,
-    error_403_admin_required,
+    error_403_missing_permission,
     error_403_not_approved,
+    error_403_not_member,
     error_403_site_admin_required,
     error_404_guest,
     error_404_org,
@@ -188,7 +189,8 @@ UPDATE_ORG_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     **error_401_invalid_credentials(),
-    **error_403_site_admin_required(),
+    # contact_scope runs first: a non-member gets the membership 403 before the site admin check.
+    **merge_error_responses(error_403_not_member(), error_403_site_admin_required()),
     **error_404_org(),
 }
 
@@ -216,7 +218,7 @@ LIST_ORG_MEMBERS_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     **error_401_invalid_credentials(),
-    **error_403_site_admin_required(),
+    **error_403_missing_permission(),
     **error_404_org(),
 }
 
@@ -287,7 +289,7 @@ ADD_MEMBER_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     **error_401_invalid_credentials(),
-    **error_403_site_admin_required(),
+    **error_403_missing_permission(),
 }
 
 # -- PATCH /organizations/{org_id}/members/{user_id} --------------------------
@@ -333,7 +335,7 @@ UPDATE_MEMBER_ROLE_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     **error_401_invalid_credentials(),
-    **error_403_site_admin_required(),
+    **error_403_missing_permission(),
 }
 
 # -- DELETE /organizations/{org_id}/members/{user_id} -------------------------
@@ -356,7 +358,7 @@ REMOVE_MEMBER_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     **error_401_invalid_credentials(),
-    **error_403_site_admin_required(),
+    **error_403_missing_permission(),
 }
 
 # -- GET /organizations/{org_id}/guests/banned --------------------------------
@@ -475,7 +477,7 @@ BAN_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     **error_401_invalid_credentials(),
-    **error_403_admin_required(),
+    **error_403_missing_permission(),
     **merge_error_responses(error_404_guest(), error_404_org()),
     **error_409_already_banned(),
     **error_422_validation_reason(),
@@ -499,7 +501,7 @@ UNBAN_GUEST_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     **error_401_invalid_credentials(),
-    **error_403_admin_required(),
+    **error_403_missing_permission(),
     **merge_error_responses(error_404_guest(), error_404_org()),
     **error_409_not_banned(),
 }
@@ -533,7 +535,7 @@ GEOCODE_RESPONSES: dict[int | str, dict[str, Any]] = {
         },
     },
     **error_401_invalid_credentials(),
-    **error_403_admin_required(),
+    **error_403_missing_permission(),
     **error_404_org(),
     **error_422_validation(),
     **error_502_geocoding_unavailable(),

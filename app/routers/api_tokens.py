@@ -1,7 +1,7 @@
 """
 API tokens router
 
-With an org ADMIN's JWT (get_org_admin):
+With the JWT of a user whose role has api_tokens:manage (org ADMIN or SITE_ADMIN):
 POST   /organizations/{org_id}/api-tokens                  -> create a token; the secret is shown once
 GET    /organizations/{org_id}/api-tokens                  -> list the org's tokens (never the secrets)
 POST   /organizations/{org_id}/api-tokens/{token_id}/roll  -> new secret, old one valid for a grace period
@@ -23,7 +23,8 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
 from sqlmodel import Session, col, select
 
 from app.core.database import get_session
-from app.core.deps import get_org_admin, get_token_principal
+from app.core.deps import get_token_principal, require_org_permission
+from app.core.permissions import OrgPermission
 from app.models.models import ApiTokenStatus, EventLog, EventType, OrgApiToken, User
 from app.openapi_examples.api_tokens_examples import (
     CREATE_API_TOKEN_REQUEST_EXAMPLES,
@@ -93,7 +94,7 @@ async def create_api_token(
     org_id: uuid.UUID,
     payload: Annotated[ApiTokenCreateRequest, Body(openapi_examples=CREATE_API_TOKEN_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.API_TOKENS_MANAGE)),
 ) -> ApiTokenCreated:
     """
     Create a token with the given permissions and optional expiry.
@@ -130,7 +131,7 @@ async def create_api_token(
 async def list_api_tokens(
     org_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _admin: User = Depends(get_org_admin),
+    _admin: User = Depends(require_org_permission(OrgPermission.API_TOKENS_MANAGE)),
 ) -> list[OrgApiToken]:
     """The org's tokens that are not deleted, newest first, with their last use. Never the secrets."""
     return list(
@@ -154,7 +155,7 @@ async def roll_api_token(
     token_id: uuid.UUID,
     payload: Annotated[ApiTokenRollRequest, Body(openapi_examples=ROLL_API_TOKEN_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.API_TOKENS_MANAGE)),
 ) -> ApiTokenCreated:
     """
     Give the token a new secret, same permissions.
@@ -200,7 +201,7 @@ async def update_api_token(
     token_id: uuid.UUID,
     payload: Annotated[ApiTokenUpdateRequest, Body(openapi_examples=UPDATE_API_TOKEN_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.API_TOKENS_MANAGE)),
 ) -> OrgApiToken:
     """
     Change only the fields sent. name and status cannot be null; expires_at
@@ -236,7 +237,7 @@ async def delete_api_token(
     org_id: uuid.UUID,
     token_id: uuid.UUID,
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.API_TOKENS_MANAGE)),
 ) -> Response:
     """
     Stop the token for good. Logical: status = deleted and the row stays,

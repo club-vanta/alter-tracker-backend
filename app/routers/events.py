@@ -27,7 +27,8 @@ from sqlmodel import Session, col, select
 
 from app.core.contact import contact_scope
 from app.core.database import get_session
-from app.core.deps import get_org_admin, get_org_member, is_org_admin
+from app.core.deps import OrgAccess, get_org_access, get_org_member, require_org_permission
+from app.core.permissions import OrgPermission
 from app.models.models import (
     EventLog,
     EventType,
@@ -207,7 +208,7 @@ def _execute_paginated_query(
 async def list_all_events(
     org_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _admin: User = Depends(get_org_admin),
+    _admin: User = Depends(require_org_permission(OrgPermission.EVENTS_VIEW_ALL)),
     type: str | None = Query(
         default=None,
         description=_EVENT_TYPE_FILTER_DESCRIPTION,
@@ -304,7 +305,7 @@ async def list_guest_events(
     org_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_org_member),
+    access: OrgAccess = Depends(get_org_access),
     type: str | None = Query(
         default=None,
         description=_EVENT_TYPE_FILTER_DESCRIPTION,
@@ -319,12 +320,12 @@ async def list_guest_events(
     List events for a specific guest in this organization.
 
     Authorization:
-      - Staff (org member): Can only see BAN/UNBAN events (need to know who's banned)
-      - Org admin / SITE_ADMIN: Can see all events for this guest in this org
+      - Any org member: only BAN/UNBAN events (need to know who's banned)
+      - With events:view_all (org admin, SITE_ADMIN): all events for this guest in this org
     """
     get_guest_in_org_or_404(session, org_id, guest_id)
 
-    if not is_org_admin(current_user, org_id, session):
+    if not access.can(OrgPermission.EVENTS_VIEW_ALL):
         if type:
             requested = _parse_event_types(type) or []
             ban_types = {EventType.BAN.value, EventType.UNBAN.value}
@@ -360,7 +361,7 @@ async def list_staff_events(
     org_id: uuid.UUID,
     staff_id: int,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_org_member),
+    access: OrgAccess = Depends(get_org_access),
     type: str | None = Query(
         default=None,
         description=_EVENT_TYPE_FILTER_DESCRIPTION,
@@ -376,9 +377,10 @@ async def list_staff_events(
     List events performed by a specific staff member in this organization.
 
     Authorization:
-      - Staff: Can only view their own events (staff_id must match current user)
-      - Org admin / SITE_ADMIN: Can view any staff member's events in this org
+      - Any org member: only their own events (staff_id must match current user)
+      - With events:view_all (org admin, SITE_ADMIN): any staff member's events in this org
     """
+    current_user = access.user
     target_user = session.get(User, staff_id)
     if not target_user:
         raise HTTPException(
@@ -390,7 +392,7 @@ async def list_staff_events(
             ),
         )
 
-    if not is_org_admin(current_user, org_id, session) and current_user.id != staff_id:
+    if not access.can(OrgPermission.EVENTS_VIEW_ALL) and current_user.id != staff_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(

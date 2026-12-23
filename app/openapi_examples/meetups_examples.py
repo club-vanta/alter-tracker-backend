@@ -39,7 +39,7 @@ from app.openapi_examples._constants import (
 )
 from app.openapi_examples._error_responses import (
     error_401_invalid_credentials,
-    error_403_admin_required,
+    error_403_missing_permission,
     error_403_not_approved,
     error_404_guest,
     error_404_meetup,
@@ -480,7 +480,7 @@ UPDATE_LOCATION_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
     **merge_error_responses(
         error_401_invalid_credentials(),
-        error_403_admin_required(),
+        error_403_missing_permission(),
         error_404_meetup(),
         error_422_validation_location(),
     ),
@@ -548,7 +548,7 @@ REFRESH_WEATHER_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
     **merge_error_responses(
         error_401_invalid_credentials(),
-        error_403_admin_required(),
+        error_403_missing_permission(),
         error_404_meetup(),
         error_409_weather_not_ready(),
         error_502_weather_provider(),

@@ -595,7 +595,7 @@ def test_org_admin_who_demotes_themselves_loses_admin_access(
     """
     Verify that an org admin moving their own membership to STAFF is STAFF on the next request.
 
-    WHY: Their membership was loaded with its role by get_org_admin in the same request;
+    WHY: Their membership was loaded with its role by get_org_access in the same request;
     the new role_id must win over that loaded role.
     """
     resp = client.patch(

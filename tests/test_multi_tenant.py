@@ -166,7 +166,7 @@ def test_non_member_cannot_ban_in_another_org(client: TestClient, session: Sessi
     """
     Verify that a user with no membership in org A cannot ban a guest in org A.
 
-    WHY: get_org_admin requires ADMIN role in the specific org or SITE_ADMIN globally.
+    WHY: org permissions come from the role in the specific org, or SITE_ADMIN globally.
     Membership in org B confers no privileges in org A.
     """
     org_a, _, _, headers_b = _setup_two_orgs(session, client)

@@ -16,7 +16,7 @@ from app.openapi_examples._constants import ORG_UUID, TIMESTAMP_2024_03_20, TIME
 from app.openapi_examples._error_responses import (
     ResponsesDict,
     error_401_invalid_credentials,
-    error_403_admin_required,
+    error_403_missing_permission,
     error_404_org,
     error_422_validation,
     merge_error_responses,
@@ -74,7 +74,7 @@ def _error_404_api_token() -> ResponsesDict:
     )
 
 
-_ADMIN_ERRORS = (error_401_invalid_credentials(), error_403_admin_required())
+_ADMIN_ERRORS = (error_401_invalid_credentials(), error_403_missing_permission())
 
 CREATE_API_TOKEN_REQUEST_EXAMPLES: dict[str, Any] = {
     "site_token": {

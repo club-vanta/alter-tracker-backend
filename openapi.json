@@ -823,10 +823,16 @@
             }
           },
           "403": {
-            "description": "Site admin role required",
+            "description": "Not a member of the organization",
             "content": {
               "application/json": {
                 "examples": {
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
+                    }
+                  },
                   "site_admin_required": {
                     "summary": "Site admin privileges needed",
                     "value": {
@@ -952,14 +958,20 @@
             }
           },
           "403": {
-            "description": "Site admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "site_admin_required": {
-                    "summary": "Site admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Site admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -1141,14 +1153,20 @@
             }
           },
           "403": {
-            "description": "Site admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "site_admin_required": {
-                    "summary": "Site admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Site admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -1283,14 +1301,20 @@
             }
           },
           "403": {
-            "description": "Site admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "site_admin_required": {
-                    "summary": "Site admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Site admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -1383,14 +1407,20 @@
             }
           },
           "403": {
-            "description": "Site admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "site_admin_required": {
-                    "summary": "Site admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Site admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -1829,14 +1859,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -1991,14 +2027,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -2150,14 +2192,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -3162,7 +3210,7 @@
           "guests"
         ],
         "summary": "Create a guest by Mazmo username",
-        "description": "Register a guest in this organization using their Mazmo username handle.\n\nLooks up the canonical Mazmo user ID and profile data automatically,\nso staff at the door only need to know the handle (e.g. \"cindydark\").\n\nAlso upserts the account's MazmoProfile (avatar, age, gender,\npronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup\nresponse - same commit as the Guest and EventLog(GUEST_CREATED, ...)\nrows, no extra call to Mazmo. The profile may already exist when\nanother organization has a guest with the same Mazmo account; an\naccount Mazmo anonymized keeps its last known avatar, age, gender\nand pronoun.\n\nReturns 404 if the organization does not exist or the username doesn't exist on Mazmo.\nReturns 409 if that mazmo_user_id is already registered in this organization.\nReturns 403 \"contact_admin_only\" if an instagram_username is sent by someone\nwho is not an org admin.\nReturns 504 if Mazmo is unreachable.",
+        "description": "Register a guest in this organization using their Mazmo username handle.\n\nLooks up the canonical Mazmo user ID and profile data automatically,\nso staff at the door only need to know the handle (e.g. \"cindydark\").\n\nAlso upserts the account's MazmoProfile (avatar, age, gender,\npronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup\nresponse - same commit as the Guest and EventLog(GUEST_CREATED, ...)\nrows, no extra call to Mazmo. The profile may already exist when\nanother organization has a guest with the same Mazmo account; an\naccount Mazmo anonymized keeps its last known avatar, age, gender\nand pronoun.\n\nReturns 404 if the organization does not exist or the username doesn't exist on Mazmo.\nReturns 409 if that mazmo_user_id is already registered in this organization.\nReturns 403 \"contact_admin_only\" if an instagram_username is sent by someone\nwhose role lacks guests:contact.\nReturns 504 if Mazmo is unreachable.",
         "operationId": "create_guest_from_mazmo_organizations__org_id__guests_mazmo_post",
         "security": [
           {
@@ -3366,7 +3414,7 @@
           "guests"
         ],
         "summary": "Create a guest without a Mazmo account",
-        "description": "Register a guest in this organization who does not have a Mazmo account.\n\nNo dedup check is performed: there is no external identifier to\ndeduplicate against, so two guests with the same displayname can\ncoexist. Use PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo\nlater if this guest turns out to have (or creates) a Mazmo account.\n\nReturns 404 if the organization does not exist, 403 \"contact_admin_only\"\nif an instagram_username is sent by someone who is not an org admin.",
+        "description": "Register a guest in this organization who does not have a Mazmo account.\n\nNo dedup check is performed: there is no external identifier to\ndeduplicate against, so two guests with the same displayname can\ncoexist. Use PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo\nlater if this guest turns out to have (or creates) a Mazmo account.\n\nReturns 404 if the organization does not exist, 403 \"contact_admin_only\"\nif an instagram_username is sent by someone whose role lacks guests:contact.",
         "operationId": "create_manual_guest_organizations__org_id__guests_manual_post",
         "security": [
           {
@@ -7292,14 +7340,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -8059,14 +8113,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -8476,14 +8536,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -8760,7 +8826,7 @@
           "events"
         ],
         "summary": "List events for a specific guest in this organization",
-        "description": "List events for a specific guest in this organization.\n\nAuthorization:\n  - Staff (org member): Can only see BAN/UNBAN events (need to know who's banned)\n  - Org admin / SITE_ADMIN: Can see all events for this guest in this org",
+        "description": "List events for a specific guest in this organization.\n\nAuthorization:\n  - Any org member: only BAN/UNBAN events (need to know who's banned)\n  - With events:view_all (org admin, SITE_ADMIN): all events for this guest in this org",
         "operationId": "list_guest_events_organizations__org_id__events_guests__guest_id__get",
         "security": [
           {
@@ -9073,7 +9139,7 @@
           "events"
         ],
         "summary": "List events by a specific staff member in this organization",
-        "description": "List events performed by a specific staff member in this organization.\n\nAuthorization:\n  - Staff: Can only view their own events (staff_id must match current user)\n  - Org admin / SITE_ADMIN: Can view any staff member's events in this org",
+        "description": "List events performed by a specific staff member in this organization.\n\nAuthorization:\n  - Any org member: only their own events (staff_id must match current user)\n  - With events:view_all (org admin, SITE_ADMIN): any staff member's events in this org",
         "operationId": "list_staff_events_organizations__org_id__events_staff__staff_id__get",
         "security": [
           {
@@ -9559,14 +9625,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -9886,14 +9958,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -10234,14 +10312,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -10481,14 +10565,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -11006,14 +11096,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -11262,14 +11358,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -11572,14 +11674,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -11964,14 +12072,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -12303,14 +12417,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -12438,14 +12558,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -12575,14 +12701,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -12744,14 +12876,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -12860,14 +12998,20 @@
             }
           },
           "403": {
-            "description": "Admin role required",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "admin_required": {
-                    "summary": "Org admin privileges needed",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -13301,14 +13445,20 @@
             }
           },
           "403": {
-            "description": "Not an org admin",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "not_org_admin": {
-                    "summary": "Only the organization's admins decide and contact",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -13474,14 +13624,20 @@
             }
           },
           "403": {
-            "description": "Not an org admin",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "not_org_admin": {
-                    "summary": "Only the organization's admins decide and contact",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }
@@ -13650,14 +13806,20 @@
             }
           },
           "403": {
-            "description": "Not an org admin",
+            "description": "Not a member, or the role lacks the permission",
             "content": {
               "application/json": {
                 "examples": {
-                  "not_org_admin": {
-                    "summary": "Only the organization's admins decide and contact",
+                  "missing_permission": {
+                    "summary": "The role lacks the route's permission",
                     "value": {
-                      "detail": "Organization admin privileges required."
+                      "detail": "Cannot call 'Ban a guest in this organization (org admin only)': your role 'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the 'guests:ban' permission. Ask an organization admin to grant it in the organization's roles settings."
+                    }
+                  },
+                  "not_member": {
+                    "summary": "Not a member of the organization",
+                    "value": {
+                      "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
                     }
                   }
                 }

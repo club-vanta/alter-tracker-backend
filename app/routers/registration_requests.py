@@ -19,7 +19,8 @@ from sqlmodel import Session, select
 
 from app.core.contact import contact_scope
 from app.core.database import get_session
-from app.core.deps import get_org_admin, get_org_member
+from app.core.deps import get_org_member, require_org_permission
+from app.core.permissions import OrgPermission
 from app.models.models import Meetup, RegistrationRequest, RegistrationStatus, User
 from app.openapi_examples.registrations_examples import (
     CONTACT_REGISTRATION_RESPONSES,
@@ -140,7 +141,7 @@ async def approve_registration_request(
     meetup_id: uuid.UUID,
     request_id: uuid.UUID,
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.REGISTRATIONS_REVIEW)),
 ) -> RegistrationRequestOut:
     """
     Approve a pending request, under the org lock: the guest with that
@@ -186,7 +187,7 @@ async def reject_registration_request(
     meetup_id: uuid.UUID,
     request_id: uuid.UUID,
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.REGISTRATIONS_REVIEW)),
 ) -> RegistrationRequestOut:
     """Reject a pending request. Only its status changes; nobody is told. 409 "already_decided", 404 as approve."""
     assert admin.id is not None
@@ -218,7 +219,7 @@ async def mark_registration_request_contacted(
     meetup_id: uuid.UUID,
     request_id: uuid.UUID,
     session: Session = Depends(get_session),
-    admin: User = Depends(get_org_admin),
+    admin: User = Depends(require_org_permission(OrgPermission.REGISTRATIONS_REVIEW)),
 ) -> RegistrationRequestOut:
     """
     Keep who wrote to an approved request first, and when. Repeating it

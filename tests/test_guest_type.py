@@ -216,7 +216,7 @@ def test_update_guest_type_returns_403_for_admin_of_different_org(client: TestCl
     Verify multi-tenant isolation: an Org A admin cannot change guest_type
     on an Org B meetup.
 
-    WHY: get_org_admin(org_id) checks membership in the org_id from the
+    WHY: get_org_access(org_id) checks membership in the org_id from the
     URL path - an admin of a different org has no membership row there at
     all, so this must 403 before ever looking at the RSVP.
     """

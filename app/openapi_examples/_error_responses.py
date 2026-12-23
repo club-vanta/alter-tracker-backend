@@ -140,6 +140,54 @@ def error_403_admin_required() -> ResponsesDict:
     }
 
 
+_NOT_MEMBER_EXAMPLE = {
+    "summary": "Not a member of the organization",
+    "value": {
+        "detail": (
+            "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). "
+            "Contact a site admin to be added."
+        )
+    },
+}
+
+
+def error_403_not_member() -> ResponsesDict:
+    """403 - The user is not a member of the path's organization (and not a SITE_ADMIN)."""
+    return {
+        403: {
+            "description": "Not a member of the organization",
+            "content": {"application/json": {"examples": {"not_member": _NOT_MEMBER_EXAMPLE}}},
+        }
+    }
+
+
+def error_403_missing_permission() -> ResponsesDict:
+    """403 - The user's role in the organization lacks the route's permission, or they are not a member."""
+    return {
+        403: {
+            "description": "Not a member, or the role lacks the permission",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "missing_permission": {
+                            "summary": "The role lacks the route's permission",
+                            "value": {
+                                "detail": (
+                                    "Cannot call 'Ban a guest in this organization (org admin only)': your role "
+                                    "'Staff' in organization c3d4e5f6-a7b8-9012-cdef-123456789012 lacks the "
+                                    "'guests:ban' permission. Ask an organization admin to grant it in the "
+                                    "organization's roles settings."
+                                )
+                            },
+                        },
+                        "not_member": _NOT_MEMBER_EXAMPLE,
+                    }
+                }
+            },
+        }
+    }
+
+
 def error_403_site_admin_required() -> ResponsesDict:
     """403 - Site admin role required for this operation."""
     return {
