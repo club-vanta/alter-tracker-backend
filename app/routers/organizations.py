@@ -3,17 +3,17 @@ Organizations router
 
 POST   /organizations/                                   -> create org (SITE_ADMIN)
 GET    /organizations/                                   -> list orgs (SITE_ADMIN)
-GET    /organizations/{org_id}                           -> get org (site_admin or member)
+GET    /organizations/{org_id}                           -> get org (site_admin or member; token: organization:read)
 PATCH  /organizations/{org_id}                           -> update org name/slug (SITE_ADMIN)
 POST   /organizations/{org_id}/members/{user_id}         -> add member with a role (members:manage)
 PATCH  /organizations/{org_id}/members/{user_id}         -> change member role (members:manage)
 DELETE /organizations/{org_id}/members/{user_id}         -> remove member (members:manage)
-GET    /organizations/{org_id}/members                   -> list members (members:manage)
-GET    /organizations/{org_id}/guests/banned             -> list banned guests in org (org member)
-GET    /organizations/{org_id}/guests/{id}/meetups       -> a guest's meetups in org with attendance (org member)
-PATCH  /organizations/{org_id}/guests/{id}/ban           -> ban a guest in org (org admin)
-PATCH  /organizations/{org_id}/guests/{id}/unban         -> unban a guest in org (org admin)
-GET    /organizations/{org_id}/geocode                   -> address search over Photon (org admin)
+GET    /organizations/{org_id}/members                   -> list members (members:manage; token: members:read)
+GET    /organizations/{org_id}/guests/banned             -> list banned guests in org (org member; token: bans:read)
+GET    /organizations/{org_id}/guests/{id}/meetups       -> a guest's meetups, attendance (member; token: guests:read)
+PATCH  /organizations/{org_id}/guests/{id}/ban           -> ban a guest in org (guests:ban; token: bans:edit)
+PATCH  /organizations/{org_id}/guests/{id}/unban         -> unban a guest in org (guests:ban; token: bans:edit)
+GET    /organizations/{org_id}/geocode                   -> address search (meetups:manage; token: meetups:edit)
 """
 
 import uuid
@@ -27,10 +27,18 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import Session, select
 
 from app.core.config import Settings, get_settings
-from app.core.contact import contact_scope
+from app.core.contact import contact_scope, contact_scope_user, redact_phone_in_reason
 from app.core.database import get_session
-from app.core.deps import OrgAccess, get_org_access, get_org_member, get_site_admin, require_org_permission
+from app.core.deps import (
+    OrgAccess,
+    OrgActor,
+    get_org_access,
+    get_site_admin,
+    require_org_access,
+    require_org_permission,
+)
 from app.core.permissions import OrgPermission
+from app.core.token_permissions import ApiTokenPermission
 from app.models.models import (
     EventLog,
     EventType,
@@ -43,6 +51,7 @@ from app.models.models import (
     User,
     UserOrganization,
 )
+from app.openapi_examples.api_tokens_examples import with_token_errors
 from app.openapi_examples.organizations_examples import (
     ADD_MEMBER_REQUEST_EXAMPLES,
     ADD_MEMBER_RESPONSES,
@@ -83,6 +92,7 @@ from app.schemas import (
     OrgPublic,
     OrgUpdate,
 )
+from app.schemas.events import EventActorTokenPublic
 from app.services.attendance import list_guest_attendance, summarize_attendance
 from app.services.geocoding import (
     GEOCODING_TIMEOUT_DETAIL,
@@ -105,6 +115,15 @@ from app.services.org_roles import ensure_system_roles
 
 log = structlog.get_logger(__name__)
 router = APIRouter(tags=["organizations"])
+
+# Routes users and API tokens may call (token scopes spec 6.5). The other org routes are only for users.
+ORGANIZATION_READ = require_org_access(None, ApiTokenPermission.ORGANIZATION_READ)
+MEMBERS_READ = require_org_access(OrgPermission.MEMBERS_MANAGE, ApiTokenPermission.MEMBERS_READ)
+BANS_READ = require_org_access(None, ApiTokenPermission.BANS_READ)
+BANS_EDIT = require_org_access(OrgPermission.GUESTS_BAN, ApiTokenPermission.BANS_EDIT)
+GUESTS_READ = require_org_access(None, ApiTokenPermission.GUESTS_READ)
+# geocode calls Photon: it counts in a token's external quota.
+GEOCODE = require_org_access(OrgPermission.MEETUPS_MANAGE, ApiTokenPermission.MEETUPS_EDIT, external=1)
 
 
 # ── Create org ────────────────────────────────────────────────────────────────
@@ -174,14 +193,14 @@ async def list_organizations(
     dependencies=[Depends(contact_scope)],
     response_model=OrgPublic,
     summary="Get a single organization",
-    responses=GET_ORG_RESPONSES,
+    responses=with_token_errors(GET_ORG_RESPONSES, ORGANIZATION_READ, "Get a single organization"),
 )
 async def get_organization(
     org_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _member: User = Depends(get_org_member),
+    _actor: OrgActor = Depends(ORGANIZATION_READ),
 ) -> Organization:
-    """Get an organization. Available to members and SITE_ADMIN."""
+    """Get an organization. Available to members, SITE_ADMIN and API tokens with organization:read."""
     org = session.get(Organization, org_id)
     if not org:
         raise HTTPException(
@@ -196,7 +215,7 @@ async def get_organization(
 
 @router.patch(
     "/organizations/{org_id}",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     response_model=OrgPublic,
     summary="Update an organization's name and/or slug",
     responses=UPDATE_ORG_RESPONSES,
@@ -282,12 +301,12 @@ def _find_role(session: Session, org_id: uuid.UUID, payload: AddOrgMemberRequest
     dependencies=[Depends(contact_scope)],
     response_model=OrgMemberListResponse,
     summary="List members of an organization",
-    responses=LIST_ORG_MEMBERS_RESPONSES,
+    responses=with_token_errors(LIST_ORG_MEMBERS_RESPONSES, MEMBERS_READ, "List members of an organization"),
 )
 async def list_org_members(
     org_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _admin: User = Depends(require_org_permission(OrgPermission.MEMBERS_MANAGE)),
+    _actor: OrgActor = Depends(MEMBERS_READ),
 ) -> OrgMemberListResponse:
     """List all members of an organization with their org roles."""
     get_org_or_404(session, org_id)
@@ -307,7 +326,7 @@ async def list_org_members(
 
 @router.post(
     "/organizations/{org_id}/members/{user_id}",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     response_model=OrgMemberPublic,
     status_code=status.HTTP_201_CREATED,
     summary="Add a user to an organization",
@@ -361,7 +380,7 @@ async def add_org_member(
 
 @router.patch(
     "/organizations/{org_id}/members/{user_id}",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     response_model=OrgMemberPublic,
     summary="Change a member's org role",
     responses=UPDATE_MEMBER_ROLE_RESPONSES,
@@ -400,7 +419,7 @@ async def update_org_member_role(
 
 @router.delete(
     "/organizations/{org_id}/members/{user_id}",
-    dependencies=[Depends(contact_scope)],
+    dependencies=[Depends(contact_scope_user)],
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Remove a user from an organization",
     responses=REMOVE_MEMBER_RESPONSES,
@@ -435,12 +454,12 @@ async def remove_org_member(
     dependencies=[Depends(contact_scope)],
     response_model=BannedGuestListResponse,
     summary="List all banned guests in this organization",
-    responses=LIST_BANNED_IN_ORG_RESPONSES,
+    responses=with_token_errors(LIST_BANNED_IN_ORG_RESPONSES, BANS_READ, "List all banned guests in this organization"),
 )
 async def list_banned_guests(
     org_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _member: User = Depends(get_org_member),
+    _actor: OrgActor = Depends(BANS_READ),
 ) -> BannedGuestListResponse:
     """List all guests currently banned in this organization."""
     get_org_or_404(session, org_id)
@@ -451,6 +470,7 @@ async def list_banned_guests(
         .options(
             selectinload(OrganizationBan.guest).selectinload(Guest.mazmo_profile),  # type: ignore[arg-type]
             selectinload(OrganizationBan.banned_by),  # type: ignore[arg-type]
+            selectinload(OrganizationBan.banned_by_token),  # type: ignore[arg-type]
         )
     ).all()
 
@@ -467,13 +487,17 @@ async def list_banned_guests(
     dependencies=[Depends(contact_scope)],
     response_model=GuestMeetupAttendanceListResponse,
     summary="List the meetups of this organization a guest signed up for, with attendance",
-    responses=GET_GUEST_MEETUPS_IN_ORG_RESPONSES,
+    responses=with_token_errors(
+        GET_GUEST_MEETUPS_IN_ORG_RESPONSES,
+        GUESTS_READ,
+        "List the meetups of this organization a guest signed up for, with attendance",
+    ),
 )
 async def list_guest_meetups(
     org_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _member: User = Depends(get_org_member),
+    _actor: OrgActor = Depends(GUESTS_READ),
 ) -> GuestMeetupAttendanceListResponse:
     """
     Every meetup of this organization the guest signed up for on Mazmo or
@@ -519,17 +543,17 @@ async def list_guest_meetups(
     dependencies=[Depends(contact_scope)],
     response_model=BannedGuestPublic,
     summary="Ban a guest in this organization (org admin only)",
-    responses=BAN_GUEST_RESPONSES,
+    responses=with_token_errors(BAN_GUEST_RESPONSES, BANS_EDIT, "Ban a guest in this organization (org admin only)"),
 )
 async def ban_guest(
     org_id: uuid.UUID,
     guest_id: uuid.UUID,
     payload: Annotated[BanGuestRequest, Body(openapi_examples=BAN_GUEST_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    admin: User = Depends(require_org_permission(OrgPermission.GUESTS_BAN)),
+    actor: OrgActor = Depends(BANS_EDIT),
 ) -> BannedGuestPublic:
     """
-    Ban a guest in this organization. Records the admin who performed the ban and the reason.
+    Ban a guest in this organization. Records who banned (a user, or an API token with bans:edit) and the reason.
 
     Returns 404 if the guest isn't in this organization.
     Returns 409 if the guest is already banned in this organization.
@@ -547,22 +571,24 @@ async def ban_guest(
             detail=(
                 f"Cannot ban guest: '{guest.displayname}' (id={guest_id}) "
                 f"is already banned in this organization. They were banned on {existing_ban.banned_at} "
-                f"for reason: '{existing_ban.reason}'. "
+                f"for reason: '{redact_phone_in_reason(existing_ban.reason)}'. "
                 f"To update the ban reason, unban first via "
                 f"PATCH /organizations/{org_id}/guests/{guest_id}/unban, then re-ban."
             ),
         )
 
+    who = actor.actor_ref()
     ban = OrganizationBan(
         org_id=org_id,
         guest_id=guest_id,
-        banned_by_id=admin.id,
+        banned_by_id=who.user_id,
+        banned_by_token_id=who.token_id,
         banned_at=datetime.now(UTC),
         reason=payload.reason,
     )
     event = EventLog(
         event_type=EventType.BAN,
-        actor_id=admin.id,
+        **who.event_fields(),
         guest_id=guest_id,
         org_id=org_id,
         reason=payload.reason,
@@ -575,7 +601,7 @@ async def ban_guest(
 
     log.info(
         "Guest banned",
-        admin=admin.username,
+        **actor.log_fields("admin"),
         guest=guest.displayname,
         guest_id=str(guest_id),
         org_id=str(org_id),
@@ -593,13 +619,15 @@ async def ban_guest(
     dependencies=[Depends(contact_scope)],
     response_model=GuestPublic,
     summary="Unban a guest in this organization (org admin only)",
-    responses=UNBAN_GUEST_RESPONSES,
+    responses=with_token_errors(
+        UNBAN_GUEST_RESPONSES, BANS_EDIT, "Unban a guest in this organization (org admin only)"
+    ),
 )
 async def unban_guest(
     org_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    admin: User = Depends(require_org_permission(OrgPermission.GUESTS_BAN)),
+    actor: OrgActor = Depends(BANS_EDIT),
 ) -> GuestPublic:
     """
     Unban a guest in this organization. Removes the ban record (history stays in event log).
@@ -627,7 +655,7 @@ async def unban_guest(
 
     event = EventLog(
         event_type=EventType.UNBAN,
-        actor_id=admin.id,
+        **actor.actor_ref().event_fields(),
         guest_id=guest_id,
         org_id=org_id,
     )
@@ -638,7 +666,7 @@ async def unban_guest(
 
     log.info(
         "Guest unbanned",
-        admin=admin.username,
+        **actor.log_fields("admin"),
         guest=guest.displayname,
         guest_id=str(guest_id),
         org_id=str(org_id),
@@ -655,7 +683,7 @@ async def unban_guest(
     dependencies=[Depends(contact_scope)],
     response_model=list[GeocodeResult],
     summary="Search addresses in Argentina to set a meetup's location",
-    responses=GEOCODE_RESPONSES,
+    responses=with_token_errors(GEOCODE_RESPONSES, GEOCODE, "Search addresses in Argentina to set a meetup's location"),
 )
 async def geocode_address(
     org_id: uuid.UUID,
@@ -665,7 +693,7 @@ async def geocode_address(
         Query(description="Address text to search for"),
     ],
     session: Session = Depends(get_session),
-    _admin: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
+    _actor: OrgActor = Depends(GEOCODE),
     settings: Settings = Depends(get_settings),
 ) -> list[GeocodeResult]:
     """
@@ -712,6 +740,11 @@ def _to_banned_guest_public(guest: Guest, ban: OrganizationBan) -> BannedGuestPu
         banned_reason=ban.reason,
         banned_by_id=ban.banned_by_id,
         banned_by=CheckedInByPublic.model_validate(ban.banned_by) if ban.banned_by else None,
+        banned_by_token=(
+            EventActorTokenPublic(id=ban.banned_by_token.id, name=ban.banned_by_token.name)
+            if ban.banned_by_token
+            else None
+        ),
     )
 
 

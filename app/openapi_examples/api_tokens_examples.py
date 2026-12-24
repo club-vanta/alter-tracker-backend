@@ -13,7 +13,8 @@ Endpoints:
 
 from typing import Any
 
-from app.core.deps import IP_DENIED_DETAIL
+from app.core.config import Settings
+from app.core.deps import IP_DENIED_DETAIL, TOKEN_OTHER_ORG_DETAIL, OrgAccessDependency
 from app.openapi_examples._constants import ORG_UUID, TIMESTAMP_2024_03_20, TIMESTAMP_2024_03_23
 from app.openapi_examples._error_responses import (
     ResponsesDict,
@@ -89,12 +90,23 @@ def error_403_token_ip_denied() -> ResponsesDict:
     )
 
 
-def error_429_token_rate_limited(bucket: str, limit: int) -> ResponsesDict:
+def error_403_token_other_org() -> ResponsesDict:
+    """403 - The API token belongs to another organization."""
+    return _single(
+        403,
+        "The API token cannot do this",
+        "token_other_org",
+        "The token is of another organization",
+        {"detail": TOKEN_OTHER_ORG_DETAIL.format(org_id=ORG_UUID)},
+    )
+
+
+def error_429_token_rate_limited(bucket: str, limit: int, key: str = "token_rate_limited") -> ResponsesDict:
     """429 - The token used up one of its quotas; Retry-After says when the window ends."""
     return _single(
         429,
         "Quota of the API token used up",
-        "token_rate_limited",
+        key,
         f"Over the {bucket} quota",
         {
             "detail": (
@@ -342,3 +354,30 @@ VERIFY_API_TOKEN_RESPONSES: dict[int | str, dict[str, Any]] = {
     **_single(200, "The token is valid", "active", "Valid token", {"status": "active"}),
     **merge_error_responses(error_401_invalid_api_token(), error_429_token_rate_limited("verify", 30)),
 }
+
+
+def with_token_errors(responses: ResponsesDict, access: OrgAccessDependency, summary: str) -> ResponsesDict:
+    """
+    The responses of an org route that also takes API tokens (require_org_access): its own,
+    plus the token's 401, its 403s (permission, other org, IP filter) and its 429s.
+
+    summary is the route's summary, which the permission 403 quotes.
+    """
+    success = {code: entry for code, entry in responses.items() if int(code) < 400}
+    errors = {code: entry for code, entry in responses.items() if int(code) >= 400}
+    defaults = Settings.model_fields
+    quotas = [error_429_token_rate_limited("general", defaults["api_token_rate_general"].default)]
+    if access.external:
+        external = defaults["api_token_rate_external"].default
+        quotas.append(error_429_token_rate_limited("external", external, key="token_external_rate_limited"))
+    return {
+        **success,
+        **merge_error_responses(
+            errors,
+            error_401_invalid_api_token(),
+            error_403_token_lacks_permission(access.token_permission.value, summary),
+            error_403_token_other_org(),
+            error_403_token_ip_denied(),
+            *quotas,
+        ),
+    }

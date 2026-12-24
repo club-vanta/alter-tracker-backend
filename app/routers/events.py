@@ -1,10 +1,12 @@
 """
 Events router - org-scoped audit trail API.
 
-GET /organizations/{org_id}/events/                -> all events in org (org admin)
+GET /organizations/{org_id}/events/                -> all events in org (events:view_all)
 GET /organizations/{org_id}/events/meetups/{id}    -> events at a meetup (org member)
 GET /organizations/{org_id}/events/guests/{id}     -> events for a guest (org member; staff: bans only)
-GET /organizations/{org_id}/events/staff/{id}      -> events by a staff member (org member; staff: own only)
+GET /organizations/{org_id}/events/staff/{id}      -> events by a member (org member; staff: own only)
+
+API tokens call every route with events:read, and never see API_TOKEN_*, ORG_MEMBER_* nor ORG_ROLE_* events.
 
 Every event carries the org_id of the organization it happened in, and an
 org's log shows only its own events. Guest events (GUEST_CREATED,
@@ -27,14 +29,17 @@ from sqlmodel import Session, col, select
 
 from app.core.contact import contact_scope
 from app.core.database import get_session
-from app.core.deps import OrgAccess, get_org_access, get_org_member, require_org_permission
+from app.core.deps import OrgActor, require_org_access
 from app.core.permissions import OrgPermission
+from app.core.token_permissions import ApiTokenPermission
 from app.models.models import (
     EventLog,
     EventType,
     Meetup,
     User,
+    UserOrganization,
 )
+from app.openapi_examples.api_tokens_examples import with_token_errors
 from app.openapi_examples.events_examples import (
     LIST_ALL_EVENTS_RESPONSES,
     LIST_GUEST_EVENTS_RESPONSES,
@@ -52,6 +57,15 @@ from app.schemas.events import (
 
 log = structlog.get_logger(__name__)
 router = APIRouter(tags=["events"], dependencies=[Depends(contact_scope)])
+
+EVENTS_READ_ALL = require_org_access(OrgPermission.EVENTS_VIEW_ALL, ApiTokenPermission.EVENTS_READ)
+EVENTS_READ = require_org_access(None, ApiTokenPermission.EVENTS_READ)
+
+# What events:read never shows an API token (token scopes spec 11): how tokens are set up
+# (API_TOKEN_*), and member and role management (ORG_MEMBER_*, ORG_ROLE_*), which in tokens
+# is behind members:read. By prefix, so a new type of those families is hidden too.
+TOKEN_HIDDEN_EVENT_PREFIXES = ("API_TOKEN_", "ORG_MEMBER_", "ORG_ROLE_")
+TOKEN_HIDDEN_EVENT_TYPES = frozenset(e.value for e in EventType if e.value.startswith(TOKEN_HIDDEN_EVENT_PREFIXES))
 
 # Built from the EventType enum so this never goes stale as new event types are added.
 _EVENT_TYPE_FILTER_DESCRIPTION = f"Filter by event type(s), comma-separated: {', '.join(e.value for e in EventType)}"
@@ -106,11 +120,13 @@ def _build_event_query(
     guest_id: uuid.UUID | None = None,
     meetup_id: str | None = None,
     actor_id: int | None = None,
+    exclude_types: frozenset[str] = frozenset(),
 ):
     """
     Build a SQLModel select query for events in an org with the given filters.
 
-    All filters are optional and combine with AND logic.
+    All filters are optional and combine with AND logic. exclude_types applies after
+    the type filter: a type both asked for and excluded is not returned.
     Returns the query (not executed) for further modification.
     """
     query = select(EventLog).where(_org_scope(org_id))
@@ -118,6 +134,8 @@ def _build_event_query(
     event_types = _parse_event_types(type_param)
     if event_types:
         query = query.where(EventLog.event_type.in_(event_types))  # type: ignore[union-attr]
+    if exclude_types:
+        query = query.where(col(EventLog.event_type).not_in(exclude_types))
 
     if since:
         query = query.where(EventLog.timestamp >= since)
@@ -144,6 +162,11 @@ def _build_event_query(
         query = query.where(EventLog.actor_id == actor_id)
 
     return query
+
+
+def _hidden_from(actor: OrgActor) -> frozenset[str]:
+    """The event types this actor never sees: none for a user, TOKEN_HIDDEN_EVENT_TYPES for a token."""
+    return TOKEN_HIDDEN_EVENT_TYPES if actor.token is not None else frozenset()
 
 
 def _execute_paginated_query(
@@ -203,12 +226,14 @@ def _execute_paginated_query(
     "/organizations/{org_id}/events/",
     response_model=EventLogListResponse,
     summary="List all events in this organization (org admin only)",
-    responses=LIST_ALL_EVENTS_RESPONSES,
+    responses=with_token_errors(
+        LIST_ALL_EVENTS_RESPONSES, EVENTS_READ_ALL, "List all events in this organization (org admin only)"
+    ),
 )
 async def list_all_events(
     org_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _admin: User = Depends(require_org_permission(OrgPermission.EVENTS_VIEW_ALL)),
+    actor: OrgActor = Depends(EVENTS_READ_ALL),
     type: str | None = Query(
         default=None,
         description=_EVENT_TYPE_FILTER_DESCRIPTION,
@@ -237,6 +262,7 @@ async def list_all_events(
         guest_id=guest_id,
         meetup_id=meetup_id,
         actor_id=actor_id,
+        exclude_types=_hidden_from(actor),
     )
 
     return _execute_paginated_query(session, query, limit, offset)
@@ -249,13 +275,13 @@ async def list_all_events(
     "/organizations/{org_id}/events/meetups/{meetup_id}",
     response_model=EventLogListResponse,
     summary="List events at a specific meetup",
-    responses=LIST_MEETUP_EVENTS_RESPONSES,
+    responses=with_token_errors(LIST_MEETUP_EVENTS_RESPONSES, EVENTS_READ, "List events at a specific meetup"),
 )
 async def list_meetup_events(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _staff: User = Depends(get_org_member),
+    actor: OrgActor = Depends(EVENTS_READ),
     type: str | None = Query(
         default=None,
         description=_EVENT_TYPE_FILTER_DESCRIPTION,
@@ -287,6 +313,7 @@ async def list_meetup_events(
         since=since,
         until=until,
         meetup_id=str(meetup_id),
+        exclude_types=_hidden_from(actor),
     )
 
     return _execute_paginated_query(session, query, limit, offset)
@@ -299,13 +326,15 @@ async def list_meetup_events(
     "/organizations/{org_id}/events/guests/{guest_id}",
     response_model=EventLogListResponse,
     summary="List events for a specific guest in this organization",
-    responses=LIST_GUEST_EVENTS_RESPONSES,
+    responses=with_token_errors(
+        LIST_GUEST_EVENTS_RESPONSES, EVENTS_READ, "List events for a specific guest in this organization"
+    ),
 )
 async def list_guest_events(
     org_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    access: OrgAccess = Depends(get_org_access),
+    actor: OrgActor = Depends(EVENTS_READ),
     type: str | None = Query(
         default=None,
         description=_EVENT_TYPE_FILTER_DESCRIPTION,
@@ -322,10 +351,11 @@ async def list_guest_events(
     Authorization:
       - Any org member: only BAN/UNBAN events (need to know who's banned)
       - With events:view_all (org admin, SITE_ADMIN): all events for this guest in this org
+      - An API token with events:read: all events, but the ones hidden from tokens
     """
     get_guest_in_org_or_404(session, org_id, guest_id)
 
-    if not access.can(OrgPermission.EVENTS_VIEW_ALL):
+    if actor.access is not None and not actor.access.can(OrgPermission.EVENTS_VIEW_ALL):
         if type:
             requested = _parse_event_types(type) or []
             ban_types = {EventType.BAN.value, EventType.UNBAN.value}
@@ -343,6 +373,7 @@ async def list_guest_events(
         until=until,
         guest_id=guest_id,
         meetup_id=meetup_id,
+        exclude_types=_hidden_from(actor),
     )
 
     return _execute_paginated_query(session, query, limit, offset)
@@ -355,13 +386,15 @@ async def list_guest_events(
     "/organizations/{org_id}/events/staff/{staff_id}",
     response_model=EventLogListResponse,
     summary="List events by a specific staff member in this organization",
-    responses=LIST_STAFF_EVENTS_RESPONSES,
+    responses=with_token_errors(
+        LIST_STAFF_EVENTS_RESPONSES, EVENTS_READ, "List events by a specific staff member in this organization"
+    ),
 )
 async def list_staff_events(
     org_id: uuid.UUID,
     staff_id: int,
     session: Session = Depends(get_session),
-    access: OrgAccess = Depends(get_org_access),
+    actor: OrgActor = Depends(EVENTS_READ),
     type: str | None = Query(
         default=None,
         description=_EVENT_TYPE_FILTER_DESCRIPTION,
@@ -379,9 +412,17 @@ async def list_staff_events(
     Authorization:
       - Any org member: only their own events (staff_id must match current user)
       - With events:view_all (org admin, SITE_ADMIN): any staff member's events in this org
+      - An API token with events:read: any member's events. A user who is not a member of
+        this org is 404 like a missing one, so a token cannot probe other orgs' users.
     """
-    current_user = access.user
-    target_user = session.get(User, staff_id)
+    if actor.access is None:
+        target_user = session.exec(
+            select(User)
+            .join(UserOrganization, col(UserOrganization.user_id) == col(User.id))
+            .where(col(User.id) == staff_id, col(UserOrganization.org_id) == org_id)
+        ).first()
+    else:
+        target_user = session.get(User, staff_id)
     if not target_user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -392,12 +433,13 @@ async def list_staff_events(
             ),
         )
 
-    if not access.can(OrgPermission.EVENTS_VIEW_ALL) and current_user.id != staff_id:
+    access = actor.access
+    if access is not None and not access.can(OrgPermission.EVENTS_VIEW_ALL) and access.user.id != staff_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
                 f"You can only view your own events. "
-                f"You are user id={current_user.id}, but requested events for user id={staff_id}. "
+                f"You are user id={access.user.id}, but requested events for user id={staff_id}. "
                 f"Org admins can view any staff member's events."
             ),
         )
@@ -410,6 +452,7 @@ async def list_staff_events(
         guest_id=guest_id,
         meetup_id=meetup_id,
         actor_id=staff_id,
+        exclude_types=_hidden_from(actor),
     )
 
     return _execute_paginated_query(session, query, limit, offset)

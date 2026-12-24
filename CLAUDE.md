@@ -140,13 +140,14 @@ guest = get_guest_in_org_or_404(session, org_id, guest_id)
 
 - Un telefono se normaliza solo con `normalize_phone` (`app/services/phone.py`: E.164, moviles argentinos siempre `+549...`) y se loguea o se escribe en un `reason` solo con `mask_phone`.
 - Toda escritura que puede chocar con una fusion o una sincronizacion de la misma org (`_sync_rsvps`, la fusion de guests, la aprobacion de una solicitud, un cambio de telefono, el alta, el cambio de rol o la baja de un miembro, toda escritura de roles y el alta de un API token, por el tope de tokens por org) empieza con `lock_org(session, org_id)` (`app/services/org_lock.py`, advisory lock de transaccion) y hace un solo commit, que lo suelta.
-- Las rutas de integraciones se autentican con `require_token_permission(...)` o `get_token_principal` (`/integrations/...`) y `get_token_principal_any_ip` (`/api-tokens/verify`: sin filtro de IP, con su cupo `verify`, sin tocar `last_used_at`), nunca con `get_current_user`. Un API token no pasa por ninguna ruta con JWT.
+- Las rutas de integraciones se autentican con `require_token_permission(...)` o `get_token_principal` (`/integrations/...`) y `get_token_principal_any_ip` (`/api-tokens/verify`: sin filtro de IP, con su cupo `verify`, sin tocar `last_used_at`), nunca con `get_current_user`.
+- Una ruta con `{org_id}` acepta un usuario o un API token solo si depende de `require_org_access(<permiso de usuario o None>, <permiso de token>, external=<peso>)` (`app/core/deps.py`), que tambien da el `OrgActor` para `EventLog(**actor.actor_ref().event_fields())` y `actor.log_fields(...)`. Las demas rutas son solo JWT (`get_org_access`, `require_org_permission`, `get_site_admin`) y un token recibe 401. Cada ruta que acepta tokens figura en `TOKEN_ROUTES` de `tests/test_route_permissions.py`, y el cuerpo que ve un usuario no cambia: el recorrido compara con `tests/snapshots/route_walk.json`, que no se regraba para que un refactor pase.
 - Todo camino que autentica un token pasa por `authenticate_token` (`app/services/api_tokens.py`): ventana, filtro de IP, cupo y `last_used_at` en un solo lugar. Las reglas de crear y editar tokens (tope del creador, `requires`, contacto con vencimiento) viven en `app/services/api_token_admin.py` y se chequean sobre el token resultante. El catalogo es `app/core/token_permissions.py`.
 
 ### Datos de contacto
 
-- `phone`, `instagram_username` y Telegram solo los ve y los carga quien tiene `guests:contact` en la org (ADMIN y SITE_ADMIN siempre): `can_see_contact(access)` (`app/core/deps.py`) es el unico lugar que lo decide. La redaccion ocurre al serializar (`field_serializer` + `app/core/contact.py`) y niega por defecto.
-- Una ruta nueva con `{org_id}` que devuelva guests, solicitudes o eventos necesita `contact_scope` (en el router o en la ruta), y entra en el recorrido de `tests/test_contact_visibility.py`. Un schema nuevo con esos campos necesita su `field_serializer`.
+- `phone`, `instagram_username` y Telegram solo los ve y los carga quien tiene `guests:contact` en la org (ADMIN y SITE_ADMIN siempre), o un API token de la org con `contact:read`: `can_see_contact(org_id, principal, access)` (`app/core/deps.py`) es el unico lugar que lo decide. La redaccion ocurre al serializar (`field_serializer` + `app/core/contact.py`) y niega por defecto.
+- Una ruta nueva con `{org_id}` que devuelva guests, solicitudes o eventos necesita `contact_scope` (si acepta tokens) o `contact_scope_user` (solo JWT), en el router o en la ruta, y entra en el recorrido de `tests/test_contact_visibility.py`. Un schema nuevo con esos campos necesita su `field_serializer`.
 
 ### Avisos push
 
@@ -641,6 +642,7 @@ Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no expli
 - Un advisory lock de transaccion en tests queda tomado hasta el final del test (el `commit` de la app no cierra la transaccion del fixture). Para probar que una operacion lo respeta, tomarlo desde una segunda conexion de `test_engine` y usar `SET LOCAL lock_timeout` con `session.begin_nested()` (ver `test_merge_waits_for_org_lock`); las filas del test no son visibles desde esa conexion, asi que los locks de fila se prueban mirando el SQL (`FOR SHARE`, `FOR UPDATE`) con un listener `before_cursor_execute`. El listener va sobre `session.connection()`, no sobre `test_engine`: la conexion del fixture ya existe y un listener nuevo del engine no la ve (cuenta 0 consultas y el test pasa sin probar nada).
 - Algunos tests comparan el body exacto de una respuesta (por ejemplo `test_set_location_returns_200_with_the_saved_body_when_the_inline_fetch_hits_a_database_error` en `tests/test_meetup_weather.py`): un campo nuevo en `MeetupPublic` u otro schema los rompe. Correr la suite completa, no solo los tests de la tarea, antes de commitear.
 - Un test de "no toca la otra org" puede pasar sin el filtro por `org_id`: un dict por `mazmo_user_id` se queda con la ultima fila, que suele ser la de la org correcta. Crear el guest de la otra org despues del propio, o darle a la otra org una cuenta que la propia no tiene, y comprobar que el test falla al sacar el filtro.
+- `tests/snapshots/route_walk.json` se graba solo sobre el codigo de `main` (`UPDATE_ROUTE_WALK_SNAPSHOT=1`, en un worktree de `main`), nunca sobre la rama que cambia las rutas. Un dato del mundo que varia entre corridas (ids, fechas, filas con el mismo `timestamp`, que Postgres devuelve en cualquier orden) se normaliza en `_normalize` o `_events_in_canonical_order`: si no, el recorrido falla de a ratos en CI.
 - Los fakes de `MazmoClient.fetch_user_by_username` tienen que ser `MazmoUserWithId` reales (con `MazmoAvatarEntry`), no `SimpleNamespace`: el router llama `as_entry()` para escribir el perfil con `write_mazmo_profiles`.
 
 **Push**
@@ -653,6 +655,7 @@ Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no expli
 
 - `direnv exec .` pisa `PYTHONPATH`: para el script de OpenAPI, `direnv exec . env PYTHONPATH=. uv run python scripts/generate_openapi.py`.
 - `codecov/patch` no es obligatorio pero los PRs lo pasan: antes de pushear, correr `pytest --cov=app --cov-report=json:<archivo>` y cruzar `missing_lines` con `git diff --unified=0 main -- app`. Su resultado es un check run (`gh api .../commits/<sha>/check-runs`), no un commit status: buscarlo en `/statuses` no lo encuentra nunca.
+- El reporte de coverage lee el codigo fuente al escribirse, no al empezar: editar un archivo de `app/` mientras corre `pytest --cov` deja `missing_lines` corridas (lineas vacias como no cubiertas). No tocar `app/` hasta que termine, o volver a correrlo.
 
 **Schemas**
 

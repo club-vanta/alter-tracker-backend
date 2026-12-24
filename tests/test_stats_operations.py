@@ -544,6 +544,8 @@ def test_operations_stats_returns_200_with_exact_aggregate_body(
                 "reason": "Rude at the door",
                 "timestamp": _utc_z(banned_at),
                 "actor_username": "door_checker",
+                "actor_token_id": None,
+                "actor_token_name": None,
             }
         ],
         "comparison_kind": "PREVIOUS_PERIOD",

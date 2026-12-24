@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_seriali
 
 from app.core.contact import contact_value, redact_phone_in_reason
 from app.models.models import GuestAttendanceStatus, GuestType, RsvpSource
-from app.schemas.events import EventActorPublic
+from app.schemas.events import EventActorPublic, EventActorTokenPublic
 
 
 def _strip_leading_at(value: str | None) -> str | None:
@@ -281,8 +281,10 @@ class BannedGuestPublic(BaseModel):
     banned_at: datetime
     banned_reason: str
     banned_by_id: int | None
-    # None when the ban predates attribution or the admin's row is gone.
+    # None when the ban predates attribution, the admin's row is gone, or an API token banned.
     banned_by: CheckedInByPublic | None
+    # The API token that banned, when no user did.
+    banned_by_token: EventActorTokenPublic | None
 
     # The admin's free text: a phone typed there is contact data too.
     @field_serializer("banned_reason")

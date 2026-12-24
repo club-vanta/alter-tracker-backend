@@ -652,6 +652,8 @@ OPERATIONS_STATS_EXAMPLE = {
             "reason": "Disrespect at the door",
             "timestamp": "2026-04-19T23:10:00Z",
             "actor_username": "carlos",
+            "actor_token_id": None,
+            "actor_token_name": None,
         },
         {
             "guest_id": "b2c3d4e5-f6a7-8901-bcde-f12345678902",
@@ -659,6 +661,8 @@ OPERATIONS_STATS_EXAMPLE = {
             "reason": None,
             "timestamp": "2026-04-05T22:40:00Z",
             "actor_username": None,
+            "actor_token_id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
+            "actor_token_name": "Puerta",
         },
     ],
     "comparison_kind": "PREVIOUS_PERIOD",

@@ -756,6 +756,8 @@ class OrganizationBan(SQLModel, table=True):
             ["api_tokens.id", "api_tokens.org_id"],
             name="fk_organization_bans_token_org",
         ),
+        # A user or a token banned, never both (migration 0038).
+        CheckConstraint("num_nonnulls(banned_by_id, banned_by_token_id) <= 1", name="ck_organization_bans_one_actor"),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -773,6 +775,14 @@ class OrganizationBan(SQLModel, table=True):
     org: Organization = Relationship(back_populates="bans", sa_relationship_kwargs={"overlaps": "guest,org_bans"})
     guest: Guest = Relationship(back_populates="org_bans", sa_relationship_kwargs={"overlaps": "bans,org"})
     banned_by: Optional["User"] = Relationship()
+    # viewonly: the composite FK includes org_id, which the org and guest relationships write.
+    banned_by_token: Optional["OrgApiToken"] = Relationship(
+        sa_relationship_kwargs={
+            "primaryjoin": "OrganizationBan.banned_by_token_id == OrgApiToken.id",
+            "foreign_keys": "[OrganizationBan.banned_by_token_id]",
+            "viewonly": True,
+        }
+    )
 
 
 # ── Guest Displayname History ────────────────────────────────────────────────────

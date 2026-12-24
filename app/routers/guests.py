@@ -33,10 +33,17 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import Session, select
 
 from app.core.config import Settings, get_settings
-from app.core.contact import contact_scope
+from app.core.contact import contact_scope_user, redact_phone_in_reason
 from app.core.database import get_session
 from app.core.db_errors import violated_constraint
-from app.core.deps import OrgAccess, can_see_contact, get_org_access, get_org_member, require_org_permission
+from app.core.deps import (
+    OrgAccess,
+    RequestPrincipal,
+    can_see_contact,
+    get_org_access,
+    get_org_member,
+    require_org_permission,
+)
 from app.core.permissions import OrgPermission
 from app.models.models import (
     EventLog,
@@ -87,7 +94,7 @@ from app.services.sync import refresh_mazmo_guests, write_mazmo_profiles
 from app.services.telegram import InvalidTelegramError, normalize_telegram, telegram_change_reason
 
 log = structlog.get_logger(__name__)
-router = APIRouter(prefix="/organizations/{org_id}/guests", tags=["guests"], dependencies=[Depends(contact_scope)])
+router = APIRouter(prefix="/organizations/{org_id}/guests", tags=["guests"], dependencies=[Depends(contact_scope_user)])
 
 GUEST_ORG_MAZMO_UNIQUE_CONSTRAINT = "uq_guests_org_mazmo_user_id"
 GUEST_ORG_PHONE_UNIQUE_CONSTRAINT = "uq_guests_org_phone"
@@ -151,7 +158,7 @@ def _find_guest_by_mazmo_user_id(session: Session, org_id: uuid.UUID, mazmo_user
 
 def _require_contact_access(access: OrgAccess) -> None:
     """403 for a call that writes contact data (phone, Instagram, Telegram), unless access may see it."""
-    if not can_see_contact(access):
+    if not can_see_contact(access.org_id, RequestPrincipal(user=access.user, token=None), access):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="contact_admin_only")
 
 
@@ -656,7 +663,7 @@ async def unlink_guest_mazmo(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 f"Cannot unlink: guest '{guest.displayname}' (id={guest_id}) has an active ban "
-                f"in this organization (reason: '{active_ban.reason}'). "
+                f"in this organization (reason: '{redact_phone_in_reason(active_ban.reason)}'). "
                 f"Unlinking is blocked because it would free Mazmo handle "
                 f"'@{guest.mazmo_handle}' to be re-registered via POST /organizations/{org_id}/guests/mazmo "
                 f"as a brand-new, unbanned guest. "

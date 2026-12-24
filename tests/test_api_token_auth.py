@@ -19,6 +19,7 @@ from app.core.deps import require_token_permission
 from app.models.models import ApiTokenPermission, Organization, OrgApiToken, User
 from app.services.api_tokens import TokenPrincipal, generate_secret, hash_secret, is_well_formed
 from tests.conftest import make_api_token
+from tests.test_route_permissions import CALLS, TOKEN_ROUTES, Actor, World, _describe
 
 REGISTRATIONS = "/integrations/registrations"
 
@@ -193,6 +194,39 @@ def test_jwt_routes_reject_api_token(client: TestClient, session: Session, org: 
 
     assert guests.status_code == status.HTTP_401_UNAUTHORIZED
     assert meetups.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.fixture
+def world(
+    client: TestClient,
+    session: Session,
+    org: Organization,
+    site_admin_user: User,
+    mock_mazmo_for_guests,
+    mock_mazmo_for_meetups,
+) -> World:
+    """The org of the route walk (tests/test_route_permissions.py)."""
+    return World(client, session, org, site_admin_user)
+
+
+def test_site_token_reaches_no_org_route(world: World):
+    """
+    Verify that the site token (registrations:create only) gets 401 on every USER_ONLY route with {org_id}
+    and 403 on every route that takes tokens.
+
+    WHY: a leaked site token must not reach any org route (token scopes spec 15.1).
+    """
+    secret = make_api_token(world.session, org=world.org, created_by=world.admin_user)[1]
+    headers = {"Authorization": f"Bearer {secret}"}
+
+    wrong = [
+        _describe(response)
+        for call in CALLS
+        if (response := world.call(call, Actor.ADMIN, headers)).status_code
+        != (status.HTTP_403_FORBIDDEN if (call.method, call.route) in TOKEN_ROUTES else status.HTTP_401_UNAUTHORIZED)
+    ]
+
+    assert wrong == []
 
 
 def test_verify_warns_about_stored_permissions_without_effect(
