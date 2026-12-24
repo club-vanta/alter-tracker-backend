@@ -29,6 +29,7 @@ CONTACT_VISIBLE: ContextVar[bool] = ContextVar("contact_visible", default=False)
 _PHONE_IN_REASON = re.compile(r"\+[\d*]{4,}")
 # A phone as a person types it in free text: "+54 9 11 5555-1234", "11 5555-1234" (token scopes spec 8.2).
 # Bounded so it never starts or ends inside a word, a UUID or a key=value.
+# No "/" separator on purpose: a typed date ("23/12/2026") has 8 digits and must stay readable.
 _TYPED_PHONE = re.compile(r"(?<![\w-])\+?\(?\d[\d\s().*-]*\d(?![\w-])")
 # A typed candidate is a phone from this many digits on: "turno 2 - 3 - 4 - 5" stays.
 _TYPED_PHONE_MIN_DIGITS = 8
@@ -37,7 +38,7 @@ _TYPED_PHONE_MIN_DIGITS = 8
 _PROTECTED_IN_REASON = re.compile(
     r"\b(?:mazmo_user_id|guest_id|meetup_id|id)=\d{1,9}(?!\d)"
     r"|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-    r"|\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?",
+    r"|(?<![\d-])\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?(?![\d-])",
     re.IGNORECASE,
 )
 # A Telegram change reason carries the handles whole, with their @.

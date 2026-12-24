@@ -257,7 +257,9 @@ class OrgPermissionCheck:
 def _route_summary(request: Request) -> str:
     """The summary of the route being called (every route has one), for 403 messages."""
     route = request.scope.get("route")
-    return route.summary or request.url.path if isinstance(route, APIRoute) else request.url.path
+    if isinstance(route, APIRoute):
+        return route.summary or request.url.path
+    return request.url.path
 
 
 def _role_lacks_permission(request: Request, access: OrgAccess, permission: OrgPermission) -> HTTPException:
@@ -654,7 +656,6 @@ class OrgAccessDependency:
         return actor
 
 
-@cache
 def require_org_access(
     user: OrgPermission | None, token: ApiTokenPermission, *, external: int = 0
 ) -> OrgAccessDependency:
@@ -666,5 +667,13 @@ def require_org_access(
     external: the route's weight in the token's external quota (it calls Mazmo, weather or
     geocoding); 0 for none. Cached: one object per combination, so the request cache and
     openapi.json stay stable.
+    The external quota is consumed before FastAPI validates the query, so a request that ends
+    in 422 also uses its units (spec 10.2 counts rejected requests too).
     """
+    return _org_access_dependency(user, token, external)
+
+
+@cache
+def _org_access_dependency(user: OrgPermission | None, token: ApiTokenPermission, external: int) -> OrgAccessDependency:
+    # Positional only, so external=0 and an omitted external are the same cache key.
     return OrgAccessDependency(user, token, external)

@@ -437,6 +437,8 @@ def test_custom_role_without_guests_contact_sees_no_contact_on_its_admin_routes(
         ("(011) 4555.1234", "[hidden]"),
         # Not a key the code writes: only the number goes.
         ("tel=1155551234", "tel=[hidden]"),
+        # Shaped like the start of an ISO date, but longer: not protected.
+        ("1155-55-1234", "[hidden]"),
     ],
 )
 def test_typed_phone_is_hidden_from_who_may_not_see_contact(typed: str, hidden: str):
@@ -457,8 +459,9 @@ def test_typed_phone_is_hidden_from_who_may_not_see_contact(typed: str, hidden: 
         "Payment undone on 2026-12-23T20:12:49.156836+00:00 by mistake",
         "turno 2 - 3 - 4 - 5",
         "llego 20:15 con 3 amigos",
+        "vuelve el 23/12/2026",
     ],
-    ids=["uuid", "code-ids", "iso-datetime", "short-numbers", "time"],
+    ids=["uuid", "code-ids", "iso-datetime", "short-numbers", "time", "typed-date"],
 )
 def test_reason_without_a_phone_stays_as_written(reason: str):
     """

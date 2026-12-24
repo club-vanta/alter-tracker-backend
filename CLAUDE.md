@@ -147,7 +147,7 @@ guest = get_guest_in_org_or_404(session, org_id, guest_id)
 ### Datos de contacto
 
 - `phone`, `instagram_username` y Telegram solo los ve y los carga quien tiene `guests:contact` en la org (ADMIN y SITE_ADMIN siempre), o un API token de la org con `contact:read`: `can_see_contact(org_id, principal, access)` (`app/core/deps.py`) es el unico lugar que lo decide. La redaccion ocurre al serializar (`field_serializer` + `app/core/contact.py`) y niega por defecto.
-- Una ruta nueva con `{org_id}` que devuelva guests, solicitudes o eventos necesita `contact_scope` (si acepta tokens) o `contact_scope_user` (solo JWT), en el router o en la ruta,, y entra en el recorrido de `tests/test_contact_visibility.py`. Un schema nuevo con esos campos necesita su `field_serializer`.
+- Una ruta nueva con `{org_id}` que devuelva guests, solicitudes o eventos necesita `contact_scope` (si acepta tokens) o `contact_scope_user` (solo JWT), en el router o en la ruta, y entra en el recorrido de `tests/test_contact_visibility.py`. Un schema nuevo con esos campos necesita su `field_serializer`.
 
 ### Avisos push
 

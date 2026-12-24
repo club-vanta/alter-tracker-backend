@@ -13,6 +13,7 @@ Endpoints:
 
 from typing import Any
 
+from app.core.config import Settings
 from app.core.deps import IP_DENIED_DETAIL, TOKEN_OTHER_ORG_DETAIL, OrgAccessDependency
 from app.openapi_examples._constants import ORG_UUID, TIMESTAMP_2024_03_20, TIMESTAMP_2024_03_23
 from app.openapi_examples._error_responses import (
@@ -364,9 +365,11 @@ def with_token_errors(responses: ResponsesDict, access: OrgAccessDependency, sum
     """
     success = {code: entry for code, entry in responses.items() if int(code) < 400}
     errors = {code: entry for code, entry in responses.items() if int(code) >= 400}
-    quotas = [error_429_token_rate_limited("general", 1200)]
+    defaults = Settings.model_fields
+    quotas = [error_429_token_rate_limited("general", defaults["api_token_rate_general"].default)]
     if access.external:
-        quotas.append(error_429_token_rate_limited("external", 30, key="token_external_rate_limited"))
+        external = defaults["api_token_rate_external"].default
+        quotas.append(error_429_token_rate_limited("external", external, key="token_external_rate_limited"))
     return {
         **success,
         **merge_error_responses(

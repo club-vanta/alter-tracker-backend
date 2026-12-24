@@ -20,12 +20,14 @@ from sqlalchemy import event
 from sqlmodel import Session, select
 from structlog.testing import capture_logs
 
+from app.core import deps
 from app.core.config import Settings, get_settings
 from app.core.deps import OrgAccessDependency, OrgActor, get_now
 from app.core.token_permissions import TOKEN_PERMISSIONS, ApiTokenPermission, effective_permissions
 from app.main import app
 from app.models.models import EventLog, EventType, Organization, OrganizationBan, OrgApiToken, User
 from app.services import geocoding
+from app.services.api_tokens import RateBucket
 from tests.conftest import make_api_token, make_ban, make_guest, make_org, make_org_member, make_user
 from tests.test_route_permissions import (
     CALLS,
@@ -43,6 +45,7 @@ TP = ApiTokenPermission
 # Every key but registrations:create, which is exclusive (spec 4.2).
 ALL_BUT_CREATE = tuple(p.value for p in TP if p is not TP.REGISTRATIONS_CREATE)
 TYPED_REASON = "acosa, su tel es 11 5555-1234"
+BANNED_PHONE = "+5491144448888"
 
 
 def _with_requires(permission: ApiTokenPermission) -> tuple[str, ...]:
@@ -224,7 +227,12 @@ def test_token_of_another_org_gets_403_on_every_token_route(world: World):
 
 
 def _contact_world(world: World) -> None:
-    """A ban reason with a typed phone and a phone event on the guest."""
+    """A banned guest with every contact field, a ban reason with a typed phone and a phone event on the guest."""
+    banned = world.banned
+    banned.phone = BANNED_PHONE
+    banned.instagram_username = "vetada"
+    banned.telegram_username = "vetada_tg"
+    world.session.add(banned)
     ban = world.session.exec(select(OrganizationBan).where(OrganizationBan.guest_id == world.banned.id)).one()
     ban.reason = TYPED_REASON
     world.session.add(ban)
@@ -260,6 +268,8 @@ def _contact_reads(world: World, headers: dict[str, str]) -> str:
         world.client.get(f"{org}/events/meetups/{world.meetup.id}", headers=headers),
         world.client.get(f"{org}/stats/operations", headers=headers),
         world.client.patch(f"{org}/guests/{world.banned.id}/ban", json={"reason": "otra vez"}, headers=headers),
+        # Last: it lifts the ban, and its GuestPublic carries phone, Instagram and Telegram.
+        world.client.patch(f"{org}/guests/{world.banned.id}/unban", headers=headers),
     ]
     for response in responses:
         assert response.status_code in (status.HTTP_200_OK, status.HTTP_409_CONFLICT), _describe(response)
@@ -279,9 +289,12 @@ def test_token_without_contact_read_sees_no_contact(world: World):
 
     text = _contact_reads(world, _bearer(world, *keys))
 
-    assert "5555-1234" not in text
-    assert PHONE not in text
-    assert '"instagram_username":"' not in text
+    assert "5555" not in text
+    assert "44448888" not in text
+    assert "vetada" not in text
+    assert '"phone":null' in text
+    assert '"instagram_username":null' in text
+    assert '"telegram_username":null' in text
     assert "acosa, su tel es [hidden]" in text
 
 
@@ -292,17 +305,14 @@ def test_token_with_contact_read_sees_contact(world: World):
     WHY: the check above would pass with a route that never shows contact; this proves contact_scope runs.
     """
     _contact_world(world)
-    world.guest.instagram_username = "nube"
-    banned = world.banned
-    banned.instagram_username = "vetada"
-    world.session.add(banned)
-    world.session.flush()
 
     text = _contact_reads(world, _bearer(world, "contact:read", "bans:edit", "events:read", "stats:read"))
 
     assert TYPED_REASON in text
     assert f"Phone set to {PHONE}" in text
     assert '"instagram_username":"vetada"' in text
+    assert '"telegram_username":"vetada_tg"' in text
+    assert f'"phone":"{BANNED_PHONE}"' in text
 
 
 # -- Writes by a token --
@@ -518,10 +528,15 @@ def test_geocode_commits_the_external_count_before_the_route_body(world: World, 
     """
     commits: list[str] = []
     real_commit = world.session.commit
+    real_consume = deps.consume_rate
 
     def commit() -> None:
         commits.append("commit")
         real_commit()
+
+    def consume(*args: Any, **kwargs: Any) -> Any:
+        commits.append(f"consume {args[2]}")
+        return real_consume(*args, **kwargs)
 
     async def failing_get(*_args: Any, **_kwargs: Any) -> None:
         commits.append("photon")
@@ -530,7 +545,7 @@ def test_geocode_commits_the_external_count_before_the_route_body(world: World, 
     photon.side_effect = failing_get
     _external_limit(1)
     try:
-        with patch.object(world.session, "commit", commit):
+        with patch.object(world.session, "commit", commit), patch.object(deps, "consume_rate", consume):
             headers = _bearer(world, "meetups:edit")
             url = f"/organizations/{world.org.id}/geocode"
             failed = world.client.get(url, params={"q": "Corrientes 1234"}, headers=headers)
@@ -540,7 +555,8 @@ def test_geocode_commits_the_external_count_before_the_route_body(world: World, 
 
     assert failed.status_code == status.HTTP_502_BAD_GATEWAY
     assert limited.status_code == status.HTTP_429_TOO_MANY_REQUESTS
-    assert commits.index("photon") > 0 and commits[commits.index("photon") - 1] == "commit"
+    photon_at = commits.index("photon")
+    assert commits[photon_at - 2 : photon_at] == [f"consume {RateBucket.EXTERNAL}", "commit"]
 
 
 def test_user_geocode_has_no_quota(world: World, photon: AsyncMock):
@@ -609,10 +625,10 @@ def test_token_request_authenticates_once(world: World):
     lookups = [s for s in statements if "FROM api_tokens" in s and "secret_hash" in s]
     touches = [s for s in statements if s.startswith("UPDATE api_tokens") and "last_used_at" in s]
     assert len(lookups) == 1
-    assert len(touches) <= 1
+    assert len(touches) == 1
 
 
-def test_get_now_is_the_clock_of_the_token_principal(world: World):
+def test_token_route_returns_401_before_not_before_and_200_after(world: World):
     """
     Verify that a token before its not_before is 401 on a token route.
 
@@ -639,7 +655,7 @@ def test_get_now_is_the_clock_of_the_token_principal(world: World):
     assert later.status_code == status.HTTP_200_OK
 
 
-def test_access_checks_are_built_once(world: World):
+def test_stats_routes_share_one_access_check(world: World):
     """
     Verify that the stats routes share one access check object.
 
@@ -668,3 +684,37 @@ def test_ban_list_of_another_org_is_never_shown(world: World):
     response = world.client.get(f"/organizations/{world.org.id}/guests/banned", headers=_bearer(world, "bans:read"))
 
     assert "Ajena" not in response.text
+
+
+def test_require_org_access_returns_the_same_object_with_or_without_external_zero():
+    """
+    Verify that require_org_access(user, token) and require_org_access(user, token, external=0) are one object.
+
+    WHY: two objects for one rule would run the check, and the external quota, twice in a request.
+    """
+    from app.core.deps import require_org_access
+    from app.core.permissions import OrgPermission
+
+    assert require_org_access(None, TP.EVENTS_READ) is require_org_access(None, TP.EVENTS_READ, external=0)
+    assert require_org_access(OrgPermission.MEETUPS_MANAGE, TP.MEETUPS_EDIT, external=1) is not require_org_access(
+        OrgPermission.MEETUPS_MANAGE, TP.MEETUPS_EDIT
+    )
+
+
+def test_api_token_scheme_is_only_on_token_routes_and_integrations():
+    """
+    Verify that in openapi.json the ApiToken scheme appears only on TOKEN_ROUTES and on the token-only routes.
+
+    WHY: a new route without {org_id} that takes the request principal would escape the org route table.
+    """
+    token_paths = {(m, p.replace(":uuid", "")) for m, p in TOKEN_ROUTES}
+    wrong = [
+        (method.upper(), path)
+        for path, operations in app.openapi()["paths"].items()
+        for method, operation in operations.items()
+        if any("ApiToken" in entry for entry in operation.get("security", []))
+        and (method.upper(), path) not in token_paths
+        and not path.startswith(("/integrations/", "/api-tokens/verify"))
+    ]
+
+    assert wrong == []

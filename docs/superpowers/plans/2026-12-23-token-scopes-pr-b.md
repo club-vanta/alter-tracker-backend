@@ -13,7 +13,7 @@ Out of scope (PR C and D): the routers `meetups`, `guests` and `registration_req
 - `contact_scope_user` is today's `contact_scope` (on `get_org_access`), so the order of the 403s of `PATCH /organizations/{org_id}` does not change. It serves the USER_ONLY routes of `organizations`, `org_roles` and the routers `meetups`, `guests` and `registration_requests`. `api_tokens` has no `contact_scope`.
 - `OrgActor` also carries the user's `OrgAccess` (`None` for a token): the events routes read `access.can(EVENTS_VIEW_ALL)` for users, as today (`app/routers/events.py:328`, `:395`).
 - The `*_by_token` responses enter with the PR that writes their column: in B only `BannedGuestPublic.banned_by_token` (with the `selectinload` of the viewonly relationship `OrganizationBan.banned_by_token`) and the token of a ban in the stats ban list (`BanRowPublic.actor_token_id`, `actor_token_name`). `checked_in_by_token`, `paid_by_token`, `decided_by_token`, `contacted_by_token` and the history's `actor_token` go to C with their writes: a field nothing can fill yet would be noise in `openapi.json` and in Velvet.
-- `banned_by_token_id` gets its `CHECK (num_nonnulls(banned_by_id, banned_by_token_id) <= 1)` in B (17, row D), in migration `0038_organization_bans_actor_check.py` (`down_revision = "0037"`). Its `upgrade()` first sets `banned_by_token_id = NULL` where `banned_by_id` is set (17, rollback).
+- `banned_by_token_id` gets its `CHECK (num_nonnulls(banned_by_id, banned_by_token_id) <= 1)` in B (17, row D), in migration `0038_organization_bans_one_actor.py` (`down_revision = "0037"`). Its `upgrade()` first sets `banned_by_token_id = NULL` where `banned_by_id` is set (17, rollback).
 - The "API token" case of `test_walk_rejects_callers_without_an_approved_session` moves to `tests/test_api_token_auth.py` in the first commit, so the user walk is not touched by the refactor; it becomes "a valid token gets 401 on every USER_ONLY route and 403 on every token route it lacks the permission of".
 
 ## Decisions where the spec leaves room
@@ -57,6 +57,16 @@ Out of scope (PR C and D): the routers `meetups`, `guests` and `registration_req
 
 Taken: the ban list serializer moves next to the `stats` `contact_scope`; the two guardians of 7.2 and 4.3; the stats ban list and the ban 409 in the contact walk; the exact-body test of the operations stats; empty bearer and `Basic` scheme in the rejection walk (checked green on the old code); the success headers of the `external` quota; exclusions by prefix; routes and tests in one commit; the extra 401 routes, the commit spy and the 429 count; the `CLAUDE.md` contact section.
 Kept: `0038` on `0037`. Roles PR 6 creates `0037` and merges first; until its branch is pushed, `0038` is written on `0036` and its `down_revision` moved at the rebase.
+
+## From the diff review
+
+Fixed: the geocode commit-order test spies on `consume_rate` (a fresh token's `last_used_at` commit made it pass without the quota commit; checked by removing that commit), the contact walk gives the banned guest phone, Instagram and Telegram and reads the unban `GuestPublic`, `require_org_access` caches on positional arguments (an explicit `external=0` built a second object), an openapi.json guardian keeps the `ApiToken` scheme on `TOKEN_ROUTES` and the token-only routes, the ISO date protection no longer matches inside a longer number, the 429 examples read the limits from `Settings`.
+
+Kept, with the reason:
+- No `/` separator in typed phones: "23/12/2026" has 8 digits and a typed date must stay readable in a reason.
+- The route summaries "(org admin only)" stay: the user 403 quotes them and the user walk must not change. PR C or D can rename them with their own snapshot change.
+- The hidden event families and the member lookup for `/events/staff/{id}` stay in `app/routers/events.py`: they are access rules of the route (like the `_get_..._or_404` helpers), not business counts.
+- `with_token_errors` takes the summary as an argument: the example is built at import time, before the route exists.
 
 ## Rollback
 
