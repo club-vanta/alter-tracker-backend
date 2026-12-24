@@ -232,7 +232,10 @@ def _staff(session: Session, conditions: list[ColumnElement[bool]]) -> list[Staf
         .where(*conditions, attendance_status_expr().in_(_ATTENDED))
         .group_by(checker, username, token, token_name)
     )
-    rows = [StaffCheckins(*row) for row in session.execute(query)]
+    rows = [
+        StaffCheckins(user_id=user_id, username=name, token_id=token_id, token_name=token_label, checkins=checkins)
+        for user_id, name, token_id, token_label, checkins in session.execute(query)
+    ]
     return sorted(rows, key=_staff_order)
 
 

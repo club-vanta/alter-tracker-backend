@@ -13,6 +13,7 @@ import pytest
 import structlog
 from fastapi import status
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 from sqlmodel import Session, col, select
 from structlog.testing import capture_logs
 
@@ -151,6 +152,35 @@ def test_user_undo_and_check_in_after_a_token_check_in_name_only_the_user(world:
     assert again.json()["checked_in_by_token"] is None
     rsvp = _rsvp(world, world.meetup, world.guest)
     assert (rsvp.checked_in_by_id, rsvp.checked_in_by_token_id) == (world.staff_user.id, None)
+
+
+def test_undo_checkin_reads_the_rsvp_for_update(world: World):
+    """
+    Verify that undo check-in reads the RSVP with FOR UPDATE, like check-in.
+
+    WHY: the undo clears both actor columns from what it read; without the lock two undos both
+    pass the has_arrived check and log two UNDO_CHECK_IN, and a stale read can leave a token column.
+    """
+    # Arrange
+    headers = world.headers(Actor.STAFF)
+    assert _checkin(world, headers).status_code == status.HTTP_200_OK
+    statements: list[str] = []
+
+    def record(_conn: object, _cursor: object, statement: str, *_rest: object) -> None:
+        statements.append(statement)
+
+    # Act
+    connection = world.session.connection()
+    event.listen(connection, "before_cursor_execute", record)
+    try:
+        response = _undo_checkin(world, headers)
+    finally:
+        event.remove(connection, "before_cursor_execute", record)
+
+    # Assert
+    assert response.status_code == status.HTTP_200_OK
+    reads = [s for s in statements if s.lstrip().startswith("SELECT") and "FROM meetup_rsvps" in s]
+    assert reads and "FOR UPDATE" in reads[0]
 
 
 def test_payment_by_token_records_the_token_and_its_undo_clears_both(world: World):

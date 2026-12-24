@@ -5631,6 +5631,12 @@
                     "value": {
                       "detail": "Cannot create meetup: a meetup with this Mazmo URL already exists. Existing meetup: id=a1b2c3d4-e5f6-7890-abcd-ef1234567890, name='Alter C\u00f3rdoba - Marzo 2024', date=2024-03-23 19:00:00+00:00. Each Mazmo event can only be tracked once."
                     }
+                  },
+                  "tracked_by_other_org": {
+                    "summary": "Mazmo URL tracked by another organization (not named)",
+                    "value": {
+                      "detail": "Cannot create meetup: this Mazmo event is already tracked by another organization. Each Mazmo event can only be tracked once. Check the URL, or ask a site admin."
+                    }
                   }
                 }
               }
@@ -7410,7 +7416,7 @@
           "meetups"
         ],
         "summary": "Change a guest's category for this meetup (org admin only)",
-        "description": "Change a guest's category (NORMAL/INVITED/VENDOR/STAFF) at this meetup.\n\nINVITED, VENDOR, and STAFF guests are exempt from the payment check-in\ngate regardless of has_paid - see checkin_guest(). This does not touch\nhas_paid, paid_at, or paid_by_id.\n\nReturns 404 if the guest is not RSVPed to this meetup.\nReturns 409 if the meetup is finalized.",
+        "description": "Change a guest's category (NORMAL/INVITED/VENDOR/STAFF) at this meetup.\n\nINVITED, VENDOR, and STAFF guests are exempt from the payment check-in\ngate regardless of has_paid - see checkin_guest(). This does not touch\nhas_paid, paid_at, paid_by_id or paid_by_token_id.\n\nReturns 404 if the guest is not RSVPed to this meetup.\nReturns 409 if the meetup is finalized.",
         "operationId": "update_guest_type_organizations__org_id__meetups__meetup_id__guests__guest_id__type_patch",
         "security": [
           {

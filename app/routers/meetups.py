@@ -955,7 +955,7 @@ async def update_guest_type(
 
     INVITED, VENDOR, and STAFF guests are exempt from the payment check-in
     gate regardless of has_paid - see checkin_guest(). This does not touch
-    has_paid, paid_at, or paid_by_id.
+    has_paid, paid_at, paid_by_id or paid_by_token_id.
 
     Returns 404 if the guest is not RSVPed to this meetup.
     Returns 409 if the meetup is finalized.
