@@ -654,6 +654,7 @@ Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no expli
 
 - `direnv exec .` pisa `PYTHONPATH`: para el script de OpenAPI, `direnv exec . env PYTHONPATH=. uv run python scripts/generate_openapi.py`.
 - `codecov/patch` no es obligatorio pero los PRs lo pasan: antes de pushear, correr `pytest --cov=app --cov-report=json:<archivo>` y cruzar `missing_lines` con `git diff --unified=0 main -- app`. Su resultado es un check run (`gh api .../commits/<sha>/check-runs`), no un commit status: buscarlo en `/statuses` no lo encuentra nunca.
+- El reporte de coverage lee el codigo fuente al escribirse, no al empezar: editar un archivo de `app/` mientras corre `pytest --cov` deja `missing_lines` corridas (lineas vacias como no cubiertas). No tocar `app/` hasta que termine, o volver a correrlo.
 
 **Schemas**
 
