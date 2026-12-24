@@ -322,6 +322,7 @@ class GuestSyncer:
                     "has_arrived",
                     "arrival_time",
                     "arrival_order",
+                    "checked_in_by_id",
                     "checked_in_by_token_id",
                     "has_paid",
                     "paid_at",

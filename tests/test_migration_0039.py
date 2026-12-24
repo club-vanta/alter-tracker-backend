@@ -180,8 +180,11 @@ def test_check_rejects_a_row_with_a_user_and_a_token(session: Session, statement
     Verify that, after the upgrade, each pair with both actors fails with its CHECK.
 
     WHY: ActorRef keeps the code from writing both; the CHECK keeps the data from having both.
+    The migration's CHECKs, not the models': autogenerate does not compare CHECKs.
     """
     # Arrange
+    run_downgrades_after(session, "0038")
+    _run(session, "upgrade")
     admin = make_user(session, username="boss")
     org = make_org(session, name="Club", slug="club")
     token = make_api_token(session, org=org, created_by=admin, permissions=("rsvps:edit",))[0]
