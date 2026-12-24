@@ -1,9 +1,11 @@
 """
 Guests router - guest identity management within an organization.
 
-A guest belongs to one organization. Every route requires membership in
-that organization (get_org_member; SITE_ADMIN passes for any org). A guest
-of another organization answers 404, the same as one that does not exist.
+A guest belongs to one organization. Every route takes a member of that
+organization with the route's permission (SITE_ADMIN passes for any org), or
+an API token of the organization with the route's token permission
+(require_org_access, token scopes spec 6.5). A guest of another organization
+answers 404, the same as one that does not exist.
 
 POST  /organizations/{org_id}/guests/mazmo                          -> create a guest by Mazmo username
 POST  /organizations/{org_id}/guests/manual                         -> create a guest without a Mazmo account
@@ -33,18 +35,12 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import Session, select
 
 from app.core.config import Settings, get_settings
-from app.core.contact import contact_scope_user, redact_phone_in_reason
+from app.core.contact import contact_scope, redact_phone_in_reason
 from app.core.database import get_session
 from app.core.db_errors import violated_constraint
-from app.core.deps import (
-    OrgAccess,
-    RequestPrincipal,
-    can_see_contact,
-    get_org_access,
-    get_org_member,
-    require_org_permission,
-)
+from app.core.deps import OrgActor, RequestPrincipal, can_see_contact, require_org_access
 from app.core.permissions import OrgPermission
+from app.core.token_permissions import ApiTokenPermission
 from app.models.models import (
     EventLog,
     EventType,
@@ -52,8 +48,8 @@ from app.models.models import (
     GuestDisplaynameHistory,
     GuestDisplaynameSource,
     OrganizationBan,
-    User,
 )
+from app.openapi_examples.api_tokens_examples import with_token_errors
 from app.openapi_examples.guests_examples import (
     CREATE_MANUAL_GUEST_REQUEST_EXAMPLES,
     CREATE_MANUAL_GUEST_RESPONSES,
@@ -94,7 +90,16 @@ from app.services.sync import refresh_mazmo_guests, write_mazmo_profiles
 from app.services.telegram import InvalidTelegramError, normalize_telegram, telegram_change_reason
 
 log = structlog.get_logger(__name__)
-router = APIRouter(prefix="/organizations/{org_id}/guests", tags=["guests"], dependencies=[Depends(contact_scope_user)])
+router = APIRouter(prefix="/organizations/{org_id}/guests", tags=["guests"], dependencies=[Depends(contact_scope)])
+
+# Who may call each route (token scopes spec 6.5): the user's permission (None: any member), the
+# API token's, and the weight in the token's external quota of the routes that call Mazmo.
+OP, TP = OrgPermission, ApiTokenPermission
+GUESTS_READ = require_org_access(None, TP.GUESTS_READ)
+GUESTS_EDIT = require_org_access(OP.GUESTS_EDIT, TP.GUESTS_EDIT)
+GUESTS_EDIT_MAZMO = require_org_access(OP.GUESTS_EDIT, TP.GUESTS_EDIT, external=1)
+GUESTS_REFRESH = require_org_access(OP.GUESTS_EDIT, TP.GUESTS_EDIT, external=5)
+GUESTS_MERGE = require_org_access(OP.GUESTS_MERGE, TP.MERGES_EDIT)
 
 GUEST_ORG_MAZMO_UNIQUE_CONSTRAINT = "uq_guests_org_mazmo_user_id"
 GUEST_ORG_PHONE_UNIQUE_CONSTRAINT = "uq_guests_org_phone"
@@ -156,9 +161,18 @@ def _find_guest_by_mazmo_user_id(session: Session, org_id: uuid.UUID, mazmo_user
 # -- Create guest by Mazmo username --------------------------------------------
 
 
-def _require_contact_access(access: OrgAccess) -> None:
-    """403 for a call that writes contact data (phone, Instagram, Telegram), unless access may see it."""
-    if not can_see_contact(access.org_id, RequestPrincipal(user=access.user, token=None), access):
+def _require_contact_access(actor: OrgActor) -> None:
+    """
+    403 for a call that writes contact data (phone, Instagram, Telegram), unless the actor may write it.
+
+    A user: whoever may see contact (guests:contact). An API token: contact:edit (spec 8.2).
+    """
+    if actor.token is not None:
+        allowed = ApiTokenPermission.CONTACT_EDIT in actor.token.permissions
+    else:
+        assert actor.user is not None
+        allowed = can_see_contact(actor.org_id, RequestPrincipal(user=actor.user, token=None), actor.access)
+    if not allowed:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="contact_admin_only")
 
 
@@ -167,15 +181,13 @@ def _require_contact_access(access: OrgAccess) -> None:
     response_model=GuestPublic,
     status_code=status.HTTP_201_CREATED,
     summary="Create a guest by Mazmo username",
-    responses=CREATE_MAZMO_GUEST_RESPONSES,
+    responses=with_token_errors(CREATE_MAZMO_GUEST_RESPONSES, GUESTS_EDIT_MAZMO, "Create a guest by Mazmo username"),
 )
 async def create_guest_from_mazmo(
     org_id: uuid.UUID,
     request: Annotated[CreateGuestRequest, Body(openapi_examples=CREATE_MAZMO_GUEST_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_EDIT)),
-    # Same cached call as the permission check: no extra query.
-    access: OrgAccess = Depends(get_org_access),
+    actor: OrgActor = Depends(GUESTS_EDIT_MAZMO),
     settings: Settings = Depends(get_settings),
 ) -> Guest:
     """
@@ -195,11 +207,11 @@ async def create_guest_from_mazmo(
     Returns 404 if the organization does not exist or the username doesn't exist on Mazmo.
     Returns 409 if that mazmo_user_id is already registered in this organization.
     Returns 403 "contact_admin_only" if an instagram_username is sent by someone
-    whose role lacks guests:contact.
+    whose role lacks guests:contact, or by an API token without contact:edit.
     Returns 504 if Mazmo is unreachable.
     """
     if request.instagram_username is not None:
-        _require_contact_access(access)
+        _require_contact_access(actor)
     get_org_or_404(session, org_id)
     mazmo_user = await _lookup_mazmo_user(settings, request.username, "create guest")
 
@@ -226,7 +238,7 @@ async def create_guest_from_mazmo(
     event = EventLog(
         event_type=EventType.GUEST_CREATED,
         org_id=org_id,
-        actor_id=staff.id,
+        **actor.actor_ref().event_fields(),
         guest_id=guest.id,
         timestamp=now,
     )
@@ -234,7 +246,7 @@ async def create_guest_from_mazmo(
         guest_id=guest.id,
         displayname=guest.displayname,
         source=GuestDisplaynameSource.MAZMO_LINK,
-        actor_id=staff.id,
+        **actor.actor_ref().event_fields(),
         recorded_at=now,
     )
 
@@ -255,7 +267,7 @@ async def create_guest_from_mazmo(
 
     log.info(
         "Guest created by Mazmo username lookup",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         org_id=str(org_id),
         guest_id=str(guest.id),
         mazmo_handle=guest.mazmo_handle,
@@ -272,15 +284,13 @@ async def create_guest_from_mazmo(
     response_model=GuestPublic,
     status_code=status.HTTP_201_CREATED,
     summary="Create a guest without a Mazmo account",
-    responses=CREATE_MANUAL_GUEST_RESPONSES,
+    responses=with_token_errors(CREATE_MANUAL_GUEST_RESPONSES, GUESTS_EDIT, "Create a guest without a Mazmo account"),
 )
 async def create_manual_guest(
     org_id: uuid.UUID,
     request: Annotated[CreateManualGuestRequest, Body(openapi_examples=CREATE_MANUAL_GUEST_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_EDIT)),
-    # Same cached call as the permission check: no extra query.
-    access: OrgAccess = Depends(get_org_access),
+    actor: OrgActor = Depends(GUESTS_EDIT),
 ) -> Guest:
     """
     Register a guest in this organization who does not have a Mazmo account.
@@ -291,10 +301,10 @@ async def create_manual_guest(
     later if this guest turns out to have (or creates) a Mazmo account.
 
     Returns 404 if the organization does not exist, 403 "contact_admin_only"
-    if an instagram_username is sent by someone whose role lacks guests:contact.
+    if an instagram_username is sent by someone whose role lacks guests:contact (a token: contact:edit).
     """
     if request.instagram_username is not None:
-        _require_contact_access(access)
+        _require_contact_access(actor)
     get_org_or_404(session, org_id)
 
     now = datetime.now(UTC)
@@ -306,7 +316,7 @@ async def create_manual_guest(
     event = EventLog(
         event_type=EventType.GUEST_CREATED,
         org_id=org_id,
-        actor_id=staff.id,
+        **actor.actor_ref().event_fields(),
         guest_id=guest.id,
         timestamp=now,
     )
@@ -314,7 +324,7 @@ async def create_manual_guest(
         guest_id=guest.id,
         displayname=guest.displayname,
         source=GuestDisplaynameSource.MANUAL_EDIT,
-        actor_id=staff.id,
+        **actor.actor_ref().event_fields(),
         recorded_at=now,
     )
 
@@ -326,7 +336,7 @@ async def create_manual_guest(
 
     log.info(
         "Manual guest created",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         org_id=str(org_id),
         guest_id=str(guest.id),
         displayname=guest.displayname,
@@ -342,7 +352,7 @@ async def create_manual_guest(
     "/",
     response_model=GuestListResponse,
     summary="List the organization's guests (identity only)",
-    responses=LIST_GUESTS_RESPONSES,
+    responses=with_token_errors(LIST_GUESTS_RESPONSES, GUESTS_READ, "List the organization's guests (identity only)"),
 )
 async def list_guests(
     org_id: uuid.UUID,
@@ -351,7 +361,7 @@ async def list_guests(
         description="Filter by displayname or mazmo_handle (case-insensitive substring)",
     ),
     session: Session = Depends(get_session),
-    _staff: User = Depends(get_org_member),
+    _actor: OrgActor = Depends(GUESTS_READ),
 ) -> GuestListResponse:
     """List this organization's guests (identity only, no RSVP state)."""
     get_org_or_404(session, org_id)
@@ -375,12 +385,14 @@ async def list_guests(
     "/refresh-mazmo",
     response_model=GuestMazmoRefreshResponse,
     summary="Refresh the organization's Mazmo-linked guests from Mazmo",
-    responses=REFRESH_MAZMO_GUESTS_RESPONSES,
+    responses=with_token_errors(
+        REFRESH_MAZMO_GUESTS_RESPONSES, GUESTS_REFRESH, "Refresh the organization's Mazmo-linked guests from Mazmo"
+    ),
 )
 async def refresh_guests_from_mazmo(
     org_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_EDIT)),
+    actor: OrgActor = Depends(GUESTS_REFRESH),
     settings: Settings = Depends(get_settings),
 ) -> GuestMazmoRefreshResponse:
     """
@@ -418,7 +430,7 @@ async def refresh_guests_from_mazmo(
             ),
         ) from exc
 
-    log.info("Guests refreshed from Mazmo", staff=staff.username, org_id=str(org_id), **result.model_dump())
+    log.info("Guests refreshed from Mazmo", **actor.log_fields("staff"), org_id=str(org_id), **result.model_dump())
     return result
 
 
@@ -429,13 +441,13 @@ async def refresh_guests_from_mazmo(
     "/{guest_id:uuid}",
     response_model=GuestPublic,
     summary="Get a single guest's identity",
-    responses=GET_GUEST_RESPONSES,
+    responses=with_token_errors(GET_GUEST_RESPONSES, GUESTS_READ, "Get a single guest's identity"),
 )
 async def get_guest(
     org_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _staff: User = Depends(get_org_member),
+    _actor: OrgActor = Depends(GUESTS_READ),
 ) -> Guest:
     """Get a single guest of this organization by their internal id."""
     return get_guest_in_org_or_404(session, org_id, guest_id, load_profile=True)
@@ -448,13 +460,13 @@ async def get_guest(
     "/by-mazmo-handle/{mazmo_handle}",
     response_model=GuestPublic,
     summary="Get a single guest by Mazmo handle",
-    responses=GET_GUEST_BY_MAZMO_HANDLE_RESPONSES,
+    responses=with_token_errors(GET_GUEST_BY_MAZMO_HANDLE_RESPONSES, GUESTS_READ, "Get a single guest by Mazmo handle"),
 )
 async def get_guest_by_mazmo_handle(
     org_id: uuid.UUID,
     mazmo_handle: str,
     session: Session = Depends(get_session),
-    _staff: User = Depends(get_org_member),
+    _actor: OrgActor = Depends(GUESTS_READ),
 ) -> Guest:
     """Get a single guest of this organization by their Mazmo handle. Guests without Mazmo never match."""
     guest = session.exec(
@@ -482,14 +494,14 @@ async def get_guest_by_mazmo_handle(
     "/{guest_id:uuid}/link-mazmo",
     response_model=GuestPublic,
     summary="Link an existing guest to a Mazmo account",
-    responses=LINK_MAZMO_RESPONSES,
+    responses=with_token_errors(LINK_MAZMO_RESPONSES, GUESTS_EDIT_MAZMO, "Link an existing guest to a Mazmo account"),
 )
 async def link_guest_to_mazmo(
     org_id: uuid.UUID,
     guest_id: uuid.UUID,
     request: Annotated[LinkMazmoRequest, Body(openapi_examples=LINK_MAZMO_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_EDIT)),
+    actor: OrgActor = Depends(GUESTS_EDIT_MAZMO),
     settings: Settings = Depends(get_settings),
 ) -> Guest:
     """
@@ -548,7 +560,7 @@ async def link_guest_to_mazmo(
     event = EventLog(
         event_type=EventType.GUEST_MAZMO_LINKED,
         org_id=org_id,
-        actor_id=staff.id,
+        **actor.actor_ref().event_fields(),
         guest_id=guest.id,
         timestamp=now,
     )
@@ -562,7 +574,7 @@ async def link_guest_to_mazmo(
                 guest_id=guest.id,
                 displayname=guest.displayname,
                 source=GuestDisplaynameSource.MAZMO_LINK,
-                actor_id=staff.id,
+                **actor.actor_ref().event_fields(),
                 recorded_at=now,
             )
         )
@@ -570,7 +582,7 @@ async def link_guest_to_mazmo(
             EventLog(
                 event_type=EventType.GUEST_DISPLAYNAME_CHANGED,
                 org_id=org_id,
-                actor_id=staff.id,
+                **actor.actor_ref().event_fields(),
                 guest_id=guest.id,
                 timestamp=now,
                 reason=f"Displayname changed from '{old_displayname[:200]}' to '{guest.displayname[:200]}'",
@@ -591,7 +603,7 @@ async def link_guest_to_mazmo(
 
     log.info(
         "Guest linked to Mazmo",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         org_id=str(org_id),
         guest_id=str(guest.id),
         mazmo_handle=guest.mazmo_handle,
@@ -607,13 +619,13 @@ async def link_guest_to_mazmo(
     "/{guest_id:uuid}/unlink-mazmo",
     response_model=GuestPublic,
     summary="Unlink a guest's Mazmo account",
-    responses=UNLINK_MAZMO_RESPONSES,
+    responses=with_token_errors(UNLINK_MAZMO_RESPONSES, GUESTS_EDIT, "Unlink a guest's Mazmo account"),
 )
 async def unlink_guest_mazmo(
     org_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_EDIT)),
+    actor: OrgActor = Depends(GUESTS_EDIT),
 ) -> Guest:
     """
     Detach a guest's Mazmo account, e.g. to undo a link made by mistake.
@@ -679,7 +691,7 @@ async def unlink_guest_mazmo(
     event = EventLog(
         event_type=EventType.GUEST_MAZMO_UNLINKED,
         org_id=org_id,
-        actor_id=staff.id,
+        **actor.actor_ref().event_fields(),
         guest_id=guest.id,
     )
 
@@ -690,7 +702,7 @@ async def unlink_guest_mazmo(
 
     log.info(
         "Guest unlinked from Mazmo",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         org_id=str(org_id),
         guest_id=str(guest.id),
         previous_mazmo_user_id=previous_mazmo_user_id,
@@ -745,16 +757,16 @@ def _phone_taken(owner_id: uuid.UUID) -> HTTPException:
     "/{guest_id:uuid}",
     response_model=GuestPublic,
     summary="Edit a guest's displayname, phone, Instagram and Telegram handles",
-    responses=UPDATE_GUEST_RESPONSES,
+    responses=with_token_errors(
+        UPDATE_GUEST_RESPONSES, GUESTS_EDIT, "Edit a guest's displayname, phone, Instagram and Telegram handles"
+    ),
 )
 async def update_guest(
     org_id: uuid.UUID,
     guest_id: uuid.UUID,
     payload: Annotated[UpdateGuestRequest, Body(openapi_examples=UPDATE_GUEST_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_EDIT)),
-    # Same cached call as the permission check: no extra query.
-    access: OrgAccess = Depends(get_org_access),
+    actor: OrgActor = Depends(GUESTS_EDIT),
 ) -> Guest:
     """
     Edit a guest's displayname, instagram_username, phone and/or telegram_username.
@@ -793,10 +805,10 @@ async def update_guest(
     handle.
 
     Sending the phone, instagram_username or telegram_username key at all
-    (null clears) takes an org admin: 403 "contact_admin_only".
+    (null clears) takes guests:contact (an API token: contact:edit): 403 "contact_admin_only" otherwise.
     """
     if payload.model_fields_set & {"phone", "instagram_username", "telegram_username"}:
-        _require_contact_access(access)
+        _require_contact_access(actor)
     guest = get_guest_in_org_or_404(session, org_id, guest_id)
 
     telegram_set = "telegram_username" in payload.model_fields_set
@@ -822,7 +834,7 @@ async def update_guest(
                 EventLog(
                     event_type=EventType.GUEST_PHONE_CHANGED,
                     org_id=org_id,
-                    actor_id=staff.id,
+                    **actor.actor_ref().event_fields(),
                     guest_id=guest.id,
                     reason=f"Phone set to {mask_phone(new_phone)}" if new_phone else "Phone cleared",
                 )
@@ -838,7 +850,7 @@ async def update_guest(
                     guest_id=guest.id,
                     displayname=guest.displayname,
                     source=GuestDisplaynameSource.MANUAL_EDIT,
-                    actor_id=staff.id,
+                    **actor.actor_ref().event_fields(),
                     recorded_at=now,
                 )
             )
@@ -846,7 +858,7 @@ async def update_guest(
                 EventLog(
                     event_type=EventType.GUEST_DISPLAYNAME_CHANGED,
                     org_id=org_id,
-                    actor_id=staff.id,
+                    **actor.actor_ref().event_fields(),
                     guest_id=guest.id,
                     timestamp=now,
                     reason=f"Displayname changed from '{old_displayname[:200]}' to '{guest.displayname[:200]}'",
@@ -859,7 +871,7 @@ async def update_guest(
             EventLog(
                 event_type=EventType.GUEST_TELEGRAM_CHANGED,
                 org_id=org_id,
-                actor_id=staff.id,
+                **actor.actor_ref().event_fields(),
                 guest_id=guest.id,
                 reason=telegram_change_reason(guest.telegram_username, new_telegram),
             )
@@ -882,7 +894,7 @@ async def update_guest(
 
     log.info(
         "Guest updated",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         org_id=str(org_id),
         guest_id=str(guest.id),
         fields=sorted(payload.model_fields_set),
@@ -923,14 +935,14 @@ def _merge_reason(
     "/{keep_id:uuid}/merge",
     response_model=GuestPublic,
     summary="Merge another guest of the org into this one",
-    responses=MERGE_GUESTS_RESPONSES,
+    responses=with_token_errors(MERGE_GUESTS_RESPONSES, GUESTS_MERGE, "Merge another guest of the org into this one"),
 )
 async def merge_guest(
     org_id: uuid.UUID,
     keep_id: uuid.UUID,
     payload: Annotated[MergeGuestsRequest, Body(openapi_examples=MERGE_GUESTS_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.GUESTS_MERGE)),
+    actor: OrgActor = Depends(GUESTS_MERGE),
 ) -> Guest:
     """
     Move everything of absorb_id to keep_id and delete absorb_id, in one commit.
@@ -976,7 +988,7 @@ async def merge_guest(
         EventLog(
             event_type=EventType.GUESTS_MERGED,
             org_id=org_id,
-            actor_id=staff.id,
+            **actor.actor_ref().event_fields(),
             guest_id=keep.id,
             reason=_merge_reason(absorb_name, absorb_id, summary, absorb_phone, absorb_telegram, dropped_telegram),
         )
@@ -986,7 +998,7 @@ async def merge_guest(
 
     log.info(
         "Guests merged",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         org_id=str(org_id),
         keep_id=str(keep.id),
         absorb_id=str(absorb_id),
@@ -1006,13 +1018,15 @@ async def merge_guest(
     "/{guest_id:uuid}/displayname-history",
     response_model=GuestDisplaynameHistoryListResponse,
     summary="Get a guest's full displayname history",
-    responses=GET_DISPLAYNAME_HISTORY_RESPONSES,
+    responses=with_token_errors(
+        GET_DISPLAYNAME_HISTORY_RESPONSES, GUESTS_READ, "Get a guest's full displayname history"
+    ),
 )
 async def get_guest_displayname_history(
     org_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _staff: User = Depends(get_org_member),
+    _actor: OrgActor = Depends(GUESTS_READ),
 ) -> GuestDisplaynameHistoryListResponse:
     """
     Get the full displayname history for a guest of this organization, newest first.

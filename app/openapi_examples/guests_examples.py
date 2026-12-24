@@ -214,12 +214,12 @@ CREATE_MAZMO_GUEST_REQUEST_EXAMPLES: dict[str, Any] = {
 def _error_403_contact_admin_only() -> dict[int | str, dict[str, Any]]:
     return {
         403: {
-            "description": "Only an org admin sets contact data",
+            "description": "Only who may see contact (guests:contact), or an API token with contact:edit, sets contact data",
             "content": {
                 "application/json": {
                     "examples": {
                         "contact_admin_only": {
-                            "summary": "Phone or Instagram sent by someone who is not an org admin",
+                            "summary": "Phone, Instagram or Telegram sent without guests:contact or contact:edit",
                             "value": {"detail": "contact_admin_only"},
                         }
                     }
