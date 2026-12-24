@@ -449,6 +449,7 @@ PAYMENT_RESPONSE_EXAMPLE = {
     "guest": GUEST_NORMAL,
     "paid_at": TIMESTAMP_2024_03_23_CHECKIN,
     "paid_by": {"id": 1, "username": "ana_admin"},
+    "paid_by_token": None,
 }
 
 CHECKIN_RESPONSE_EXAMPLE = {
@@ -456,4 +457,5 @@ CHECKIN_RESPONSE_EXAMPLE = {
     "arrival_order": 1,
     "arrival_time": TIMESTAMP_2024_03_23_CHECKIN,
     "checked_in_by": {"id": 2, "username": "carlos_staff"},
+    "checked_in_by_token": None,
 }
