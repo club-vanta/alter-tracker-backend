@@ -14,6 +14,7 @@ from app.models.models import (
     Meetup,
     MeetupRsvp,
     Organization,
+    OrgApiToken,
     OrgRole,
     RsvpSource,
     StatsComparisonKind,
@@ -31,7 +32,16 @@ from app.services.stats.operations import (
     operations_stats,
 )
 from app.services.stats.scope import StatsPeriod
-from tests.conftest import get_auth_headers, make_guest, make_meetup, make_org, make_org_member, make_rsvp, make_user
+from tests.conftest import (
+    get_auth_headers,
+    make_api_token,
+    make_guest,
+    make_meetup,
+    make_org,
+    make_org_member,
+    make_rsvp,
+    make_user,
+)
 
 ALL_TIME = StatsPeriod(None, None)
 MARCH = StatsPeriod(date(2026, 3, 1), date(2026, 4, 1))
@@ -61,6 +71,7 @@ def _rsvp(
     *,
     minutes: int | None = None,
     checked_in_by: User | None = None,
+    checked_in_by_token: OrgApiToken | None = None,
     displayname: str | None = None,
     **kwargs,
 ) -> MeetupRsvp:
@@ -74,8 +85,9 @@ def _rsvp(
     if minutes is not None:
         kwargs.update(has_arrived=True, arrival_time=meetup.date + timedelta(minutes=minutes))
     rsvp = make_rsvp(session, meetup=meetup, guest=guest, rsvp_time=meetup.date - timedelta(days=1), **kwargs)
-    if checked_in_by is not None:
-        rsvp.checked_in_by_id = checked_in_by.id
+    if checked_in_by is not None or checked_in_by_token is not None:
+        rsvp.checked_in_by_id = checked_in_by.id if checked_in_by is not None else None
+        rsvp.checked_in_by_token_id = checked_in_by_token.id if checked_in_by_token is not None else None
         session.add(rsvp)
         session.flush()
     return rsvp
@@ -140,8 +152,8 @@ def test_guest_types_include_every_type_in_order(session: Session, org: Organiza
     ]
     assert stats.summary.attended == 4
     assert stats.staff == [
-        StaffCheckins(user_id=staff_user.id, username="door_staff", checkins=1),
-        StaffCheckins(user_id=None, username=None, checkins=3),
+        StaffCheckins(user_id=staff_user.id, username="door_staff", token_id=None, token_name=None, checkins=1),
+        StaffCheckins(user_id=None, username=None, token_id=None, token_name=None, checkins=3),
     ]
 
 
@@ -250,10 +262,41 @@ def test_staff_checkins_sorted_with_unrecorded_last(session: Session, org: Organ
     stats = operations_stats(session, org.id, MARCH, None)
 
     assert stats.staff == [
-        StaffCheckins(user_id=carol.id, username="carol", checkins=3),
-        StaffCheckins(user_id=alice.id, username="alice", checkins=2),
-        StaffCheckins(user_id=bob.id, username="bob", checkins=2),
-        StaffCheckins(user_id=None, username=None, checkins=4),
+        StaffCheckins(user_id=carol.id, username="carol", token_id=None, token_name=None, checkins=3),
+        StaffCheckins(user_id=alice.id, username="alice", token_id=None, token_name=None, checkins=2),
+        StaffCheckins(user_id=bob.id, username="bob", token_id=None, token_name=None, checkins=2),
+        StaffCheckins(user_id=None, username=None, token_id=None, token_name=None, checkins=4),
+    ]
+
+
+def test_staff_checkins_put_tokens_after_people_and_before_unrecorded(session: Session, org: Organization):
+    """
+    Verify that a token's check-ins form their own row with its name, after the people and before
+    the check-ins with no recorded checker, most check-ins first.
+
+    WHY: without it a door app's check-ins would be counted as unrecorded (token scopes spec 6.4).
+    """
+    # Arrange
+    alice = make_user(session, username="alice")
+    door = make_api_token(session, org=org, created_by=alice, permissions=("rsvps:edit",), name="Puerta")[0]
+    tablet = make_api_token(session, org=org, created_by=alice, permissions=("rsvps:edit",), name="Tablet")[0]
+    meetup = _meetup(session, org, MARCH_6)
+    _rsvp(session, meetup, minutes=0, checked_in_by=alice)
+    for token, times in ((tablet, 2), (door, 3)):
+        for _ in range(times):
+            _rsvp(session, meetup, minutes=0, checked_in_by_token=token)
+    for _ in range(5):
+        _rsvp(session, meetup, minutes=0)
+
+    # Act
+    stats = operations_stats(session, org.id, MARCH, None)
+
+    # Assert
+    assert stats.staff == [
+        StaffCheckins(user_id=alice.id, username="alice", token_id=None, token_name=None, checkins=1),
+        StaffCheckins(user_id=None, username=None, token_id=door.id, token_name="Puerta", checkins=3),
+        StaffCheckins(user_id=None, username=None, token_id=tablet.id, token_name="Tablet", checkins=2),
+        StaffCheckins(user_id=None, username=None, token_id=None, token_name=None, checkins=5),
     ]
 
 
@@ -379,8 +422,8 @@ def test_operations_ignore_other_orgs_and_open_meetups(session: Session, org: Or
         paying_events=1, paid=1, pending=1, exempt=1, cancelled_but_paid=0, paid_share=0.5
     )
     assert stats.staff == [
-        StaffCheckins(user_id=door.id, username="door_staff", checkins=1),
-        StaffCheckins(user_id=None, username=None, checkins=2),
+        StaffCheckins(user_id=door.id, username="door_staff", token_id=None, token_name=None, checkins=1),
+        StaffCheckins(user_id=None, username=None, token_id=None, token_name=None, checkins=2),
     ]
     assert stats.busiest == BusiestSlot(meetup_id=own.id, meetup_name=own.name, local_time="20:00", checkins=2)
     assert [ban.guest_id for ban in stats.ban_list] == [own_ban.guest_id]
@@ -533,8 +576,8 @@ def test_operations_stats_returns_200_with_exact_aggregate_body(
             "paid_share": 0.5,
         },
         "staff": [
-            {"user_id": checker.id, "username": "door_checker", "checkins": 2},
-            {"user_id": None, "username": None, "checkins": 1},
+            {"user_id": checker.id, "username": "door_checker", "token_id": None, "token_name": None, "checkins": 2},
+            {"user_id": None, "username": None, "token_id": None, "token_name": None, "checkins": 1},
         ],
         "busiest": {"meetup_id": str(meetup.id), "meetup_name": meetup.name, "local_time": "20:00", "checkins": 3},
         "ban_list": [
@@ -579,7 +622,7 @@ def test_operations_stats_returns_200_for_one_meetup(
             {"guest_type": "VENDOR", "attended": 1, "share": 0.5},
         ],
         "payments": None,
-        "staff": [{"user_id": None, "username": None, "checkins": 2}],
+        "staff": [{"user_id": None, "username": None, "token_id": None, "token_name": None, "checkins": 2}],
         "busiest": {"meetup_id": str(meetup.id), "meetup_name": meetup.name, "local_time": "20:00", "checkins": 2},
         "ban_list": [],
         "comparison_kind": "PERIOD_AVERAGE",

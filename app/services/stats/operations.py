@@ -91,10 +91,15 @@ class OperationsPaymentStats:
 
 @dataclass(frozen=True)
 class StaffCheckins:
-    """Check-ins by one staff user. user_id None: no checker was recorded."""
+    """
+    Check-ins by one staff user, or by one API token (user_id None, token_id set).
+    user_id and token_id both None: no checker was recorded.
+    """
 
     user_id: int | None
     username: str | None
+    token_id: uuid.UUID | None
+    token_name: str | None
     checkins: int
 
 
@@ -213,19 +218,28 @@ def _payments(session: Session, conditions: list[ColumnElement[bool]]) -> Operat
 
 def _staff(session: Session, conditions: list[ColumnElement[bool]]) -> list[StaffCheckins]:
     """
-    Attended RSVPs per checker, most first, ties by username. The user is
-    outer-joined so a missing account still counts (username None), and RSVPs
-    with no recorded checker form one row, always last.
+    Attended RSVPs per checker: people first, then API tokens, each most
+    first and ties by name. The user and the token are outer-joined so a
+    missing account still counts (username None), and RSVPs with no
+    recorded checker form one row, always last.
     """
     checker, username = col(MeetupRsvp.checked_in_by_id), col(User.username)
+    token, token_name = col(MeetupRsvp.checked_in_by_token_id), col(OrgApiToken.name)
     query = (
-        _rsvps(checker, username, func.count())
+        _rsvps(checker, username, token, token_name, func.count())
         .outerjoin(User, User.id == MeetupRsvp.checked_in_by_id)  # type: ignore[arg-type]
+        .outerjoin(OrgApiToken, col(OrgApiToken.id) == token)
         .where(*conditions, attendance_status_expr().in_(_ATTENDED))
-        .group_by(checker, username)
+        .group_by(checker, username, token, token_name)
     )
-    rows = [StaffCheckins(user_id, name, checkins) for user_id, name, checkins in session.execute(query)]
-    return sorted(rows, key=lambda row: (row.user_id is None, -row.checkins, row.username or ""))
+    rows = [StaffCheckins(*row) for row in session.execute(query)]
+    return sorted(rows, key=_staff_order)
+
+
+def _staff_order(row: StaffCheckins) -> tuple[int, int, str]:
+    """People, then tokens, then the unrecorded row; most check-ins first, ties by name."""
+    kind = 0 if row.user_id is not None else 1 if row.token_id is not None else 2
+    return (kind, -row.checkins, row.username or row.token_name or "")
 
 
 def _meetup_peaks(session: Session, conditions: list[ColumnElement[bool]]) -> list[_MeetupPeak]:
