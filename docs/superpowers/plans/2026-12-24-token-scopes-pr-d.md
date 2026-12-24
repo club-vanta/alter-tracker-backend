@@ -58,3 +58,9 @@ Taken: the contact walk also covers the writes that return a guest (`PATCH` disp
 Kept, with the reason:
 - The unlink 409 tells a `guests:edit` token without `bans:read` that the guest is banned, with the reason (phones hidden, typed handles not). A STAFF with `guests:edit` reads the same today, the 409 is what stops the ban evasion, and spec 8.2 only redacts phones in free text. Accepted.
 - `refresh-mazmo` writes no `EventLog`, for users either (like `sync`, PR C): adding one is a change for users and stays out of D.
+
+## From the diff review
+
+Fixed: the Telegram `null` case of the `contact:edit` test now clears a real handle (the guest had none, so it proved nothing); the unlink route documents its two 409s (not linked, banned), which tokens now reach; the `contact_admin_only` description reads "Writing contact data takes guests:contact, or contact:edit for an API token".
+Kept, with the reason: the unlink 409 quotes the ban reason with only phones hidden (accepted in the plan review, spec 8.2).
+Found clean: auth bypass, contact leaks (writes, `null` clears, `phone_taken`, merge reason), escalation, merge lock order, actor pairs, the user walk.

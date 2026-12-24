@@ -152,6 +152,44 @@ def _error_409_already_linked() -> ResponsesDict:
     }
 
 
+def _error_409_unlink_blocked() -> ResponsesDict:
+    """409 - The guest is not linked, or has an active ban that the unlink would let them evade."""
+    guest_id = "e5f6a7b8-c9d0-1234-efab-345678901234"
+    return {
+        409: {
+            "description": "Guest not linked, or banned",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "not_linked": {
+                            "summary": "The guest has no Mazmo account",
+                            "value": {
+                                "detail": (
+                                    f"Cannot unlink: guest 'Juan El Fiestero' (id={guest_id}) "
+                                    "is not linked to a Mazmo account."
+                                )
+                            },
+                        },
+                        "banned": {
+                            "summary": "The guest has an active ban in this organization",
+                            "value": {
+                                "detail": (
+                                    f"Cannot unlink: guest 'Juan El Fiestero' (id={guest_id}) has an active ban "
+                                    "in this organization (reason: 'acoso en la puerta'). Unlinking is blocked "
+                                    "because it would free Mazmo handle '@fiestero_feliz' to be re-registered via "
+                                    "POST /organizations/{org_id}/guests/mazmo as a brand-new, unbanned guest. "
+                                    "If you genuinely need to unlink, first unban them via "
+                                    f"PATCH /organizations/{{org_id}}/guests/{guest_id}/unban, then retry."
+                                )
+                            },
+                        },
+                    }
+                }
+            },
+        }
+    }
+
+
 def _error_409_merge_conflict() -> ResponsesDict:
     """409 - The merge would have to pick between two Mazmo accounts or two phones."""
     return {
@@ -214,7 +252,7 @@ CREATE_MAZMO_GUEST_REQUEST_EXAMPLES: dict[str, Any] = {
 def _error_403_contact_admin_only() -> dict[int | str, dict[str, Any]]:
     return {
         403: {
-            "description": "Only who may see contact (guests:contact), or an API token with contact:edit, sets contact data",
+            "description": "Writing contact data takes guests:contact, or contact:edit for an API token",
             "content": {
                 "application/json": {
                     "examples": {
@@ -488,6 +526,7 @@ UNLINK_MAZMO_RESPONSES: dict[int | str, dict[str, Any]] = {
         error_401_invalid_credentials(),
         error_403_not_approved(),
         error_404_guest(),
+        _error_409_unlink_blocked(),
     ),
 }
 

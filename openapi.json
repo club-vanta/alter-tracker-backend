@@ -5524,6 +5524,27 @@
               }
             }
           },
+          "409": {
+            "description": "Guest not linked, or banned",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not_linked": {
+                    "summary": "The guest has no Mazmo account",
+                    "value": {
+                      "detail": "Cannot unlink: guest 'Juan El Fiestero' (id=e5f6a7b8-c9d0-1234-efab-345678901234) is not linked to a Mazmo account."
+                    }
+                  },
+                  "banned": {
+                    "summary": "The guest has an active ban in this organization",
+                    "value": {
+                      "detail": "Cannot unlink: guest 'Juan El Fiestero' (id=e5f6a7b8-c9d0-1234-efab-345678901234) has an active ban in this organization (reason: 'acoso en la puerta'). Unlinking is blocked because it would free Mazmo handle '@fiestero_feliz' to be re-registered via POST /organizations/{org_id}/guests/mazmo as a brand-new, unbanned guest. If you genuinely need to unlink, first unban them via PATCH /organizations/{org_id}/guests/e5f6a7b8-c9d0-1234-efab-345678901234/unban, then retry."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "429": {
             "description": "Quota of the API token used up",
             "content": {

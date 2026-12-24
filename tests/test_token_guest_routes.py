@@ -258,6 +258,10 @@ def test_token_with_contact_edit_writes_contact(
     WHY: the check above would pass with a route that rejects every token; this proves contact:edit opens it.
     """
     mock_mazmo_for_guests.fetch_user_by_username.return_value = _mazmo_user(81001, "nueva", "Nueva")
+    # Every contact field set, so each null case clears something real.
+    world.guest.telegram_username = "cindy_tg"
+    world.session.add(world.guest)
+    world.session.flush()
 
     response = world.client.request(
         method, _org(world) + path.format(guest=world.guest.id), json=body, headers=_bearer(world, *CONTACT_EDIT)
