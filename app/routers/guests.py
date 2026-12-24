@@ -85,7 +85,7 @@ from app.schemas import (
     MergeGuestsRequest,
     UpdateGuestRequest,
 )
-from app.schemas.events import EventActorPublic
+from app.schemas.events import EventActorPublic, EventActorTokenPublic
 from app.services.guest_merge import MergeConflictError, MergeSummary, merge_guests
 from app.services.mazmo import MazmoAPIError, MazmoClient, MazmoNetworkError, MazmoUserWithId
 from app.services.org_lock import lock_org
@@ -1027,7 +1027,10 @@ async def get_guest_displayname_history(
     rows = session.exec(
         select(GuestDisplaynameHistory)
         .where(GuestDisplaynameHistory.guest_id == guest_id)
-        .options(selectinload(GuestDisplaynameHistory.actor))  # type: ignore[arg-type]
+        .options(
+            selectinload(GuestDisplaynameHistory.actor),  # type: ignore[arg-type]
+            selectinload(GuestDisplaynameHistory.actor_token),  # type: ignore[arg-type]
+        )
         .order_by(GuestDisplaynameHistory.recorded_at.desc())  # type: ignore[union-attr]
     ).all()
 
@@ -1039,6 +1042,9 @@ async def get_guest_displayname_history(
                 source=row.source,
                 recorded_at=row.recorded_at,
                 actor=EventActorPublic.model_validate(row.actor) if row.actor else None,
+                actor_token=(
+                    EventActorTokenPublic(id=row.actor_token.id, name=row.actor_token.name) if row.actor_token else None
+                ),
             )
             for row in rows
         ],

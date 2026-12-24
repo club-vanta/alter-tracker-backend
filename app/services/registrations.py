@@ -30,11 +30,13 @@ from app.models.models import (
     Meetup,
     MeetupRsvp,
     OrganizationBan,
+    OrgApiToken,
     RegistrationRequest,
     RegistrationStatus,
     RsvpSource,
     User,
 )
+from app.services.actors import ActorRef
 from app.services.api_tokens import TokenPrincipal
 from app.services.org_lock import lock_org
 from app.services.telegram import telegram_change_reason
@@ -307,14 +309,14 @@ def _get_request(
 
 
 def _decide(
-    session: Session, request_id: uuid.UUID, decision: RegistrationStatus, actor_id: int, now: datetime
+    session: Session, request_id: uuid.UUID, decision: RegistrationStatus, actor: ActorRef, now: datetime
 ) -> None:
     """The guarded write: only a still pending request changes. The first write of a decision."""
     decided = session.exec(
         update(RegistrationRequest)
         .where(col(RegistrationRequest.id) == request_id)
         .where(col(RegistrationRequest.status) == RegistrationStatus.PENDING.value)
-        .values(status=decision.value, decided_by_id=actor_id, decided_at=now)
+        .values(status=decision.value, decided_by_id=actor.user_id, decided_by_token_id=actor.token_id, decided_at=now)
         .returning(col(RegistrationRequest.id))
     ).first()
     if decided is None:
@@ -322,7 +324,7 @@ def _decide(
 
 
 def approve_request(
-    session: Session, *, org_id: uuid.UUID, meetup_id: uuid.UUID, request_id: uuid.UUID, actor_id: int, now: datetime
+    session: Session, *, org_id: uuid.UUID, meetup_id: uuid.UUID, request_id: uuid.UUID, actor: ActorRef, now: datetime
 ) -> RegistrationRequest:
     """
     Approve a pending request and commit: the phone's guest (found or
@@ -351,7 +353,7 @@ def approve_request(
         raise GuestBannedError(str(guest.id))
     rsvp = session.get(MeetupRsvp, (meetup_id, guest.id)) if guest is not None else None
 
-    _decide(session, request_id, RegistrationStatus.APPROVED, actor_id, now)
+    _decide(session, request_id, RegistrationStatus.APPROVED, actor, now)
     if guest is None:
         guest = Guest(
             org_id=org_id,
@@ -365,7 +367,7 @@ def approve_request(
                 guest_id=guest.id,
                 displayname=guest.displayname,
                 source=GuestDisplaynameSource.MANUAL_EDIT,
-                actor_id=actor_id,
+                **actor.event_fields(),
                 recorded_at=now,
             )
         )
@@ -373,7 +375,7 @@ def approve_request(
             EventLog(
                 event_type=EventType.GUEST_CREATED,
                 org_id=org_id,
-                actor_id=actor_id,
+                **actor.event_fields(),
                 guest_id=guest.id,
                 timestamp=now,
                 reason=f"Created by approving registration request {request.id}",
@@ -385,7 +387,7 @@ def approve_request(
             EventLog(
                 event_type=EventType.GUEST_TELEGRAM_CHANGED,
                 org_id=org_id,
-                actor_id=actor_id,
+                **actor.event_fields(),
                 guest_id=guest.id,
                 timestamp=now,
                 reason=telegram_change_reason(guest.telegram_username, request.telegram_username),
@@ -415,7 +417,7 @@ def approve_request(
         EventLog(
             event_type=EventType.REGISTRATION_APPROVED,
             org_id=org_id,
-            actor_id=actor_id,
+            **actor.event_fields(),
             guest_id=guest.id,
             meetup_id=meetup_id,
             timestamp=now,
@@ -428,16 +430,16 @@ def approve_request(
 
 
 def reject_request(
-    session: Session, *, org_id: uuid.UUID, meetup_id: uuid.UUID, request_id: uuid.UUID, actor_id: int, now: datetime
+    session: Session, *, org_id: uuid.UUID, meetup_id: uuid.UUID, request_id: uuid.UUID, actor: ActorRef, now: datetime
 ) -> RegistrationRequest:
     """Reject a pending request and commit. Only the status changes; nobody is told."""
     request = _get_request(session, org_id, meetup_id, request_id)
-    _decide(session, request_id, RegistrationStatus.REJECTED, actor_id, now)
+    _decide(session, request_id, RegistrationStatus.REJECTED, actor, now)
     session.add(
         EventLog(
             event_type=EventType.REGISTRATION_REJECTED,
             org_id=org_id,
-            actor_id=actor_id,
+            **actor.event_fields(),
             meetup_id=meetup_id,
             timestamp=now,
             reason=f"Registration request {request.id} rejected",
@@ -449,10 +451,10 @@ def reject_request(
 
 
 def mark_contacted(
-    session: Session, *, org_id: uuid.UUID, meetup_id: uuid.UUID, request_id: uuid.UUID, actor_id: int, now: datetime
+    session: Session, *, org_id: uuid.UUID, meetup_id: uuid.UUID, request_id: uuid.UUID, actor: ActorRef, now: datetime
 ) -> RegistrationRequest:
     """
-    Record that actor_id wrote to the approved person, and commit.
+    Record that actor (a user or an API token) wrote to the approved person, and commit.
 
     Only the first time counts: the guarded write keeps who got there first,
     and later calls change nothing. Under the org lock, so a merge cannot
@@ -471,7 +473,7 @@ def mark_contacted(
         update(RegistrationRequest)
         .where(col(RegistrationRequest.id) == request_id)
         .where(col(RegistrationRequest.contacted_at).is_(None))
-        .values(contacted_by_id=actor_id, contacted_at=now)
+        .values(contacted_by_id=actor.user_id, contacted_by_token_id=actor.token_id, contacted_at=now)
         .returning(col(RegistrationRequest.id))
     ).first()
     if first is not None:
@@ -479,7 +481,7 @@ def mark_contacted(
             EventLog(
                 event_type=EventType.REGISTRATION_CONTACTED,
                 org_id=org_id,
-                actor_id=actor_id,
+                **actor.event_fields(),
                 meetup_id=meetup_id,
                 guest_id=request.guest_id,
                 timestamp=now,
@@ -491,13 +493,24 @@ def mark_contacted(
     return request
 
 
-def request_users(session: Session, requests: Sequence[RegistrationRequest]) -> dict[int, User]:
-    """The users who decided or contacted any of requests, by id, in one query."""
-    ids = {i for r in requests for i in (r.decided_by_id, r.contacted_by_id) if i is not None}
-    if not ids:
-        return {}
-    users = session.exec(select(User).where(col(User.id).in_(ids))).all()
-    return {user.id: user for user in users if user.id is not None}
+@dataclass(frozen=True)
+class RequestActors:
+    """Who decided or contacted a set of requests: users and API tokens, by id."""
+
+    users: dict[int, User]
+    tokens: dict[uuid.UUID, OrgApiToken]
+
+
+def request_actors(session: Session, requests: Sequence[RegistrationRequest]) -> RequestActors:
+    """The users and tokens who decided or contacted any of requests, one query per kind at most."""
+    user_ids = {i for r in requests for i in (r.decided_by_id, r.contacted_by_id) if i is not None}
+    token_ids = {i for r in requests for i in (r.decided_by_token_id, r.contacted_by_token_id) if i is not None}
+    users = session.exec(select(User).where(col(User.id).in_(user_ids))).all() if user_ids else []
+    tokens = session.exec(select(OrgApiToken).where(col(OrgApiToken.id).in_(token_ids))).all() if token_ids else []
+    return RequestActors(
+        users={user.id: user for user in users if user.id is not None},
+        tokens={token.id: token for token in tokens},
+    )
 
 
 def pending_requests_counts(session: Session, meetup_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:

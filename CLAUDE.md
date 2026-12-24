@@ -593,7 +593,7 @@ infra/oci/scripts/admin-ssh.sh 'sudo docker exec -e PYTHONPATH=/app alter-tracke
 ## Reglas importantes
 
 1. **Soft delete siempre**: nunca `DELETE` de `users`, usar `is_disabled`.
-2. **Sync idempotente**: el upsert NUNCA sobrescribe `has_arrived`, `arrival_time`, `arrival_order`, `checked_in_by_id`, ni `guest_type`. Solo cancela RSVPs con `source = MAZMO`; un RSVP `WEB` que mazmo lista pasa a `MAZMO`, y un `WALKIN` nunca cambia.
+2. **Sync idempotente**: el upsert NUNCA sobrescribe `has_arrived`, `arrival_time`, `arrival_order`, `checked_in_by_id`, `checked_in_by_token_id`, `has_paid`, `paid_at`, `paid_by_id`, `paid_by_token_id`, ni `guest_type`. Solo cancela RSVPs con `source = MAZMO`; un RSVP `WEB` que mazmo lista pasa a `MAZMO`, y un `WALKIN` nunca cambia.
 3. **Audit trail atómico**: EventLog en el mismo commit que el cambio de estado.
 4. **Row locking en check-in**: `.with_for_update()` para prevenir check-ins duplicados concurrentes.
 5. **Domain types**: `MazmoUserId` para IDs de Mazmo, `int` para IDs internos.

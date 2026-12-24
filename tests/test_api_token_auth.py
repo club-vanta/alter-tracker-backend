@@ -184,8 +184,15 @@ def test_require_token_permission_is_one_object_per_permission():
     assert require_token_permission(ApiTokenPermission.REGISTRATIONS_CREATE) is first
 
 
-def test_jwt_routes_reject_api_token(client: TestClient, session: Session, org: Organization, admin_user: User):
-    """WHY: A leaked site token must not read guests or meetups."""
+def test_site_token_reads_no_guests_nor_meetups(
+    client: TestClient, session: Session, org: Organization, admin_user: User
+):
+    """
+    Verify that the site token (registrations:create only) gets 401 on the guests list (a JWT route
+    until token scopes PR D) and 403 on the meetups list (it takes tokens with meetups:read).
+
+    WHY: A leaked site token must not read guests or meetups.
+    """
     _, secret = make_api_token(session, org=org, created_by=admin_user)
     headers = {"Authorization": f"Bearer {secret}"}
 
@@ -193,7 +200,8 @@ def test_jwt_routes_reject_api_token(client: TestClient, session: Session, org: 
     meetups = client.get(f"/organizations/{org.id}/meetups/", headers=headers)
 
     assert guests.status_code == status.HTTP_401_UNAUTHORIZED
-    assert meetups.status_code == status.HTTP_401_UNAUTHORIZED
+    assert meetups.status_code == status.HTTP_403_FORBIDDEN
+    assert "lacks the 'meetups:read' permission" in meetups.json()["detail"]
 
 
 @pytest.fixture

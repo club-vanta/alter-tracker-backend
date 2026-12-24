@@ -8,6 +8,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstr
 
 from app.core.contact import contact_value
 from app.models.models import RegistrationStatus
+from app.schemas.events import EventActorTokenPublic
 from app.schemas.guests import CheckedInByPublic
 
 
@@ -90,8 +91,11 @@ class RegistrationRequestOut(BaseModel):
     decided_at: datetime | None
     decided_by_id: int | None
     decided_by: CheckedInByPublic | None
+    # The API token that decided or wrote to the person, when no user did.
+    decided_by_token: EventActorTokenPublic | None
     contacted_at: datetime | None
     contacted_by: CheckedInByPublic | None
+    contacted_by_token: EventActorTokenPublic | None
     guest_id: uuid.UUID | None
     signals: RegistrationSignalsPublic
 

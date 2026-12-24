@@ -177,20 +177,22 @@ class CheckedInByPublic(BaseModel):
 
 
 class CheckInResponse(BaseModel):
-    """Response after successfully checking in a guest."""
+    """Response after successfully checking in a guest. One of checked_in_by and checked_in_by_token is set."""
 
     guest: GuestPublic
     arrival_order: int
     arrival_time: datetime
-    checked_in_by: CheckedInByPublic
+    checked_in_by: CheckedInByPublic | None
+    checked_in_by_token: EventActorTokenPublic | None
 
 
 class PaymentResponse(BaseModel):
-    """Response after successfully marking a guest's entrance as paid."""
+    """Response after successfully marking a guest's entrance as paid. One of paid_by and paid_by_token is set."""
 
     guest: GuestPublic
     paid_at: datetime
-    paid_by: CheckedInByPublic
+    paid_by: CheckedInByPublic | None
+    paid_by_token: EventActorTokenPublic | None
 
 
 # -- Guest creation and editing -------------------------------------------------
@@ -312,8 +314,9 @@ class GuestDisplaynameHistoryPublic(BaseModel):
     One entry in a guest's displayname history.
 
     A full timeline (one row per value the displayname ever had,
-    including the first), not before/after pairs. actor is None for
-    SYNC and BACKFILL entries - no human triggered them.
+    including the first), not before/after pairs. actor and actor_token
+    are None for SYNC and BACKFILL entries - no human triggered them;
+    actor_token names the API token that made the change, when no user did.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -322,6 +325,7 @@ class GuestDisplaynameHistoryPublic(BaseModel):
     source: str
     recorded_at: datetime
     actor: EventActorPublic | None = None
+    actor_token: EventActorTokenPublic | None
 
 
 class GuestDisplaynameHistoryListResponse(BaseModel):

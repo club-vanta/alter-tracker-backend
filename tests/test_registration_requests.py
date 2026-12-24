@@ -32,6 +32,7 @@ from app.models.models import (
     RsvpSource,
     User,
 )
+from app.services.actors import ActorRef
 from app.services.org_lock import org_lock_key
 from app.services.registrations import AlreadyDecidedError, _decide  # pyright: ignore[reportPrivateUsage]
 from tests.conftest import (
@@ -560,7 +561,13 @@ def test_decide_guard_refuses_request_decided_after_it_was_read(
     assert staff_user.id is not None
 
     with pytest.raises(AlreadyDecidedError):
-        _decide(session, request.id, RegistrationStatus.APPROVED, staff_user.id, datetime.now(UTC))
+        _decide(
+            session,
+            request.id,
+            RegistrationStatus.APPROVED,
+            ActorRef(user_id=staff_user.id, token_id=None),
+            datetime.now(UTC),
+        )
 
 
 # -- Only admins decide --
