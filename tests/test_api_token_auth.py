@@ -188,8 +188,8 @@ def test_site_token_reads_no_guests_nor_meetups(
     client: TestClient, session: Session, org: Organization, admin_user: User
 ):
     """
-    Verify that the site token (registrations:create only) gets 401 on the guests list (a JWT route
-    until token scopes PR D) and 403 on the meetups list (it takes tokens with meetups:read).
+    Verify that the site token (registrations:create only) gets 403 on the guests list and the
+    meetups list (they take tokens with guests:read and meetups:read).
 
     WHY: A leaked site token must not read guests or meetups.
     """
@@ -199,7 +199,8 @@ def test_site_token_reads_no_guests_nor_meetups(
     guests = client.get(f"/organizations/{org.id}/guests/", headers=headers)
     meetups = client.get(f"/organizations/{org.id}/meetups/", headers=headers)
 
-    assert guests.status_code == status.HTTP_401_UNAUTHORIZED
+    assert guests.status_code == status.HTTP_403_FORBIDDEN
+    assert "lacks the 'guests:read' permission" in guests.json()["detail"]
     assert meetups.status_code == status.HTTP_403_FORBIDDEN
     assert "lacks the 'meetups:read' permission" in meetups.json()["detail"]
 

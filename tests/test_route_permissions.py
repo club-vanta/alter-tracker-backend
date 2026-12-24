@@ -854,6 +854,17 @@ TOKEN_ROUTES: dict[tuple[str, str], tuple[ApiTokenPermission, int]] = {
     ("PATCH", G + "/{guest_id:uuid}/ban"): (TP.BANS_EDIT, 0),
     ("PATCH", G + "/{guest_id:uuid}/unban"): (TP.BANS_EDIT, 0),
     ("GET", "/organizations/{org_id}/geocode"): (TP.MEETUPS_EDIT, 1),
+    ("POST", G + "/mazmo"): (TP.GUESTS_EDIT, 1),
+    ("POST", G + "/manual"): (TP.GUESTS_EDIT, 0),
+    ("GET", G + "/"): (TP.GUESTS_READ, 0),
+    ("POST", G + "/refresh-mazmo"): (TP.GUESTS_EDIT, 5),
+    ("GET", G + "/{guest_id:uuid}"): (TP.GUESTS_READ, 0),
+    ("GET", G + "/by-mazmo-handle/{mazmo_handle}"): (TP.GUESTS_READ, 0),
+    ("PATCH", G + "/{guest_id:uuid}/link-mazmo"): (TP.GUESTS_EDIT, 1),
+    ("PATCH", G + "/{guest_id:uuid}/unlink-mazmo"): (TP.GUESTS_EDIT, 0),
+    ("PATCH", G + "/{guest_id:uuid}"): (TP.GUESTS_EDIT, 0),
+    ("POST", G + "/{keep_id:uuid}/merge"): (TP.MERGES_EDIT, 0),
+    ("GET", G + "/{guest_id:uuid}/displayname-history"): (TP.GUESTS_READ, 0),
     **{
         ("GET", S + f"/{tab}"): (TP.STATS_READ, 0)
         for tab in (
