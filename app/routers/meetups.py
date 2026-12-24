@@ -20,6 +20,10 @@ GET   /organizations/{org_id}/meetups/{meetup_id}/weather        -> weather of t
 POST  /organizations/{org_id}/meetups/{meetup_id}/weather/refresh -> fetch the weather again (org admin)
 PATCH /organizations/{org_id}/meetups/{meetup_id}/finalize       -> finalize (org admin)
 PATCH /organizations/{org_id}/meetups/{meetup_id}/unfinalize     -> unfinalize (org admin)
+
+Every route also takes an API token with the permission of its constant below (token scopes
+spec 6.5). A token's check-in and payment are recorded in checked_in_by_token_id and
+paid_by_token_id, and its events in actor_token_id: each pair names a user or a token.
 """
 
 import time
@@ -37,11 +41,12 @@ from sqlalchemy.orm import selectinload
 from sqlmodel import Session, col, delete, select
 
 from app.core.config import Settings, get_settings
-from app.core.contact import contact_scope_user
+from app.core.contact import contact_scope
 from app.core.database import SessionFactory, get_session, get_session_factory
 from app.core.db_errors import violated_constraint
-from app.core.deps import get_org_member, require_org_permission
+from app.core.deps import OrgActor, require_org_access
 from app.core.permissions import OrgPermission
+from app.core.token_permissions import ApiTokenPermission
 from app.models.models import (
     EventLog,
     EventType,
@@ -52,8 +57,8 @@ from app.models.models import (
     MeetupWeather,
     OrganizationBan,
     RsvpSource,
-    User,
 )
+from app.openapi_examples.api_tokens_examples import with_token_errors
 from app.openapi_examples.meetups_examples import (
     ADD_WALKIN_RESPONSES,
     CHECKIN_RESPONSES,
@@ -86,6 +91,7 @@ from app.schemas import (
     CancellationStats,
     CheckedInByPublic,
     CheckInResponse,
+    EventActorTokenPublic,
     GuestMazmoProfilePublic,
     GuestPublic,
     GuestTypeStats,
@@ -130,7 +136,22 @@ from app.services.weather import (
 RSVP_PKEY_CONSTRAINT = "meetup_rsvps_pkey"
 
 log = structlog.get_logger(__name__)
-router = APIRouter(tags=["meetups"], dependencies=[Depends(contact_scope_user)])
+router = APIRouter(tags=["meetups"], dependencies=[Depends(contact_scope)])
+
+# Who may call each route (token scopes spec 6.5): the user's permission (None: any member), the
+# API token's, and the weight in the token's external quota of the routes that call Mazmo or weather.
+OP, TP = OrgPermission, ApiTokenPermission
+MEETUPS_CREATE = require_org_access(OP.MEETUPS_IMPORT, TP.MEETUPS_EDIT, external=1)
+MEETUPS_READ = require_org_access(None, TP.MEETUPS_READ)
+SYNC_EDIT = require_org_access(OP.MEETUPS_IMPORT, TP.SYNC_EDIT, external=5)
+RSVPS_READ = require_org_access(None, TP.RSVPS_READ)
+DOOR_EDIT = require_org_access(OP.DOOR_CHECKIN, TP.RSVPS_EDIT)
+GUEST_TYPE_EDIT = require_org_access(OP.DOOR_GUEST_TYPE, TP.PAYMENTS_EDIT)
+PAYMENTS_EDIT = require_org_access(OP.PAYMENTS_MANAGE, TP.PAYMENTS_EDIT)
+MEETUPS_EDIT = require_org_access(OP.MEETUPS_MANAGE, TP.MEETUPS_EDIT)
+LOCATION_EDIT = require_org_access(OP.MEETUPS_MANAGE, TP.MEETUPS_EDIT, external=1)
+WEATHER_READ = require_org_access(None, TP.WEATHER_READ)
+WEATHER_EDIT = require_org_access(OP.MEETUPS_MANAGE, TP.WEATHER_EDIT, external=1)
 
 
 # -- Helpers ------------------------------------------------------------------
@@ -213,6 +234,16 @@ def _refetch_guest_or_500(session: Session, guest_id: uuid.UUID, *, action: str)
     return guest
 
 
+def _user_public(actor: OrgActor) -> CheckedInByPublic | None:
+    """The user who acted, for checked_in_by and paid_by; None when an API token did."""
+    return CheckedInByPublic.model_validate(actor.user) if actor.user is not None else None
+
+
+def _token_public(actor: OrgActor) -> EventActorTokenPublic | None:
+    """The API token that acted, for checked_in_by_token and paid_by_token; None when a user did."""
+    return EventActorTokenPublic(id=actor.token.token_id, name=actor.token.name) if actor.token is not None else None
+
+
 def _meetup_guest_public(rsvp: MeetupRsvp, guest: Guest, *, is_banned: bool, prior_visits: int) -> MeetupGuestPublic:
     """One guest at a meetup as every guest endpoint returns it."""
     return MeetupGuestPublic(
@@ -240,13 +271,13 @@ def _meetup_guest_public(rsvp: MeetupRsvp, guest: Guest, *, is_banned: bool, pri
     response_model=MeetupPublic,
     status_code=status.HTTP_201_CREATED,
     summary="Create a new meetup",
-    responses=CREATE_MEETUP_RESPONSES,
+    responses=with_token_errors(CREATE_MEETUP_RESPONSES, MEETUPS_CREATE, "Create a new meetup"),
 )
 async def create_meetup(
     org_id: uuid.UUID,
     payload: Annotated[MeetupCreate, Body(openapi_examples=CREATE_MEETUP_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.MEETUPS_IMPORT)),
+    actor: OrgActor = Depends(MEETUPS_CREATE),
     settings: Settings = Depends(get_settings),
 ) -> MeetupPublic:
     """
@@ -259,6 +290,15 @@ async def create_meetup(
     mazmo_url = str(payload.mazmo_meetup_url)
 
     existing = session.exec(select(Meetup).where(Meetup.mazmo_meetup_url == mazmo_url)).first()
+    if existing and existing.org_id != org_id:
+        # Mazmo URLs are unique across orgs: never name a meetup of another org.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Cannot create meetup: this Mazmo event is already tracked by another organization. "
+                "Each Mazmo event can only be tracked once. Check the URL, or ask a site admin."
+            ),
+        )
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -309,7 +349,7 @@ async def create_meetup(
 
     log.info(
         "Meetup created",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         meetup_id=str(meetup.id),
         meetup_name=meetup.name,
         org_id=str(org_id),
@@ -326,12 +366,12 @@ async def create_meetup(
     "/organizations/{org_id}/meetups/",
     response_model=MeetupListResponse,
     summary="List all meetups in this organization",
-    responses=LIST_MEETUPS_RESPONSES,
+    responses=with_token_errors(LIST_MEETUPS_RESPONSES, MEETUPS_READ, "List all meetups in this organization"),
 )
 async def list_meetups(
     org_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _staff: User = Depends(get_org_member),
+    _actor: OrgActor = Depends(MEETUPS_READ),
 ) -> MeetupListResponse:
     """List all meetups for this org ordered by date descending."""
     meetups = session.exec(
@@ -351,13 +391,13 @@ async def list_meetups(
     "/organizations/{org_id}/meetups/{meetup_id}",
     response_model=MeetupPublic,
     summary="Get a single meetup",
-    responses=GET_MEETUP_RESPONSES,
+    responses=with_token_errors(GET_MEETUP_RESPONSES, MEETUPS_READ, "Get a single meetup"),
 )
 async def get_meetup(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _staff: User = Depends(get_org_member),
+    _actor: OrgActor = Depends(MEETUPS_READ),
 ) -> MeetupPublic:
     """Get a single meetup by ID."""
     return _meetup_public(session, _get_meetup_or_404_in_org(session, meetup_id, org_id))
@@ -370,13 +410,13 @@ async def get_meetup(
     "/organizations/{org_id}/meetups/{meetup_id}/sync",
     response_model=SyncResponse,
     summary="Sync guest list from Mazmo for this meetup",
-    responses=SYNC_MEETUP_RESPONSES,
+    responses=with_token_errors(SYNC_MEETUP_RESPONSES, SYNC_EDIT, "Sync guest list from Mazmo for this meetup"),
 )
 async def sync_meetup_guests(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _staff: User = Depends(require_org_permission(OrgPermission.MEETUPS_IMPORT)),
+    _actor: OrgActor = Depends(SYNC_EDIT),
     settings: Settings = Depends(get_settings),
 ) -> SyncResponse:
     """
@@ -441,13 +481,13 @@ async def sync_meetup_guests(
     "/organizations/{org_id}/meetups/{meetup_id}/guests",
     response_model=MeetupGuestListResponse,
     summary="List guests RSVPed to this meetup",
-    responses=LIST_MEETUP_GUESTS_RESPONSES,
+    responses=with_token_errors(LIST_MEETUP_GUESTS_RESPONSES, RSVPS_READ, "List guests RSVPed to this meetup"),
 )
 async def list_meetup_guests(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _staff: User = Depends(get_org_member),
+    _actor: OrgActor = Depends(RSVPS_READ),
 ) -> MeetupGuestListResponse:
     """List all guests who have RSVPed to this meetup with their RSVP state and org ban status."""
     meetup = _get_meetup_or_404_in_org(session, meetup_id, org_id)
@@ -492,13 +532,15 @@ async def list_meetup_guests(
     "/organizations/{org_id}/meetups/{meetup_id}/stats",
     response_model=MeetupStatsPublic,
     summary="Get grouped attendance/payment/guest-type statistics for this meetup",
-    responses=MEETUP_STATS_RESPONSES,
+    responses=with_token_errors(
+        MEETUP_STATS_RESPONSES, MEETUPS_READ, "Get grouped attendance/payment/guest-type statistics for this meetup"
+    ),
 )
 async def get_meetup_stats(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _member: User = Depends(get_org_member),
+    _actor: OrgActor = Depends(MEETUPS_READ),
 ) -> MeetupStatsPublic:
     """
     Return grouped attendance, cancellation, guest-type, and payment stats
@@ -583,14 +625,14 @@ async def get_meetup_stats(
     response_model=MeetupGuestPublic,
     status_code=status.HTTP_201_CREATED,
     summary="Add a walk-in guest to this meetup",
-    responses=ADD_WALKIN_RESPONSES,
+    responses=with_token_errors(ADD_WALKIN_RESPONSES, DOOR_EDIT, "Add a walk-in guest to this meetup"),
 )
 async def add_walkin_guest(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.DOOR_CHECKIN)),
+    actor: OrgActor = Depends(DOOR_EDIT),
 ) -> MeetupGuestPublic:
     """
     Manually add a guest who has a Mazmo profile but didn't RSVP to this event.
@@ -633,7 +675,7 @@ async def add_walkin_guest(
 
     event = EventLog(
         event_type=EventType.WALKIN,
-        actor_id=staff.id,
+        **actor.actor_ref().event_fields(),
         guest_id=guest_id,
         meetup_id=meetup_id,
         org_id=org_id,
@@ -660,7 +702,7 @@ async def add_walkin_guest(
 
     log.info(
         "Walk-in guest added",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         guest=guest.displayname,
         guest_id=str(guest_id),
         meetup_id=str(meetup_id),
@@ -686,14 +728,14 @@ async def add_walkin_guest(
     "/organizations/{org_id}/meetups/{meetup_id}/guests/{guest_id}/checkin",
     response_model=CheckInResponse,
     summary="Check in a guest at this meetup",
-    responses=CHECKIN_RESPONSES,
+    responses=with_token_errors(CHECKIN_RESPONSES, DOOR_EDIT, "Check in a guest at this meetup"),
 )
 async def checkin_guest(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.DOOR_CHECKIN)),
+    actor: OrgActor = Depends(DOOR_EDIT),
 ) -> CheckInResponse:
     """
     Mark a guest as arrived at this meetup.
@@ -754,11 +796,13 @@ async def checkin_guest(
         )
 
     rsvp.has_arrived = True
-    rsvp.checked_in_by_id = staff.id
+    who = actor.actor_ref()
+    rsvp.checked_in_by_id = who.user_id
+    rsvp.checked_in_by_token_id = who.token_id
 
     event = EventLog(
         event_type=EventType.CHECK_IN,
-        actor_id=staff.id,
+        **who.event_fields(),
         guest_id=guest_id,
         meetup_id=meetup_id,
         org_id=org_id,
@@ -773,7 +817,7 @@ async def checkin_guest(
 
     log.info(
         "Check-in recorded",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         guest=guest.displayname,
         guest_id=str(guest_id),
         meetup_id=str(meetup_id),
@@ -785,7 +829,8 @@ async def checkin_guest(
         guest=GuestPublic.model_validate(guest),
         arrival_order=rsvp.arrival_order,  # type: ignore[arg-type]
         arrival_time=rsvp.arrival_time,  # type: ignore[arg-type]
-        checked_in_by=CheckedInByPublic.model_validate(staff),
+        checked_in_by=_user_public(actor),
+        checked_in_by_token=_token_public(actor),
     )
 
 
@@ -802,7 +847,7 @@ class UndoCheckInRequest(BaseModel):
     "/organizations/{org_id}/meetups/{meetup_id}/guests/{guest_id}/undo-checkin",
     response_model=GuestPublic,
     summary="Undo a guest check-in at this meetup",
-    responses=UNDO_CHECKIN_RESPONSES,
+    responses=with_token_errors(UNDO_CHECKIN_RESPONSES, DOOR_EDIT, "Undo a guest check-in at this meetup"),
 )
 async def undo_checkin_guest(
     org_id: uuid.UUID,
@@ -810,24 +855,26 @@ async def undo_checkin_guest(
     guest_id: uuid.UUID,
     request: Annotated[UndoCheckInRequest, Body(openapi_examples=UNDO_CHECKIN_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.DOOR_CHECKIN)),
+    actor: OrgActor = Depends(DOOR_EDIT),
 ) -> Guest:
     """
     Undo a check-in for a guest at this meetup.
 
     Use this when a guest was checked in by mistake. Requires a reason
     for the audit trail. Clears has_arrived, arrival_time, arrival_order,
-    and checked_in_by_id.
+    and checked_in_by_id or checked_in_by_token_id.
 
     Returns 404 if guest not RSVPed to this meetup.
     Returns 409 if guest is not currently checked in.
     """
     _get_meetup_or_404_in_org(session, meetup_id, org_id)
 
+    # FOR UPDATE, like check-in: the undo clears both actor columns from a fresh read.
     rsvp = session.exec(
         select(MeetupRsvp)
         .where(MeetupRsvp.meetup_id == meetup_id)
         .where(MeetupRsvp.guest_id == guest_id)
+        .with_for_update()
         .options(selectinload(MeetupRsvp.guest))  # type: ignore[arg-type]
     ).first()
 
@@ -855,10 +902,11 @@ async def undo_checkin_guest(
     rsvp.arrival_time = None
     rsvp.arrival_order = None
     rsvp.checked_in_by_id = None
+    rsvp.checked_in_by_token_id = None
 
     event = EventLog(
         event_type=EventType.UNDO_CHECK_IN,
-        actor_id=staff.id,
+        **actor.actor_ref().event_fields(),
         guest_id=guest_id,
         meetup_id=meetup_id,
         org_id=org_id,
@@ -873,7 +921,7 @@ async def undo_checkin_guest(
 
     log.info(
         "Check-in undone",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         guest=guest.displayname,
         guest_id=str(guest.id),
         meetup_id=str(meetup_id),
@@ -890,7 +938,9 @@ async def undo_checkin_guest(
     "/organizations/{org_id}/meetups/{meetup_id}/guests/{guest_id}/type",
     response_model=MeetupGuestPublic,
     summary="Change a guest's category for this meetup (org admin only)",
-    responses=UPDATE_GUEST_TYPE_RESPONSES,
+    responses=with_token_errors(
+        UPDATE_GUEST_TYPE_RESPONSES, GUEST_TYPE_EDIT, "Change a guest's category for this meetup (org admin only)"
+    ),
 )
 async def update_guest_type(
     org_id: uuid.UUID,
@@ -898,14 +948,14 @@ async def update_guest_type(
     guest_id: uuid.UUID,
     payload: Annotated[GuestTypeUpdateRequest, Body(openapi_examples=UPDATE_GUEST_TYPE_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    admin: User = Depends(require_org_permission(OrgPermission.DOOR_GUEST_TYPE)),
+    actor: OrgActor = Depends(GUEST_TYPE_EDIT),
 ) -> MeetupGuestPublic:
     """
     Change a guest's category (NORMAL/INVITED/VENDOR/STAFF) at this meetup.
 
     INVITED, VENDOR, and STAFF guests are exempt from the payment check-in
     gate regardless of has_paid - see checkin_guest(). This does not touch
-    has_paid, paid_at, or paid_by_id.
+    has_paid, paid_at, paid_by_id or paid_by_token_id.
 
     Returns 404 if the guest is not RSVPed to this meetup.
     Returns 409 if the meetup is finalized.
@@ -936,7 +986,7 @@ async def update_guest_type(
 
     event = EventLog(
         event_type=EventType.GUEST_TYPE_CHANGED,
-        actor_id=admin.id,
+        **actor.actor_ref().event_fields(),
         guest_id=guest_id,
         meetup_id=meetup_id,
         org_id=org_id,
@@ -956,7 +1006,7 @@ async def update_guest_type(
 
     log.info(
         "Guest type changed",
-        admin=admin.username,
+        **actor.log_fields("admin"),
         guest=guest.displayname,
         guest_id=str(guest_id),
         meetup_id=str(meetup_id),
@@ -980,14 +1030,16 @@ async def update_guest_type(
     "/organizations/{org_id}/meetups/{meetup_id}/guests/{guest_id}/payment",
     response_model=PaymentResponse,
     summary="Mark a guest's entrance as paid for this meetup (org admin only)",
-    responses=MARK_PAYMENT_RESPONSES,
+    responses=with_token_errors(
+        MARK_PAYMENT_RESPONSES, PAYMENTS_EDIT, "Mark a guest's entrance as paid for this meetup (org admin only)"
+    ),
 )
 async def mark_guest_paid(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     guest_id: uuid.UUID,
     session: Session = Depends(get_session),
-    admin: User = Depends(require_org_permission(OrgPermission.PAYMENTS_MANAGE)),
+    actor: OrgActor = Depends(PAYMENTS_EDIT),
 ) -> PaymentResponse:
     """
     Mark a guest's entrance fee as paid for this specific meetup.
@@ -1043,7 +1095,9 @@ async def mark_guest_paid(
 
     rsvp.has_paid = True
     rsvp.paid_at = datetime.now(UTC)
-    rsvp.paid_by_id = admin.id
+    who = actor.actor_ref()
+    rsvp.paid_by_id = who.user_id
+    rsvp.paid_by_token_id = who.token_id
 
     # Capture what the response/log need before commit expires rsvp's
     # attributes (including the .guest relationship). paid_at is set in
@@ -1054,7 +1108,7 @@ async def mark_guest_paid(
 
     event = EventLog(
         event_type=EventType.PAYMENT_RECORDED,
-        actor_id=admin.id,
+        **who.event_fields(),
         guest_id=guest_id,
         meetup_id=meetup_id,
         org_id=org_id,
@@ -1066,7 +1120,7 @@ async def mark_guest_paid(
 
     log.info(
         "Payment recorded",
-        admin=admin.username,
+        **actor.log_fields("admin"),
         guest=guest_displayname,
         guest_id=str(guest_id),
         meetup_id=str(meetup_id),
@@ -1076,7 +1130,8 @@ async def mark_guest_paid(
     return PaymentResponse(
         guest=guest_public,
         paid_at=paid_at,
-        paid_by=CheckedInByPublic.model_validate(admin),
+        paid_by=_user_public(actor),
+        paid_by_token=_token_public(actor),
     )
 
 
@@ -1093,7 +1148,9 @@ class UndoPaymentRequest(BaseModel):
     "/organizations/{org_id}/meetups/{meetup_id}/guests/{guest_id}/payment/undo",
     response_model=GuestPublic,
     summary="Undo a guest's payment mark for this meetup (org admin only)",
-    responses=UNDO_PAYMENT_RESPONSES,
+    responses=with_token_errors(
+        UNDO_PAYMENT_RESPONSES, PAYMENTS_EDIT, "Undo a guest's payment mark for this meetup (org admin only)"
+    ),
 )
 async def undo_guest_payment(
     org_id: uuid.UUID,
@@ -1101,13 +1158,13 @@ async def undo_guest_payment(
     guest_id: uuid.UUID,
     request: Annotated[UndoPaymentRequest, Body(openapi_examples=UNDO_PAYMENT_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    admin: User = Depends(require_org_permission(OrgPermission.PAYMENTS_MANAGE)),
+    actor: OrgActor = Depends(PAYMENTS_EDIT),
 ) -> Guest:
     """
     Undo a payment mark for a guest at this meetup.
 
     Use this when a payment was marked by mistake. Requires a reason for
-    the audit trail. Clears has_paid, paid_at, and paid_by_id.
+    the audit trail. Clears has_paid, paid_at, paid_by_id and paid_by_token_id.
 
     Returns 404 if guest not RSVPed to this meetup.
     Returns 409 if the guest is not currently marked as paid.
@@ -1146,10 +1203,11 @@ async def undo_guest_payment(
     rsvp.has_paid = False
     rsvp.paid_at = None
     rsvp.paid_by_id = None
+    rsvp.paid_by_token_id = None
 
     event = EventLog(
         event_type=EventType.PAYMENT_REVOKED,
-        actor_id=admin.id,
+        **actor.actor_ref().event_fields(),
         guest_id=guest_id,
         meetup_id=meetup_id,
         org_id=org_id,
@@ -1164,7 +1222,7 @@ async def undo_guest_payment(
 
     log.info(
         "Payment undone",
-        admin=admin.username,
+        **actor.log_fields("admin"),
         guest=guest.displayname,
         guest_id=str(guest.id),
         meetup_id=str(meetup_id),
@@ -1181,13 +1239,15 @@ async def undo_guest_payment(
     "/organizations/{org_id}/meetups/{meetup_id}/enable-payment",
     response_model=MeetupPublic,
     summary="Mark a meetup as requiring payment (org admin only)",
-    responses=ENABLE_PAYMENT_RESPONSES,
+    responses=with_token_errors(
+        ENABLE_PAYMENT_RESPONSES, MEETUPS_EDIT, "Mark a meetup as requiring payment (org admin only)"
+    ),
 )
 async def enable_payment_requirement(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
+    actor: OrgActor = Depends(MEETUPS_EDIT),
 ) -> MeetupPublic:
     """
     Mark a meetup as requiring payment. Check-in will be blocked for any
@@ -1216,7 +1276,7 @@ async def enable_payment_requirement(
 
     event = EventLog(
         event_type=EventType.PAYMENT_REQUIREMENT_ENABLED,
-        actor_id=staff.id,
+        **actor.actor_ref().event_fields(),
         meetup_id=meetup_id,
         org_id=org_id,
     )
@@ -1228,7 +1288,7 @@ async def enable_payment_requirement(
 
     log.info(
         "Payment requirement enabled",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         meetup_id=str(meetup_id),
         meetup_name=meetup.name,
         org_id=str(org_id),
@@ -1270,14 +1330,16 @@ async def _fetch_weather_after_location_change(
     "/organizations/{org_id}/meetups/{meetup_id}/location",
     response_model=MeetupPublic,
     summary="Set or clear the venue of a meetup (org admin only)",
-    responses=UPDATE_LOCATION_RESPONSES,
+    responses=with_token_errors(
+        UPDATE_LOCATION_RESPONSES, LOCATION_EDIT, "Set or clear the venue of a meetup (org admin only)"
+    ),
 )
 async def update_meetup_location(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     payload: Annotated[MeetupLocationUpdate, Body(openapi_examples=UPDATE_LOCATION_REQUEST_EXAMPLES)],
     session: Session = Depends(get_session),
-    admin: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
+    actor: OrgActor = Depends(LOCATION_EDIT),
     settings: Settings = Depends(get_settings),
     session_factory: SessionFactory = Depends(get_session_factory),
 ) -> MeetupPublic:
@@ -1318,7 +1380,7 @@ async def update_meetup_location(
 
     log.info(
         "Meetup location updated",
-        staff=admin.username,
+        **actor.log_fields("staff"),
         meetup_id=str(meetup_id),
         meetup_name=meetup.name,
         org_id=str(org_id),
@@ -1334,13 +1396,15 @@ async def update_meetup_location(
     "/organizations/{org_id}/meetups/{meetup_id}/disable-payment",
     response_model=MeetupPublic,
     summary="Mark a meetup as not requiring payment (org admin only)",
-    responses=DISABLE_PAYMENT_RESPONSES,
+    responses=with_token_errors(
+        DISABLE_PAYMENT_RESPONSES, MEETUPS_EDIT, "Mark a meetup as not requiring payment (org admin only)"
+    ),
 )
 async def disable_payment_requirement(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
+    actor: OrgActor = Depends(MEETUPS_EDIT),
 ) -> MeetupPublic:
     """
     Mark a meetup as no longer requiring payment. Check-in is no longer
@@ -1367,7 +1431,7 @@ async def disable_payment_requirement(
 
     event = EventLog(
         event_type=EventType.PAYMENT_REQUIREMENT_DISABLED,
-        actor_id=staff.id,
+        **actor.actor_ref().event_fields(),
         meetup_id=meetup_id,
         org_id=org_id,
     )
@@ -1379,7 +1443,7 @@ async def disable_payment_requirement(
 
     log.info(
         "Payment requirement disabled",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         meetup_id=str(meetup_id),
         meetup_name=meetup.name,
         org_id=str(org_id),
@@ -1394,13 +1458,13 @@ async def disable_payment_requirement(
     "/organizations/{org_id}/meetups/{meetup_id}/finalize",
     response_model=MeetupPublic,
     summary="Finalize a meetup (org admin only)",
-    responses=FINALIZE_MEETUP_RESPONSES,
+    responses=with_token_errors(FINALIZE_MEETUP_RESPONSES, MEETUPS_EDIT, "Finalize a meetup (org admin only)"),
 )
 async def finalize_meetup(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
+    actor: OrgActor = Depends(MEETUPS_EDIT),
 ) -> MeetupPublic:
     """
     Mark a meetup as finalized. No further check-ins or syncs will be allowed.
@@ -1428,7 +1492,7 @@ async def finalize_meetup(
 
     event = EventLog(
         event_type=EventType.MEETUP_FINALIZED,
-        actor_id=staff.id,
+        **actor.actor_ref().event_fields(),
         meetup_id=meetup_id,
         org_id=org_id,
     )
@@ -1440,7 +1504,7 @@ async def finalize_meetup(
 
     log.info(
         "Meetup finalized",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         meetup_id=str(meetup_id),
         meetup_name=meetup.name,
         org_id=str(org_id),
@@ -1456,13 +1520,13 @@ async def finalize_meetup(
     "/organizations/{org_id}/meetups/{meetup_id}/unfinalize",
     response_model=MeetupPublic,
     summary="Un-finalize a meetup (org admin only)",
-    responses=UNFINALIZE_MEETUP_RESPONSES,
+    responses=with_token_errors(UNFINALIZE_MEETUP_RESPONSES, MEETUPS_EDIT, "Un-finalize a meetup (org admin only)"),
 )
 async def unfinalize_meetup(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    staff: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
+    actor: OrgActor = Depends(MEETUPS_EDIT),
 ) -> MeetupPublic:
     """
     Revert a meetup's finalized status (for example, finalized by accident).
@@ -1485,7 +1549,7 @@ async def unfinalize_meetup(
 
     event = EventLog(
         event_type=EventType.MEETUP_UNFINALIZED,
-        actor_id=staff.id,
+        **actor.actor_ref().event_fields(),
         meetup_id=meetup_id,
         org_id=org_id,
     )
@@ -1497,7 +1561,7 @@ async def unfinalize_meetup(
 
     log.info(
         "Meetup un-finalized",
-        staff=staff.username,
+        **actor.log_fields("staff"),
         meetup_id=str(meetup_id),
         meetup_name=meetup.name,
         org_id=str(org_id),
@@ -1512,13 +1576,13 @@ async def unfinalize_meetup(
     "/organizations/{org_id}/meetups/{meetup_id}/weather",
     response_model=MeetupWeatherStatusPublic,
     summary="Weather of a meetup (org member)",
-    responses=READ_WEATHER_RESPONSES,
+    responses=with_token_errors(READ_WEATHER_RESPONSES, WEATHER_READ, "Weather of a meetup (org member)"),
 )
 async def get_meetup_weather(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    _member: User = Depends(get_org_member),
+    _actor: OrgActor = Depends(WEATHER_READ),
 ) -> MeetupWeatherStatusPublic:
     """
     Weather during the first 6 hours of a meetup, plus where it stands.
@@ -1565,13 +1629,15 @@ def _weather_refresh_failure(
     "/organizations/{org_id}/meetups/{meetup_id}/weather/refresh",
     response_model=MeetupWeatherPublic,
     summary="Fetch the weather of a meetup again (org admin only)",
-    responses=REFRESH_WEATHER_RESPONSES,
+    responses=with_token_errors(
+        REFRESH_WEATHER_RESPONSES, WEATHER_EDIT, "Fetch the weather of a meetup again (org admin only)"
+    ),
 )
 async def refresh_meetup_weather(
     org_id: uuid.UUID,
     meetup_id: uuid.UUID,
     session: Session = Depends(get_session),
-    admin: User = Depends(require_org_permission(OrgPermission.MEETUPS_MANAGE)),
+    actor: OrgActor = Depends(WEATHER_EDIT),
     settings: Settings = Depends(get_settings),
 ) -> MeetupWeatherPublic:
     """
@@ -1610,7 +1676,7 @@ async def refresh_meetup_weather(
 
     log.info(
         "Meetup weather refreshed",
-        staff=admin.username,
+        **actor.log_fields("staff"),
         meetup_id=str(meetup_id),
         meetup_name=meetup.name,
         org_id=str(org_id),

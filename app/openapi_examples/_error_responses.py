@@ -940,6 +940,16 @@ def error_409_duplicate_meetup() -> ResponsesDict:
                                 )
                             },
                         },
+                        "tracked_by_other_org": {
+                            "summary": "Mazmo URL tracked by another organization (not named)",
+                            "value": {
+                                "detail": (
+                                    "Cannot create meetup: this Mazmo event is already tracked by another "
+                                    "organization. Each Mazmo event can only be tracked once. Check the URL, "
+                                    "or ask a site admin."
+                                )
+                            },
+                        },
                     }
                 }
             },

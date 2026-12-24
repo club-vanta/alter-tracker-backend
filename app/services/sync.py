@@ -29,8 +29,9 @@ Guest table:
 MeetupRsvp table:
   INSERT ... ON CONFLICT (meetup_id, guest_id) DO UPDATE - updates rsvp_time and
   reactivates cancelled RSVPs. NEVER touches check-in fields (has_arrived,
-  arrival_time, arrival_order), payment fields (has_paid, paid_at,
-  paid_by_id), or guest_type. New rows are source=MAZMO; on conflict a WEB
+  arrival_time, arrival_order, checked_in_by_id, checked_in_by_token_id),
+  payment fields (has_paid, paid_at, paid_by_id, paid_by_token_id), or
+  guest_type. New rows are source=MAZMO; on conflict a WEB
   RSVP becomes MAZMO (Mazmo now lists the guest) and a WALKIN one stays
   WALKIN. Only MAZMO RSVPs missing from Mazmo's list get cancelled: WALKIN
   and WEB RSVPs never come from Mazmo.
@@ -321,9 +322,12 @@ class GuestSyncer:
                     "has_arrived",
                     "arrival_time",
                     "arrival_order",
+                    "checked_in_by_id",
+                    "checked_in_by_token_id",
                     "has_paid",
                     "paid_at",
                     "paid_by_id",
+                    "paid_by_token_id",
                 }
             )
             for r in rsvps

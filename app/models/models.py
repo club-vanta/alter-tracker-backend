@@ -539,9 +539,11 @@ class MeetupRsvp(SQLModel, table=True):
     Association object representing a Guest's attendance at a specific Meetup.
 
     CRITICAL: The background sync upsert NEVER overwrites has_arrived,
-    arrival_time, arrival_order, checked_in_by_id, has_paid, paid_at,
-    paid_by_id, or guest_type. These are set ONLY by the door tracker
-    check-in, payment, and guest-type-classification flows.
+    arrival_time, arrival_order, checked_in_by_id, checked_in_by_token_id,
+    has_paid, paid_at, paid_by_id, paid_by_token_id, or guest_type. These
+    are set ONLY by the door tracker check-in, payment, and
+    guest-type-classification flows. A check-in and a payment name a user
+    or an API token (the *_token_id sibling), never both.
 
     guest_type defaults to NORMAL and is curated by hand by an org admin,
     same as has_paid - the sync never sets or changes it.
@@ -579,6 +581,11 @@ class MeetupRsvp(SQLModel, table=True):
             ["api_tokens.id", "api_tokens.org_id"],
             name="fk_meetup_rsvps_paid_token_org",
         ),
+        # A user or a token checked in, and marked the payment, never both (migration 0039).
+        CheckConstraint(
+            "num_nonnulls(checked_in_by_id, checked_in_by_token_id) <= 1", name="ck_meetup_rsvps_one_checkin_actor"
+        ),
+        CheckConstraint("num_nonnulls(paid_by_id, paid_by_token_id) <= 1", name="ck_meetup_rsvps_one_payment_actor"),
     )
 
     meetup_id: uuid.UUID = Field(primary_key=True)
@@ -799,8 +806,9 @@ class GuestDisplaynameHistory(SQLModel, table=True):
     as EventType/role/guest_type elsewhere in this codebase: these
     domain enums are not mapped to a native Postgres ENUM type.
 
-    actor_id is NULL for SYNC and BACKFILL rows (no human triggered
-    them), and set for MANUAL_EDIT/MAZMO_LINK rows.
+    actor_id and actor_token_id are NULL for SYNC and BACKFILL rows (no
+    human triggered them); MANUAL_EDIT/MAZMO_LINK rows set one of them:
+    actor_token_id when an API token made the change.
 
     Closest shape precedent in this codebase: OrganizationBan (int PK,
     guest_id FK, an actor FK, a timestamp) - same structure, unrelated
@@ -810,6 +818,8 @@ class GuestDisplaynameHistory(SQLModel, table=True):
     __tablename__ = "guest_displayname_history"  # type: ignore[assignment]
     __table_args__ = (
         ForeignKeyConstraint(["actor_token_id"], ["api_tokens.id"], name="fk_guest_displayname_history_actor_token"),
+        # A user or a token made the change, never both (migration 0039).
+        CheckConstraint("num_nonnulls(actor_id, actor_token_id) <= 1", name="ck_guest_displayname_history_one_actor"),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -826,6 +836,14 @@ class GuestDisplaynameHistory(SQLModel, table=True):
 
     guest: Guest = Relationship(back_populates="displayname_history")
     actor: Optional["User"] = Relationship()
+    # viewonly, like the other token actors: read by the history route, written through actor_token_id.
+    actor_token: Optional["OrgApiToken"] = Relationship(
+        sa_relationship_kwargs={
+            "primaryjoin": "GuestDisplaynameHistory.actor_token_id == OrgApiToken.id",
+            "foreign_keys": "[GuestDisplaynameHistory.actor_token_id]",
+            "viewonly": True,
+        }
+    )
 
 
 # -- Mazmo Profile ------------------------------------------------------------
@@ -1039,6 +1057,14 @@ class RegistrationRequest(SQLModel, table=True):
             ["contacted_by_token_id", "org_id"],
             ["api_tokens.id", "api_tokens.org_id"],
             name="fk_registration_requests_contacted_token_org",
+        ),
+        # A user or a token decided, and marked contacted, never both (migration 0039).
+        CheckConstraint(
+            "num_nonnulls(decided_by_id, decided_by_token_id) <= 1", name="ck_registration_requests_one_decider"
+        ),
+        CheckConstraint(
+            "num_nonnulls(contacted_by_id, contacted_by_token_id) <= 1",
+            name="ck_registration_requests_one_contact_actor",
         ),
         # For the approval signals: earlier requests of the same phone in the org.
         Index("ix_registration_requests_org_phone", "org_id", "phone"),

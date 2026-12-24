@@ -194,7 +194,9 @@ def _combined_values(winner: MeetupRsvp, loser: MeetupRsvp) -> dict[str, Any]:
     """What the surviving row takes from the deleted one. Never check-in fields."""
     values: dict[str, Any] = {}
     if not winner.has_paid and loser.has_paid:
-        values.update(has_paid=True, paid_at=loser.paid_at, paid_by_id=loser.paid_by_id)
+        values.update(
+            has_paid=True, paid_at=loser.paid_at, paid_by_id=loser.paid_by_id, paid_by_token_id=loser.paid_by_token_id
+        )
     if winner.guest_type == GuestType.NORMAL and loser.guest_type != GuestType.NORMAL:
         values["guest_type"] = loser.guest_type
 

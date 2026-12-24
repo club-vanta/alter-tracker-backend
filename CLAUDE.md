@@ -593,7 +593,7 @@ infra/oci/scripts/admin-ssh.sh 'sudo docker exec -e PYTHONPATH=/app alter-tracke
 ## Reglas importantes
 
 1. **Soft delete siempre**: nunca `DELETE` de `users`, usar `is_disabled`.
-2. **Sync idempotente**: el upsert NUNCA sobrescribe `has_arrived`, `arrival_time`, `arrival_order`, `checked_in_by_id`, ni `guest_type`. Solo cancela RSVPs con `source = MAZMO`; un RSVP `WEB` que mazmo lista pasa a `MAZMO`, y un `WALKIN` nunca cambia.
+2. **Sync idempotente**: el upsert NUNCA sobrescribe `has_arrived`, `arrival_time`, `arrival_order`, `checked_in_by_id`, `checked_in_by_token_id`, `has_paid`, `paid_at`, `paid_by_id`, `paid_by_token_id`, ni `guest_type`. Solo cancela RSVPs con `source = MAZMO`; un RSVP `WEB` que mazmo lista pasa a `MAZMO`, y un `WALKIN` nunca cambia.
 3. **Audit trail atómico**: EventLog en el mismo commit que el cambio de estado.
 4. **Row locking en check-in**: `.with_for_update()` para prevenir check-ins duplicados concurrentes.
 5. **Domain types**: `MazmoUserId` para IDs de Mazmo, `int` para IDs internos.
@@ -644,6 +644,8 @@ Cada bullet costo tiempo una vez. Cada sesion suma aca lo que el codigo no expli
 - Un test de "no toca la otra org" puede pasar sin el filtro por `org_id`: un dict por `mazmo_user_id` se queda con la ultima fila, que suele ser la de la org correcta. Crear el guest de la otra org despues del propio, o darle a la otra org una cuenta que la propia no tiene, y comprobar que el test falla al sacar el filtro.
 - `tests/snapshots/route_walk.json` se graba solo sobre el codigo de `main` (`UPDATE_ROUTE_WALK_SNAPSHOT=1`, en un worktree de `main`), nunca sobre la rama que cambia las rutas. Un dato del mundo que varia entre corridas (ids, fechas, filas con el mismo `timestamp`, que Postgres devuelve en cualquier orden) se normaliza en `_normalize` o `_events_in_canonical_order`: si no, el recorrido falla de a ratos en CI.
 - Los fakes de `MazmoClient.fetch_user_by_username` tienen que ser `MazmoUserWithId` reales (con `MazmoAvatarEntry`), no `SimpleNamespace`: el router llama `as_entry()` para escribir el perfil con `write_mazmo_profiles`.
+- `pytest.ini` ya pone `-q`: un `pytest -q` mas da `-qq`, que no imprime la linea "N passed", y un `grep passed` no encuentra nada aunque todo pase. Mirar el exit code (`echo $?`) o no sumar `-q`.
+- Un test de "token sin contacto" no puede llevar `registrations:edit` ni `contact:edit`: un `:edit` incluye el `:read` de su recurso (`implied_read`, `app/core/token_permissions.py`), asi que `contact:edit` ve contacto, y `registrations:edit` lo requiere.
 
 **Push**
 

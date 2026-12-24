@@ -488,6 +488,34 @@ def test_merge_shared_meetup_keeps_payment_and_guest_type_of_deleted_row(
     assert rsvp.guest_type == "INVITED"
 
 
+def test_merge_keeps_the_token_that_marked_the_payment_of_the_deleted_row(
+    client: TestClient, org_admin_headers: dict, session: Session, org: Organization, meetup: Meetup, admin_user: User
+):
+    """
+    Verify that a payment the absorbed row got from an API token keeps that token on the surviving row.
+
+    WHY: from token scopes PR C a token marks payments; copying only paid_by_id would leave a paid
+    row without any actor (spec 5.3).
+    """
+    # Arrange
+    token = make_api_token(session, org=org, created_by=admin_user, permissions=("payments:edit", "rsvps:read"))[0]
+    keep = make_guest(session, org=org, mazmo_user_id=111, mazmo_handle="alice")
+    absorb = _manual(session, org, "Absorb")
+    make_rsvp(session, meetup=meetup, guest=keep, source=RsvpSource.MAZMO)
+    paid = make_rsvp(session, meetup=meetup, guest=absorb, source=RsvpSource.WEB, has_paid=True, paid_at=T)
+    paid.paid_by_token_id = token.id
+    session.add(paid)
+    session.flush()
+
+    # Act
+    response = _merge(client, org_admin_headers, org.id, keep, absorb)
+
+    # Assert
+    assert response.status_code == status.HTTP_200_OK
+    [rsvp] = _rsvps_of(session, keep)
+    assert (rsvp.has_paid, rsvp.paid_at, rsvp.paid_by_id, rsvp.paid_by_token_id) == (True, T, None, token.id)
+
+
 def test_merge_by_staff_returns_403(client: TestClient, org_staff_headers: dict, session: Session, org: Organization):
     keep = make_guest(session, org=org, mazmo_user_id=None, mazmo_handle=None, displayname="Una")
     absorb = make_guest(session, org=org, mazmo_user_id=None, mazmo_handle=None, displayname="Otra")

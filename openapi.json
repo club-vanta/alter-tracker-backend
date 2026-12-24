@@ -5483,6 +5483,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -5568,6 +5571,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -5589,6 +5598,24 @@
                     "value": {
                       "detail": "Your account has been disabled."
                     }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Create a new meetup': this API token lacks the 'meetups:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
+                    }
                   }
                 }
               }
@@ -5603,6 +5630,12 @@
                     "summary": "Mazmo URL already tracked",
                     "value": {
                       "detail": "Cannot create meetup: a meetup with this Mazmo URL already exists. Existing meetup: id=a1b2c3d4-e5f6-7890-abcd-ef1234567890, name='Alter C\u00f3rdoba - Marzo 2024', date=2024-03-23 19:00:00+00:00. Each Mazmo event can only be tracked once."
+                    }
+                  },
+                  "tracked_by_other_org": {
+                    "summary": "Mazmo URL tracked by another organization (not named)",
+                    "value": {
+                      "detail": "Cannot create meetup: this Mazmo event is already tracked by another organization. Each Mazmo event can only be tracked once. Check the URL, or ask a site admin."
                     }
                   }
                 }
@@ -5663,6 +5696,27 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  },
+                  "token_external_rate_limited": {
+                    "summary": "Over the external quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 30 units of its 'external' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -5676,6 +5730,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -5753,6 +5810,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -5773,6 +5836,39 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'List all meetups in this organization': this API token lacks the 'meetups:read' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -5803,6 +5899,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -5868,6 +5967,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -5889,6 +5994,24 @@
                     "value": {
                       "detail": "Your account has been disabled."
                     }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Get a single meetup': this API token lacks the 'meetups:read' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
+                    }
                   }
                 }
               }
@@ -5903,6 +6026,21 @@
                     "summary": "Meetup UUID does not exist",
                     "value": {
                       "detail": "Meetup with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist. It may have been deleted, or the UUID is incorrect. List all meetups via GET /meetups/ to find the correct ID."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -5933,6 +6071,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -6013,6 +6154,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -6033,6 +6180,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Sync guest list from Mazmo for this meetup': this API token lacks the 'sync:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -6105,6 +6270,27 @@
               }
             }
           },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  },
+                  "token_external_rate_limited": {
+                    "summary": "Over the external quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 30 units of its 'external' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -6129,6 +6315,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -6290,6 +6479,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -6311,6 +6506,24 @@
                     "value": {
                       "detail": "Your account has been disabled."
                     }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'List guests RSVPed to this meetup': this API token lacks the 'rsvps:read' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
+                    }
                   }
                 }
               }
@@ -6325,6 +6538,21 @@
                     "summary": "Meetup UUID does not exist",
                     "value": {
                       "detail": "Meetup with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist. It may have been deleted, or the UUID is incorrect. List all meetups via GET /meetups/ to find the correct ID."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -6355,6 +6583,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -6434,6 +6665,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -6455,6 +6692,24 @@
                     "value": {
                       "detail": "Your account has been disabled."
                     }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Get grouped attendance/payment/guest-type statistics for this meetup': this API token lacks the 'meetups:read' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
+                    }
                   }
                 }
               }
@@ -6469,6 +6724,21 @@
                     "summary": "Meetup UUID does not exist",
                     "value": {
                       "detail": "Meetup with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist. It may have been deleted, or the UUID is incorrect. List all meetups via GET /meetups/ to find the correct ID."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -6499,6 +6769,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -6585,6 +6858,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -6605,6 +6884,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Add a walk-in guest to this meetup': this API token lacks the 'rsvps:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -6647,6 +6944,21 @@
               }
             }
           },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -6671,6 +6983,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -6753,6 +7068,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -6773,6 +7094,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Check in a guest at this meetup': this API token lacks the 'rsvps:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -6809,6 +7148,21 @@
               }
             }
           },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -6828,11 +7182,14 @@
           "meetups"
         ],
         "summary": "Undo a guest check-in at this meetup",
-        "description": "Undo a check-in for a guest at this meetup.\n\nUse this when a guest was checked in by mistake. Requires a reason\nfor the audit trail. Clears has_arrived, arrival_time, arrival_order,\nand checked_in_by_id.\n\nReturns 404 if guest not RSVPed to this meetup.\nReturns 409 if guest is not currently checked in.",
+        "description": "Undo a check-in for a guest at this meetup.\n\nUse this when a guest was checked in by mistake. Requires a reason\nfor the audit trail. Clears has_arrived, arrival_time, arrival_order,\nand checked_in_by_id or checked_in_by_token_id.\n\nReturns 404 if guest not RSVPed to this meetup.\nReturns 409 if guest is not currently checked in.",
         "operationId": "undo_checkin_guest_organizations__org_id__meetups__meetup_id__guests__guest_id__undo_checkin_patch",
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -6927,6 +7284,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -6947,6 +7310,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Undo a guest check-in at this meetup': this API token lacks the 'rsvps:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -7010,6 +7391,21 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -7020,11 +7416,14 @@
           "meetups"
         ],
         "summary": "Change a guest's category for this meetup (org admin only)",
-        "description": "Change a guest's category (NORMAL/INVITED/VENDOR/STAFF) at this meetup.\n\nINVITED, VENDOR, and STAFF guests are exempt from the payment check-in\ngate regardless of has_paid - see checkin_guest(). This does not touch\nhas_paid, paid_at, or paid_by_id.\n\nReturns 404 if the guest is not RSVPed to this meetup.\nReturns 409 if the meetup is finalized.",
+        "description": "Change a guest's category (NORMAL/INVITED/VENDOR/STAFF) at this meetup.\n\nINVITED, VENDOR, and STAFF guests are exempt from the payment check-in\ngate regardless of has_paid - see checkin_guest(). This does not touch\nhas_paid, paid_at, paid_by_id or paid_by_token_id.\n\nReturns 404 if the guest is not RSVPed to this meetup.\nReturns 409 if the meetup is finalized.",
         "operationId": "update_guest_type_organizations__org_id__meetups__meetup_id__guests__guest_id__type_patch",
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -7144,6 +7543,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -7164,6 +7569,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Change a guest's category for this meetup (org admin only)': this API token lacks the 'payments:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -7224,6 +7647,21 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -7239,6 +7677,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -7320,6 +7761,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -7340,6 +7787,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Mark a guest's entrance as paid for this meetup (org admin only)': this API token lacks the 'payments:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -7376,6 +7841,21 @@
               }
             }
           },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -7395,11 +7875,14 @@
           "meetups"
         ],
         "summary": "Undo a guest's payment mark for this meetup (org admin only)",
-        "description": "Undo a payment mark for a guest at this meetup.\n\nUse this when a payment was marked by mistake. Requires a reason for\nthe audit trail. Clears has_paid, paid_at, and paid_by_id.\n\nReturns 404 if guest not RSVPed to this meetup.\nReturns 409 if the guest is not currently marked as paid.",
+        "description": "Undo a payment mark for a guest at this meetup.\n\nUse this when a payment was marked by mistake. Requires a reason for\nthe audit trail. Clears has_paid, paid_at, paid_by_id and paid_by_token_id.\n\nReturns 404 if guest not RSVPed to this meetup.\nReturns 409 if the guest is not currently marked as paid.",
         "operationId": "undo_guest_payment_organizations__org_id__meetups__meetup_id__guests__guest_id__payment_undo_patch",
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -7492,6 +7975,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -7512,6 +8001,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Undo a guest's payment mark for this meetup (org admin only)': this API token lacks the 'payments:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -7575,6 +8082,21 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -7590,6 +8112,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -7656,6 +8181,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -7676,6 +8207,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Mark a meetup as requiring payment (org admin only)': this API token lacks the 'meetups:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -7712,6 +8261,21 @@
               }
             }
           },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -7736,6 +8300,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -7842,6 +8409,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -7862,6 +8435,24 @@
                     "summary": "Not a member of the organization",
                     "value": {
                       "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Set or clear the venue of a meetup (org admin only)': this API token lacks the 'meetups:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -7927,6 +8518,27 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  },
+                  "token_external_rate_limited": {
+                    "summary": "Over the external quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 30 units of its 'external' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -7942,6 +8554,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -8008,6 +8623,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -8028,6 +8649,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Mark a meetup as not requiring payment (org admin only)': this API token lacks the 'meetups:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -8064,6 +8703,21 @@
               }
             }
           },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -8088,6 +8742,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -8155,6 +8812,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -8175,6 +8838,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Finalize a meetup (org admin only)': this API token lacks the 'meetups:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -8211,6 +8892,21 @@
               }
             }
           },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -8235,6 +8931,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -8301,6 +9000,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -8321,6 +9026,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Un-finalize a meetup (org admin only)': this API token lacks the 'meetups:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -8357,6 +9080,21 @@
               }
             }
           },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -8381,6 +9119,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -8485,6 +9226,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -8506,6 +9253,24 @@
                     "value": {
                       "detail": "Your account has been disabled."
                     }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Weather of a meetup (org member)': this API token lacks the 'weather:read' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
+                    }
                   }
                 }
               }
@@ -8520,6 +9285,21 @@
                     "summary": "Meetup UUID does not exist",
                     "value": {
                       "detail": "Meetup with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist. It may have been deleted, or the UUID is incorrect. List all meetups via GET /meetups/ to find the correct ID."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -8550,6 +9330,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -8615,6 +9398,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -8635,6 +9424,24 @@
                     "summary": "Not a member of the organization",
                     "value": {
                       "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Fetch the weather of a meetup again (org admin only)': this API token lacks the 'weather:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -8707,6 +9514,27 @@
                     "summary": "The provider did not respond in time",
                     "value": {
                       "detail": "Cannot refresh weather: the weather provider did not respond in time. Try again in a moment."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  },
+                  "token_external_rate_limited": {
+                    "summary": "Over the external quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 30 units of its 'external' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -12186,7 +13014,12 @@
                         {
                           "user_id": 15,
                           "username": "sofia",
-                          "checkins": 20
+                          "checkins": 11
+                        },
+                        {
+                          "token_id": "7b0c2f4e-1d6a-4f3b-9c8e-2a5d6e7f8091",
+                          "token_name": "Tablet de la puerta",
+                          "checkins": 9
                         },
                         {
                           "checkins": 6
@@ -15377,6 +16210,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -15468,6 +16304,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -15482,6 +16324,48 @@
                     "summary": "Same answer for another org, another meetup or a missing id",
                     "value": {
                       "detail": "Cannot find meetup f1e2d3c4-b5a6-4789-9abc-def012345678 in this organization. List the meetup's requests via GET /organizations/{org_id}/meetups/f1e2d3c4-b5a6-4789-9abc-def012345678/registration-requests."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The API token cannot do this",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'List a meetup's registration requests, with signals': this API token lacks the 'registrations:read' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -15512,6 +16396,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -15599,6 +16486,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -15619,6 +16512,24 @@
                     "summary": "Not a member of the organization",
                     "value": {
                       "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Approve a registration request: the person goes on the list': this API token lacks the 'registrations:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -15661,6 +16572,21 @@
                     "summary": "The phone's guest is banned; lift the ban first",
                     "value": {
                       "detail": "guest_banned"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -15691,6 +16617,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -15778,6 +16707,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -15798,6 +16733,24 @@
                     "summary": "Not a member of the organization",
                     "value": {
                       "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Reject a registration request': this API token lacks the 'registrations:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -15846,6 +16799,21 @@
               }
             }
           },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -15870,6 +16838,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -15960,6 +16931,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -15980,6 +16957,24 @@
                     "summary": "Not a member of the organization",
                     "value": {
                       "detail": "You do not have access to this organization (org_id=c3d4e5f6-a7b8-9012-cdef-123456789012). Contact a site admin to be added."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Record that an admin wrote to the approved person (org admin only)': this API token lacks the 'registrations:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -16016,6 +17011,21 @@
                     "summary": "The meetup is finalized",
                     "value": {
                       "detail": "meetup_finalized"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -17702,7 +18712,24 @@
             "title": "Arrival Time"
           },
           "checked_in_by": {
-            "$ref": "#/components/schemas/CheckedInByPublic"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckedInByPublic"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checked_in_by_token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventActorTokenPublic"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -17710,10 +18737,11 @@
           "guest",
           "arrival_order",
           "arrival_time",
-          "checked_in_by"
+          "checked_in_by",
+          "checked_in_by_token"
         ],
         "title": "CheckInResponse",
-        "description": "Response after successfully checking in a guest."
+        "description": "Response after successfully checking in a guest. One of checked_in_by and checked_in_by_token is set."
       },
       "CheckedInByPublic": {
         "properties": {
@@ -18397,16 +19425,27 @@
                 "type": "null"
               }
             ]
+          },
+          "actor_token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventActorTokenPublic"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "required": [
           "displayname",
           "source",
-          "recorded_at"
+          "recorded_at",
+          "actor_token"
         ],
         "title": "GuestDisplaynameHistoryPublic",
-        "description": "One entry in a guest's displayname history.\n\nA full timeline (one row per value the displayname ever had,\nincluding the first), not before/after pairs. actor is None for\nSYNC and BACKFILL entries - no human triggered them."
+        "description": "One entry in a guest's displayname history.\n\nA full timeline (one row per value the displayname ever had,\nincluding the first), not before/after pairs. actor and actor_token\nare None for SYNC and BACKFILL entries - no human triggered them;\nactor_token names the API token that made the change, when no user did."
       },
       "GuestListResponse": {
         "properties": {
@@ -20525,17 +21564,35 @@
             "title": "Paid At"
           },
           "paid_by": {
-            "$ref": "#/components/schemas/CheckedInByPublic"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckedInByPublic"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paid_by_token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventActorTokenPublic"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "required": [
           "guest",
           "paid_at",
-          "paid_by"
+          "paid_by",
+          "paid_by_token"
         ],
         "title": "PaymentResponse",
-        "description": "Response after successfully marking a guest's entrance as paid."
+        "description": "Response after successfully marking a guest's entrance as paid. One of paid_by and paid_by_token is set."
       },
       "PaymentStats": {
         "properties": {
@@ -20915,6 +21972,16 @@
               }
             ]
           },
+          "decided_by_token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventActorTokenPublic"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "contacted_at": {
             "anyOf": [
               {
@@ -20931,6 +21998,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CheckedInByPublic"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contacted_by_token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventActorTokenPublic"
               },
               {
                 "type": "null"
@@ -20965,8 +22042,10 @@
           "decided_at",
           "decided_by_id",
           "decided_by",
+          "decided_by_token",
           "contacted_at",
           "contacted_by",
+          "contacted_by_token",
           "guest_id",
           "signals"
         ],
@@ -21860,6 +22939,29 @@
             ],
             "title": "Username"
           },
+          "token_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Id"
+          },
+          "token_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Name"
+          },
           "checkins": {
             "type": "integer",
             "title": "Checkins"
@@ -21869,10 +22971,12 @@
         "required": [
           "user_id",
           "username",
+          "token_id",
+          "token_name",
           "checkins"
         ],
         "title": "StaffCheckinsPublic",
-        "description": "Check-ins by one staff user. user_id and username are null for check-ins with no recorded checker."
+        "description": "Check-ins by one staff user, or by one API token (token_id and token_name, with user_id null).\nuser_id, username, token_id and token_name are all null for check-ins with no recorded checker."
       },
       "StaffRegisterRequest": {
         "properties": {

@@ -499,10 +499,15 @@ class OperationsPaymentStatsPublic(BaseModel):
 
 
 class StaffCheckinsPublic(BaseModel):
-    """Check-ins by one staff user. user_id and username are null for check-ins with no recorded checker."""
+    """
+    Check-ins by one staff user, or by one API token (token_id and token_name, with user_id null).
+    user_id, username, token_id and token_name are all null for check-ins with no recorded checker.
+    """
 
     user_id: int | None
     username: str | None
+    token_id: uuid.UUID | None
+    token_name: str | None
     checkins: int
 
     model_config = ConfigDict(from_attributes=True)

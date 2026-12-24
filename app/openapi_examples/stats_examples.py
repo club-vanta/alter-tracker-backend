@@ -635,9 +635,16 @@ OPERATIONS_STATS_EXAMPLE = {
         "paid_share": 0.7692,
     },
     "staff": [
-        {"user_id": 12, "username": "carlos", "checkins": 34},
-        {"user_id": 15, "username": "sofia", "checkins": 20},
-        {"user_id": None, "username": None, "checkins": 6},
+        {"user_id": 12, "username": "carlos", "token_id": None, "token_name": None, "checkins": 34},
+        {"user_id": 15, "username": "sofia", "token_id": None, "token_name": None, "checkins": 11},
+        {
+            "user_id": None,
+            "username": None,
+            "token_id": "7b0c2f4e-1d6a-4f3b-9c8e-2a5d6e7f8091",
+            "token_name": "Tablet de la puerta",
+            "checkins": 9,
+        },
+        {"user_id": None, "username": None, "token_id": None, "token_name": None, "checkins": 6},
     ],
     "busiest": {
         "meetup_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567801",
