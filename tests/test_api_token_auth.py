@@ -19,7 +19,7 @@ from app.core.deps import require_token_permission
 from app.models.models import ApiTokenPermission, Organization, OrgApiToken, User
 from app.services.api_tokens import TokenPrincipal, generate_secret, hash_secret, is_well_formed
 from tests.conftest import make_api_token
-from tests.test_route_permissions import CALLS, Actor, World, _describe
+from tests.test_route_permissions import CALLS, TOKEN_ROUTES, Actor, World, _describe
 
 REGISTRATIONS = "/integrations/registrations"
 
@@ -209,12 +209,12 @@ def world(
     return World(client, session, org, site_admin_user)
 
 
-def test_site_token_gets_401_on_every_org_route(world: World):
+def test_site_token_reaches_no_org_route(world: World):
     """
-    Verify that the site token (registrations:create only) gets 401 on every route with {org_id}.
+    Verify that the site token (registrations:create only) gets 401 on every USER_ONLY route with {org_id}
+    and 403 on every route that takes tokens.
 
-    WHY: a leaked site token must not reach any org route; moved here from the user walk,
-    which only describes users.
+    WHY: a leaked site token must not reach any org route (token scopes spec 15.1).
     """
     secret = make_api_token(world.session, org=world.org, created_by=world.admin_user)[1]
     headers = {"Authorization": f"Bearer {secret}"}
@@ -222,7 +222,8 @@ def test_site_token_gets_401_on_every_org_route(world: World):
     wrong = [
         _describe(response)
         for call in CALLS
-        if (response := world.call(call, Actor.ADMIN, headers)).status_code != status.HTTP_401_UNAUTHORIZED
+        if (response := world.call(call, Actor.ADMIN, headers)).status_code
+        != (status.HTTP_403_FORBIDDEN if (call.method, call.route) in TOKEN_ROUTES else status.HTTP_401_UNAUTHORIZED)
     ]
 
     assert wrong == []

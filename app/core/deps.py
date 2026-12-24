@@ -20,8 +20,16 @@ API token chain (integrations, never users; app.services.api_tokens.authenticate
   get_token_principal_any_ip         -> the same for GET /api-tokens/verify: no IP filter, verify quota
   require_token_permission(perm)     -> calls get_token_principal + checks the permission
 
-JWT routes never accept an API token: its secret is not a JWT, so
-get_current_user rejects it with 401.
+User or API token (token scopes spec 6):
+  get_request_principal              -> RequestPrincipal from one Bearer header: a vnt_ secret
+                                        goes through authenticate_token, anything else is a JWT
+  get_org_access_for(org_id)         -> the user's OrgAccess, or None for a token (cached)
+  require_org_access(user, token)    -> OrgActor, if a user has the user permission (None: any
+                                        member) or a token of the org has the token permission;
+                                        consumes the token's external quota on external routes
+
+Only routes with require_org_access accept an API token. Every other route is JWT only:
+a token's secret is not a JWT, so get_current_user rejects it with 401.
 
 Usage in a route:
   @router.post("/organizations/{org_id}/meetups/")

@@ -19,12 +19,16 @@ from typing import Any
 
 import pytest
 from fastapi import status
+from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from httpx import Response
 from sqlmodel import Session
 
+from app.core.deps import OrgAccessDependency
+from app.core.permissions import OrgPermission
 from app.core.security import create_access_token
+from app.core.token_permissions import TOKEN_PERMISSIONS, ApiTokenPermission
 from app.main import app
 from app.models.models import EventLog, EventType, Guest, Organization, OrgRole, OrgRoleRow, PossibleRoles, User
 from tests.conftest import (
@@ -805,3 +809,116 @@ def test_walked_paths_match_their_route(world: World):
     routes = {route.path: route for route in app.routes if isinstance(route, APIRoute)}
     unmatched = [call for call in CALLS if not routes[call.route].path_regex.match(call.path.format(**ids))]
     assert unmatched == []
+
+
+# -- API tokens (token scopes spec 6.5) --
+#
+# The token column of the route table: the permission a token needs and the route's weight in
+# the external quota. Every other route with {org_id} is USER_ONLY. Written by hand, like the
+# user column: a route that starts taking tokens has to be added here on purpose.
+
+TP = ApiTokenPermission
+TOKEN_ROUTES: dict[tuple[str, str], tuple[ApiTokenPermission, int]] = {
+    ("GET", "/organizations/{org_id}"): (TP.ORGANIZATION_READ, 0),
+    ("GET", "/organizations/{org_id}/members"): (TP.MEMBERS_READ, 0),
+    ("GET", G + "/banned"): (TP.BANS_READ, 0),
+    ("GET", G + "/{guest_id:uuid}/meetups"): (TP.GUESTS_READ, 0),
+    ("PATCH", G + "/{guest_id:uuid}/ban"): (TP.BANS_EDIT, 0),
+    ("PATCH", G + "/{guest_id:uuid}/unban"): (TP.BANS_EDIT, 0),
+    ("GET", "/organizations/{org_id}/geocode"): (TP.MEETUPS_EDIT, 1),
+    **{
+        ("GET", S + f"/{tab}"): (TP.STATS_READ, 0)
+        for tab in (
+            "attendance",
+            "arrivals",
+            "no-shows",
+            "demographics",
+            "retention",
+            "operations",
+            "weather",
+            "segment",
+        )
+    },
+    ("GET", E + "/"): (TP.EVENTS_READ, 0),
+    ("GET", E + "/meetups/{meetup_id}"): (TP.EVENTS_READ, 0),
+    ("GET", E + "/guests/{guest_id}"): (TP.EVENTS_READ, 0),
+    ("GET", E + "/staff/{staff_id}"): (TP.EVENTS_READ, 0),
+}
+USER_SECURITY = [{"OAuth2PasswordBearer": []}]
+USER_OR_TOKEN_SECURITY = [{"OAuth2PasswordBearer": []}, {"ApiToken": []}]
+
+
+def _access_dependencies(route: APIRoute) -> list[OrgAccessDependency]:
+    def walk(dependant: Dependant) -> list[object]:
+        return [call for sub in dependant.dependencies for call in (sub.call, *walk(sub))]
+
+    return [call for call in walk(route.dependant) if isinstance(call, OrgAccessDependency)]
+
+
+def _org_route_objects() -> dict[tuple[str, str], APIRoute]:
+    return {
+        (method, route.path): route
+        for route in app.routes
+        if isinstance(route, APIRoute) and "{org_id" in route.path
+        for method in route.methods
+    }
+
+
+def test_token_routes_are_org_routes():
+    """
+    Verify that every route of the token table exists.
+
+    WHY: a typo in the table would leave the real route out of every token test.
+    """
+    assert set(TOKEN_ROUTES) <= set(_org_route_objects())
+
+
+@pytest.mark.parametrize("key", sorted(_org_routes()), ids=" ".join)
+def test_route_takes_a_token_only_as_the_table_says(key: tuple[str, str]):
+    """
+    Verify that each org route asks a token for the permission and external weight of the table,
+    and that its OpenAPI security lists the API token scheme only then.
+
+    WHY: a USER_ONLY route must never accept a token (spec 8.1), and Velvet and integrators read openapi.json.
+    """
+    route = _org_route_objects()[key]
+    found = {(dep.token_permission, dep.external) for dep in _access_dependencies(route)}
+    method, path = key
+    security = app.openapi()["paths"][path.replace(":uuid", "")][method.lower()]["security"]
+
+    if key in TOKEN_ROUTES:
+        assert found == {TOKEN_ROUTES[key]}
+        assert security == USER_OR_TOKEN_SECURITY
+    else:
+        assert found == set()
+        assert security == USER_SECURITY
+
+
+@pytest.mark.parametrize("key", sorted(TOKEN_ROUTES), ids=" ".join)
+def test_token_route_asks_users_for_what_its_token_creator_needs(key: tuple[str, str]):
+    """
+    Verify that the user permission of each token route is inside the creator_needs of its token permission.
+
+    WHY: a token never does more than whoever may create it could do (spec 7.2).
+    """
+    (dependency,) = set(_access_dependencies(_org_route_objects()[key]))
+    needs = TOKEN_PERMISSIONS[dependency.token_permission].creator_needs
+
+    assert dependency.user_permission is None or dependency.user_permission in needs
+
+
+def test_shared_keys_name_the_same_routes_for_users_and_tokens():
+    """
+    Verify that a key in both catalogs (guests:edit) asks the same permission of users and tokens on every route.
+
+    WHY: a key shared by roles and tokens must mean the same (spec 4.3).
+    """
+    shared = {p.value for p in OrgPermission} & {p.value for p in ApiTokenPermission}
+    wrong = [
+        key
+        for key, route in _org_route_objects().items()
+        for dep in _access_dependencies(route)
+        if dep.token_permission.value in shared and dep.user_permission != dep.token_permission.value
+    ]
+
+    assert wrong == []

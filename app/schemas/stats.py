@@ -8,8 +8,9 @@ or average with nothing to divide by is null.
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_serializer
 
+from app.core.contact import redact_phone_in_reason
 from app.models.models import (
     GuestType,
     StatsAgeBucket,
@@ -519,15 +520,25 @@ class BusiestSlotPublic(BaseModel):
 
 
 class BanRowPublic(BaseModel):
-    """A ban logged in scope. reason and actor_username are null when not recorded or the actor was deleted."""
+    """
+    A ban logged in scope. reason and actor_username are null when not recorded or the actor was deleted.
+    actor_token_id and actor_token_name name the API token that banned, when no user did.
+    """
 
     guest_id: uuid.UUID
     displayname: str
     reason: str | None
     timestamp: datetime
     actor_username: str | None
+    actor_token_id: uuid.UUID | None
+    actor_token_name: str | None
 
     model_config = ConfigDict(from_attributes=True)
+
+    # The banner's free text: a phone typed there is contact data too.
+    @field_serializer("reason")
+    def _reason(self, value: str | None) -> str | None:
+        return redact_phone_in_reason(value)
 
 
 class OperationsSummaryPublic(BaseModel):

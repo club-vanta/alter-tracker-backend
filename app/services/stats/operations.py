@@ -33,6 +33,7 @@ from app.models.models import (
     GuestType,
     Meetup,
     MeetupRsvp,
+    OrgApiToken,
     StatsComparisonKind,
     User,
 )
@@ -114,6 +115,8 @@ class BanRow:
     reason: str | None
     timestamp: datetime
     actor_username: str | None
+    actor_token_id: uuid.UUID | None
+    actor_token_name: str | None
 
 
 @dataclass(frozen=True)
@@ -274,7 +277,7 @@ def _ban_count(session: Session, org_id: uuid.UUID, window: _Window) -> int:
 
 
 def _ban_list(session: Session, org_id: uuid.UUID, window: _Window) -> list[BanRow]:
-    """The newest BAN_LIST_LIMIT bans. The actor is outer-joined, so a ban without one still shows."""
+    """The newest BAN_LIST_LIMIT bans. The actors are outer-joined, so a ban without one still shows."""
     query = (
         _ban_select(
             org_id,
@@ -284,14 +287,17 @@ def _ban_list(session: Session, org_id: uuid.UUID, window: _Window) -> list[BanR
             col(EventLog.reason),
             col(EventLog.timestamp),
             col(User.username),
+            col(EventLog.actor_token_id),
+            col(OrgApiToken.name),
         )
         .outerjoin(User, User.id == EventLog.actor_id)  # type: ignore[arg-type]
+        .outerjoin(OrgApiToken, col(OrgApiToken.id) == col(EventLog.actor_token_id))
         .order_by(col(EventLog.timestamp).desc(), col(EventLog.id).desc())
         .limit(BAN_LIST_LIMIT)
     )
     return [
-        BanRow(guest_id, displayname, reason, as_utc(timestamp), actor)
-        for guest_id, displayname, reason, timestamp, actor in session.execute(query)
+        BanRow(guest_id, displayname, reason, as_utc(timestamp), actor, token_id, token_name)
+        for guest_id, displayname, reason, timestamp, actor, token_id, token_name in session.execute(query)
     ]
 
 

@@ -13,10 +13,12 @@ from sqlalchemy import event
 from sqlmodel import Session
 
 from app.core.deps import (
+    OrgAccessDependency,
     OrgPermissionCheck,
     RequestPrincipal,
     can_see_contact,
     get_org_access,
+    get_org_access_for,
     get_site_admin,
     resolve_org_access,
 )
@@ -322,15 +324,20 @@ def test_route_table_covers_every_org_route():
 @pytest.mark.parametrize("key", sorted(ROUTE_PERMISSIONS), ids=" ".join)
 def test_route_asks_for_the_permission_of_the_table(key: tuple[str, str]):
     """
-    Verify that each org route goes through get_org_access and asks for exactly the permission of the table.
+    Verify that each org route goes through get_org_access (or get_org_access_for, on routes that also take
+    API tokens) and asks users for exactly the permission of the table.
 
     WHY: deps.py is the only place that decides (roles spec 5.3); a route comparing roles by hand would escape it.
     """
     calls = _calls(_org_routes()[key].dependant)
-    asked = {call.permission for call in calls if isinstance(call, OrgPermissionCheck)}
+    asked = {call.permission for call in calls if isinstance(call, OrgPermissionCheck)} | {
+        call.user_permission
+        for call in calls
+        if isinstance(call, OrgAccessDependency) and call.user_permission is not None
+    }
     expected = ROUTE_PERMISSIONS[key]
 
-    assert get_org_access in calls
+    assert get_org_access in calls or get_org_access_for in calls
     if expected == SITE_ADMIN_ONLY:
         assert get_site_admin in calls
         assert asked == set()
