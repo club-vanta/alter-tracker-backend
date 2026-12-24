@@ -3718,11 +3718,14 @@
           "guests"
         ],
         "summary": "Create a guest by Mazmo username",
-        "description": "Register a guest in this organization using their Mazmo username handle.\n\nLooks up the canonical Mazmo user ID and profile data automatically,\nso staff at the door only need to know the handle (e.g. \"cindydark\").\n\nAlso upserts the account's MazmoProfile (avatar, age, gender,\npronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup\nresponse - same commit as the Guest and EventLog(GUEST_CREATED, ...)\nrows, no extra call to Mazmo. The profile may already exist when\nanother organization has a guest with the same Mazmo account; an\naccount Mazmo anonymized keeps its last known avatar, age, gender\nand pronoun.\n\nReturns 404 if the organization does not exist or the username doesn't exist on Mazmo.\nReturns 409 if that mazmo_user_id is already registered in this organization.\nReturns 403 \"contact_admin_only\" if an instagram_username is sent by someone\nwhose role lacks guests:contact.\nReturns 504 if Mazmo is unreachable.",
+        "description": "Register a guest in this organization using their Mazmo username handle.\n\nLooks up the canonical Mazmo user ID and profile data automatically,\nso staff at the door only need to know the handle (e.g. \"cindydark\").\n\nAlso upserts the account's MazmoProfile (avatar, age, gender,\npronoun, mazmo_suspended, mazmo_banned) from the same Mazmo lookup\nresponse - same commit as the Guest and EventLog(GUEST_CREATED, ...)\nrows, no extra call to Mazmo. The profile may already exist when\nanother organization has a guest with the same Mazmo account; an\naccount Mazmo anonymized keeps its last known avatar, age, gender\nand pronoun.\n\nReturns 404 if the organization does not exist or the username doesn't exist on Mazmo.\nReturns 409 if that mazmo_user_id is already registered in this organization.\nReturns 403 \"contact_admin_only\" if an instagram_username is sent by someone\nwhose role lacks guests:contact, or by an API token without contact:edit.\nReturns 504 if Mazmo is unreachable.",
         "operationId": "create_guest_from_mazmo_organizations__org_id__guests_mazmo_post",
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -3802,6 +3805,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -3825,9 +3834,27 @@
                     }
                   },
                   "contact_admin_only": {
-                    "summary": "Phone or Instagram sent by someone who is not an org admin",
+                    "summary": "Phone, Instagram or Telegram sent without guests:contact or contact:edit",
                     "value": {
                       "detail": "contact_admin_only"
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Create a guest by Mazmo username': this API token lacks the 'guests:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -3912,6 +3939,27 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  },
+                  "token_external_rate_limited": {
+                    "summary": "Over the external quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 30 units of its 'external' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -3922,11 +3970,14 @@
           "guests"
         ],
         "summary": "Create a guest without a Mazmo account",
-        "description": "Register a guest in this organization who does not have a Mazmo account.\n\nNo dedup check is performed: there is no external identifier to\ndeduplicate against, so two guests with the same displayname can\ncoexist. Use PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo\nlater if this guest turns out to have (or creates) a Mazmo account.\n\nReturns 404 if the organization does not exist, 403 \"contact_admin_only\"\nif an instagram_username is sent by someone whose role lacks guests:contact.",
+        "description": "Register a guest in this organization who does not have a Mazmo account.\n\nNo dedup check is performed: there is no external identifier to\ndeduplicate against, so two guests with the same displayname can\ncoexist. Use PATCH /organizations/{org_id}/guests/{guest_id}/link-mazmo\nlater if this guest turns out to have (or creates) a Mazmo account.\n\nReturns 404 if the organization does not exist, 403 \"contact_admin_only\"\nif an instagram_username is sent by someone whose role lacks guests:contact (a token: contact:edit).",
         "operationId": "create_manual_guest_organizations__org_id__guests_manual_post",
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -4006,6 +4057,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -4029,9 +4086,27 @@
                     }
                   },
                   "contact_admin_only": {
-                    "summary": "Phone or Instagram sent by someone who is not an org admin",
+                    "summary": "Phone, Instagram or Telegram sent without guests:contact or contact:edit",
                     "value": {
                       "detail": "contact_admin_only"
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Create a guest without a Mazmo account': this API token lacks the 'guests:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -4047,6 +4122,21 @@
                     "summary": "Organization UUID does not exist",
                     "value": {
                       "detail": "Organization c3d4e5f6-a7b8-9012-cdef-123456789012 not found."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -4077,6 +4167,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -4168,6 +4261,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -4189,6 +4288,24 @@
                     "value": {
                       "detail": "Your account has been disabled."
                     }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'List the organization's guests (identity only)': this API token lacks the 'guests:read' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
+                    }
                   }
                 }
               }
@@ -4203,6 +4320,21 @@
                     "summary": "Organization UUID does not exist",
                     "value": {
                       "detail": "Organization c3d4e5f6-a7b8-9012-cdef-123456789012 not found."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -4233,6 +4365,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -4293,6 +4428,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -4313,6 +4454,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Refresh the organization's Mazmo-linked guests from Mazmo': this API token lacks the 'guests:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -4364,6 +4523,27 @@
               }
             }
           },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  },
+                  "token_external_rate_limited": {
+                    "summary": "Over the external quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 30 units of its 'external' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -4388,6 +4568,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -4452,6 +4635,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -4473,6 +4662,24 @@
                     "value": {
                       "detail": "Your account has been disabled."
                     }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Get a single guest's identity': this API token lacks the 'guests:read' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
+                    }
                   }
                 }
               }
@@ -4487,6 +4694,21 @@
                     "summary": "Guest not in this organization",
                     "value": {
                       "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -4510,11 +4732,14 @@
           "guests"
         ],
         "summary": "Edit a guest's displayname, phone, Instagram and Telegram handles",
-        "description": "Edit a guest's displayname, instagram_username, phone and/or telegram_username.\n\nA key omitted from the request body is left untouched. A key sent\nexplicitly as null clears it - but only for instagram_username, phone\nand telegram_username.\ndisplayname is typed str | None on the request schema, so the schema\nitself accepts {\"displayname\": null} without a 422; it is this\nfunction's own guard (payload.displayname is not None) that silently\nignores an explicit null for displayname instead of clearing it,\nbecause Guest.displayname is non-nullable and cannot actually be\ncleared. This distinction uses payload.model_fields_set, since\npayload.instagram_username is None in both the \"omitted\" and\n\"explicitly cleared\" cases.\n\nmazmo_user_id and mazmo_handle cannot be changed here - use\nlink-mazmo/unlink-mazmo for that.\n\nA real displayname change (new value differs from the current one)\nwrites a GuestDisplaynameHistory row (source=MANUAL_EDIT) and an\nEventLog(GUEST_DISPLAYNAME_CHANGED) entry, in the same commit as the\nguest update. Omitting displayname, or \"changing\" it to its current\nvalue, writes neither - only a real change is audited.\n\nphone is normalized to E.164 (422 \"invalid_phone\" if it is not a\nusable number). A real change (or clearing it) takes the org lock\nfirst, so it never races an approval creating a guest with the same\nnumber, then answers 409 phone_taken with the owner's id if another\nguest of the org has it, and writes EventLog(GUEST_PHONE_CHANGED)\nwith the number masked. The same number in another format is no change.\n\ntelegram_username is normalized like a registration's (422\n\"invalid_telegram\" if it breaks Telegram's rules). It is not unique: a\nreal change writes EventLog(GUEST_TELEGRAM_CHANGED) with the previous\nhandle.\n\nSending the phone, instagram_username or telegram_username key at all\n(null clears) takes an org admin: 403 \"contact_admin_only\".",
+        "description": "Edit a guest's displayname, instagram_username, phone and/or telegram_username.\n\nA key omitted from the request body is left untouched. A key sent\nexplicitly as null clears it - but only for instagram_username, phone\nand telegram_username.\ndisplayname is typed str | None on the request schema, so the schema\nitself accepts {\"displayname\": null} without a 422; it is this\nfunction's own guard (payload.displayname is not None) that silently\nignores an explicit null for displayname instead of clearing it,\nbecause Guest.displayname is non-nullable and cannot actually be\ncleared. This distinction uses payload.model_fields_set, since\npayload.instagram_username is None in both the \"omitted\" and\n\"explicitly cleared\" cases.\n\nmazmo_user_id and mazmo_handle cannot be changed here - use\nlink-mazmo/unlink-mazmo for that.\n\nA real displayname change (new value differs from the current one)\nwrites a GuestDisplaynameHistory row (source=MANUAL_EDIT) and an\nEventLog(GUEST_DISPLAYNAME_CHANGED) entry, in the same commit as the\nguest update. Omitting displayname, or \"changing\" it to its current\nvalue, writes neither - only a real change is audited.\n\nphone is normalized to E.164 (422 \"invalid_phone\" if it is not a\nusable number). A real change (or clearing it) takes the org lock\nfirst, so it never races an approval creating a guest with the same\nnumber, then answers 409 phone_taken with the owner's id if another\nguest of the org has it, and writes EventLog(GUEST_PHONE_CHANGED)\nwith the number masked. The same number in another format is no change.\n\ntelegram_username is normalized like a registration's (422\n\"invalid_telegram\" if it breaks Telegram's rules). It is not unique: a\nreal change writes EventLog(GUEST_TELEGRAM_CHANGED) with the previous\nhandle.\n\nSending the phone, instagram_username or telegram_username key at all\n(null clears) takes guests:contact (an API token: contact:edit): 403 \"contact_admin_only\" otherwise.",
         "operationId": "update_guest_organizations__org_id__guests__guest_id__patch",
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -4621,6 +4846,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -4644,9 +4875,27 @@
                     }
                   },
                   "contact_admin_only": {
-                    "summary": "Phone or Instagram sent by someone who is not an org admin",
+                    "summary": "Phone, Instagram or Telegram sent without guests:contact or contact:edit",
                     "value": {
                       "detail": "contact_admin_only"
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Edit a guest's displayname, phone, Instagram and Telegram handles': this API token lacks the 'guests:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -4706,6 +4955,21 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -4721,6 +4985,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -4783,6 +5050,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -4804,6 +5077,24 @@
                     "value": {
                       "detail": "Your account has been disabled."
                     }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Get a single guest by Mazmo handle': this API token lacks the 'guests:read' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
+                    }
                   }
                 }
               }
@@ -4818,6 +5109,21 @@
                     "summary": "Handle not registered in this organization",
                     "value": {
                       "detail": "No guest with Mazmo handle 'unknownuser' found in this organization. They may not have RSVPed to any of its meetups yet, or may not have a Mazmo account at all. Use POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo to register them by handle, or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual if they don't use Mazmo."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -4848,6 +5154,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -4929,6 +5238,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -4949,6 +5264,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Link an existing guest to a Mazmo account': this API token lacks the 'guests:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -5015,6 +5348,27 @@
               }
             }
           },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  },
+                  "token_external_rate_limited": {
+                    "summary": "Over the external quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 30 units of its 'external' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -5039,6 +5393,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -5102,6 +5459,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -5123,6 +5486,24 @@
                     "value": {
                       "detail": "Your account has been disabled."
                     }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Unlink a guest's Mazmo account': this API token lacks the 'guests:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
+                    }
                   }
                 }
               }
@@ -5137,6 +5518,21 @@
                     "summary": "Guest not in this organization",
                     "value": {
                       "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
@@ -5167,6 +5563,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -5250,6 +5649,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -5270,6 +5675,24 @@
                     "summary": "Account disabled",
                     "value": {
                       "detail": "Your account has been disabled."
+                    }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Merge another guest of the org into this one': this API token lacks the 'merges:edit' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
                     }
                   }
                 }
@@ -5323,6 +5746,21 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -5338,6 +5776,9 @@
         "security": [
           {
             "OAuth2PasswordBearer": []
+          },
+          {
+            "ApiToken": []
           }
         ],
         "parameters": [
@@ -5418,6 +5859,12 @@
                     "value": {
                       "detail": "Could not validate credentials"
                     }
+                  },
+                  "invalid_api_token": {
+                    "summary": "The token is missing, unknown, disabled, deleted, expired or not valid yet",
+                    "value": {
+                      "detail": "Could not validate API token"
+                    }
                   }
                 }
               }
@@ -5439,6 +5886,24 @@
                     "value": {
                       "detail": "Your account has been disabled."
                     }
+                  },
+                  "token_lacks_permission": {
+                    "summary": "The token lacks the route's permission",
+                    "value": {
+                      "detail": "Cannot call 'Get a guest's full displayname history': this API token lacks the 'guests:read' permission. Ask an organization admin to edit the token in the organization's API tokens settings."
+                    }
+                  },
+                  "token_other_org": {
+                    "summary": "The token is of another organization",
+                    "value": {
+                      "detail": "Cannot use this API token here: it belongs to another organization. Use a token created in organization c3d4e5f6-a7b8-9012-cdef-123456789012."
+                    }
+                  },
+                  "token_ip_denied": {
+                    "summary": "The token's IP filter denies this IP",
+                    "value": {
+                      "detail": "Cannot use this API token from this IP address. Ask an organization admin to update the token's IP filter."
+                    }
                   }
                 }
               }
@@ -5453,6 +5918,21 @@
                     "summary": "Guest not in this organization",
                     "value": {
                       "detail": "Guest with id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 does not exist in this organization. Guests are added when they RSVP to a meetup and we sync from Mazmo, or when registered via POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/mazmo or POST /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/manual. List this organization's guests via GET /organizations/c3d4e5f6-a7b8-9012-cdef-123456789012/guests/ to find the correct id."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Quota of the API token used up",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "token_rate_limited": {
+                    "summary": "Over the general quota",
+                    "value": {
+                      "detail": "Cannot process this request: API token 'Sitio club-vanta.com' used more than 1200 units of its 'general' quota in 5 minutes. Retry after 120 seconds."
                     }
                   }
                 }
