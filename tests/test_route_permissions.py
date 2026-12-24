@@ -546,13 +546,41 @@ def _compare_with_snapshot(actor: Actor, seen: list[dict[str, Any]]) -> None:
         SNAPSHOT_PATH.parent.mkdir(exist_ok=True)
         SNAPSHOT_PATH.write_text(json.dumps(recorded, indent=1, sort_keys=True, ensure_ascii=True) + "\n")
         return
-    expected = recorded[actor.value]
+    expected = _events_in_canonical_order(recorded[actor.value])
     differences = [
         f"{now['call']}: recorded {json.dumps(then)[:300]}, now {json.dumps(now)[:300]}"
-        for then, now in zip(expected, seen, strict=True)
+        for then, now in zip(expected, _events_in_canonical_order(seen), strict=True)
         if then != _without_new_token_keys(then, now)
     ]
     assert differences == []
+
+
+def _events_in_canonical_order(value: Any) -> Any:
+    """
+    value with every "events" list sorted by its JSON.
+
+    The events routes order by timestamp only, and events written in one transaction share it:
+    Postgres returns ties in any order. The timestamps are normalized away, so the order says nothing.
+    """
+    if isinstance(value, dict):
+        items = {key: _events_in_canonical_order(item) for key, item in value.items()}
+        if isinstance(items.get("events"), list):
+            items["events"] = sorted(
+                items["events"], key=lambda event: json.dumps(_drop_token_keys(event), sort_keys=True)
+            )
+        return items
+    if isinstance(value, list):
+        return [_events_in_canonical_order(item) for item in value]
+    return value
+
+
+def _drop_token_keys(value: Any) -> Any:
+    """value without any NEW_TOKEN_KEYS, at any depth: a sort key the snapshot and today's bodies share."""
+    if isinstance(value, dict):
+        return {key: _drop_token_keys(item) for key, item in value.items() if key not in NEW_TOKEN_KEYS}
+    if isinstance(value, list):
+        return [_drop_token_keys(item) for item in value]
+    return value
 
 
 def _without_new_token_keys(then: Any, now: Any) -> Any:
