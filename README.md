@@ -336,6 +336,83 @@ answers "Out of host capacity", use `infra/oci/scripts/apply-with-retry.sh`.
 
 ---
 
+## Integrations (API tokens)
+
+An organization can give an external program (a website, a bot, a spreadsheet,
+a door app) its own API token instead of a user account. The design is in
+`docs/superpowers/specs/2026-12-22-api-token-scopes-design.md`.
+
+### Create a token
+
+An organization admin creates it in Velvet, on the organization page, or with
+`POST /organizations/{org_id}/api-tokens`. The secret starts with `vnt_` and is
+shown only once: the backend keeps a hash. A token belongs to one organization
+and never sees another.
+
+- **Permissions**: one or more keys of the form `resource:read` or
+  `resource:edit` (`GET /organizations/{org_id}/api-tokens/catalog` lists them,
+  with their requirements). An `:edit` includes the `:read` of its resource.
+  `registrations:create` (the club-vanta.com sign-up form) cannot be combined
+  with any other key.
+- **Templates**: the catalog also lists ready sets, such as
+  `website_registrations`, `door_app`, `cashier`, `read_only`, `analytics`,
+  `audit_export`, `mazmo_sync_cron` and `registrations_bot`.
+- **Contact data**: phone, Instagram and Telegram need `contact:read` to be
+  seen and `contact:edit` to be written. Without them the fields come back
+  `null`. A token with contact access expires in at most 365 days.
+- **Creator cap**: nobody can give a token a permission their own role lacks.
+- **Restrictions**: an optional IP filter (`ip_filter` with `in` and `not_in`,
+  up to 20 addresses or CIDR ranges each) and a validity window (`not_before`,
+  `expires_at`). The client IP comes from `CF-Connecting-IP` behind the
+  Cloudflare Tunnel (`CLIENT_IP_HEADER`).
+- **Limits**: at most 50 tokens per organization.
+
+Rotate a token with `POST .../api-tokens/{id}/roll` and a grace period, so the
+old secret keeps working until the program has the new one. Every create, edit,
+roll and delete is in the audit log.
+
+### Use a token
+
+Send the secret as a bearer token:
+
+```bash
+read -rs T && curl -s -H "Authorization: Bearer $T" \
+  https://api-alter-tracker.club-vanta.com/organizations/<org_id>/meetups/; unset T
+```
+
+- Only the organization routes that the spec opens to tokens accept one, each
+  with its permission; `tests/test_route_permissions.py` (`TOKEN_ROUTES`) is
+  the full list. Account, push, staff, member writes, roles and token
+  management routes stay user-only and answer a token with 401.
+- A missing permission or another organization answers 403. A token outside
+  its validity window answers 401, like an unknown one; an IP its filter
+  denies answers 403.
+- `GET /api-tokens/verify` answers `{"status": "active"}` for a valid token and
+  does not update `last_used_at`.
+- What a token does is recorded under its name (`*_by_token` in the responses,
+  `actor_token_id` in the audit log), never under a user.
+
+### Rate limits
+
+Each token has fixed 5-minute windows: a general quota (`API_TOKEN_RATE_GENERAL`,
+1200 requests), an external quota for routes that call Mazmo, the weather
+service or geocoding (`API_TOKEN_RATE_EXTERNAL`, 30 units; a sync weighs 5),
+and a quota for verify (`API_TOKEN_RATE_VERIFY`, 30). Responses carry
+`Ratelimit` and `Ratelimit-Policy`; past a quota the API answers 429 with
+`Retry-After`. All visitors of the club-vanta.com form share the site token's
+general quota, so the Worker limits each visitor on its own.
+
+### Roll back
+
+Migrations `0036`, `0038` and `0039` add the token columns and their checks.
+To go back to an image before one of them, run its `downgrade` first with the
+image that is deployed (for example
+`infra/oci/scripts/admin-ssh.sh 'sudo docker exec alter-tracker-app-1 alembic downgrade 0038'`),
+then `gh workflow run deploy.yml -f sha=<old sha>`. The downgrade of `0036`
+refuses while tokens use the new permissions or restrictions: delete them first.
+
+---
+
 ## Common Tasks
 
 ### Add a New Endpoint
