@@ -31,10 +31,22 @@ from app.models.models import (
     Organization,
     OrgRole,
     RsvpSource,
+    User,
 )
 from app.services import sync as sync_module
 from app.services.org_lock import org_lock_key
-from tests.conftest import FAKE_USERS, make_guest, make_meetup, make_org, make_org_member, make_rsvp, test_engine
+from tests.conftest import (
+    FAKE_USERS,
+    make_api_token,
+    make_guest,
+    make_meetup,
+    make_org,
+    make_org_member,
+    make_rsvp,
+    test_engine,
+)
+
+PAID_AT = datetime(2026, 3, 17, 21, 0, tzinfo=UTC)
 
 # -- Sync behaviour ------------------------------------------------------------
 
@@ -157,6 +169,48 @@ def test_sync_does_not_overwrite_payment_data_of_paid_guests_returns_200_ok(
     session.refresh(rsvp)
     assert rsvp.has_paid is True
     assert rsvp.paid_at is not None
+
+
+def test_sync_keeps_the_token_of_a_check_in_and_a_payment(
+    client: TestClient,
+    admin_headers: dict,
+    session: Session,
+    meetup: Meetup,
+    admin_user: User,
+    mock_mazmo: AsyncMock,
+):
+    """
+    Verify that sync leaves checked_in_by_token_id and paid_by_token_id as they were.
+
+    WHY: a door app's token records itself in those columns (token scopes spec 5.3); the upsert
+    must protect them like checked_in_by_id and paid_by_id (CLAUDE.md rule 2).
+    """
+    # Arrange
+    org = session.get(Organization, meetup.org_id)
+    assert org is not None
+    token = make_api_token(session, org=org, created_by=admin_user, permissions=("rsvps:edit",))[0]
+    alice = make_guest(session, mazmo_user_id=111, mazmo_handle="alice")
+    rsvp = make_rsvp(
+        session, meetup=meetup, guest=alice, has_arrived=True, arrival_order=1, has_paid=True, paid_at=PAID_AT
+    )
+    rsvp.checked_in_by_token_id = token.id
+    rsvp.paid_by_token_id = token.id
+    session.add(rsvp)
+    session.flush()
+
+    # Act
+    resp = client.post(f"/organizations/{meetup.org_id}/meetups/{meetup.id}/sync", headers=admin_headers)
+
+    # Assert
+    assert resp.status_code == status.HTTP_200_OK
+    session.refresh(rsvp)
+    assert (rsvp.checked_in_by_token_id, rsvp.paid_by_token_id) == (token.id, token.id)
+    assert (rsvp.checked_in_by_id, rsvp.paid_by_id) == (None, None)
+    new_rows = session.exec(
+        select(MeetupRsvp).where(MeetupRsvp.meetup_id == meetup.id, MeetupRsvp.guest_id != alice.id)
+    ).all()
+    assert new_rows
+    assert all(r.checked_in_by_token_id is None and r.paid_by_token_id is None for r in new_rows)
 
 
 def test_new_rsvp_defaults_to_guest_type_normal_via_sync(
